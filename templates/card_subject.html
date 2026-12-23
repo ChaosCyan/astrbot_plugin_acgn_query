@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=820">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 820px; margin: 0 auto; padding: 22px; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #33344a;
+    background:
+      radial-gradient(circle at 12% 6%, rgba(255,163,203,.50), transparent 42%),
+      radial-gradient(circle at 90% 10%, rgba(150,190,255,.46), transparent 46%),
+      radial-gradient(circle at 48% 100%, rgba(160,240,220,.46), transparent 52%),
+      linear-gradient(140deg, #fff4fa 0%, #eef4ff 52%, #f2fff9 100%);
+  }
+  .card { width: 776px; position: relative; background: rgba(255,255,255,.90); border: 1.5px solid #fff;
+    border-radius: 30px; box-shadow: 0 18px 46px rgba(122,140,220,.20); padding: 26px 28px 20px; overflow: hidden; }
+  .card::before, .card::after { content: ""; position: absolute; border-radius: 50%; filter: blur(8px); }
+  .card::before { width: 230px; height: 230px; left: -50px; top: -70px;
+    background: linear-gradient(135deg, #ffd6e9, #ffeccd); opacity: .55; }
+  .card::after { width: 250px; height: 250px; right: -60px; bottom: -80px;
+    background: linear-gradient(135deg, #d5e5ff, #d6fff0); opacity: .60; }
+  .inner { position: relative; z-index: 1; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 15px; border-radius: 999px;
+    font-size: 13.5px; font-weight: 700; color: #fff; letter-spacing: .6px;
+    background: linear-gradient(120deg, #ff7ab8, #8a7dff); box-shadow: 0 6px 15px rgba(255,122,184,.34); }
+  .sid { font-size: 12px; color: #a6a9c2; }
+  h1 { font-size: 30px; line-height: 1.28; margin: 13px 0 5px; color: #2b2c40; letter-spacing: .5px; word-break: break-word; }
+  .orig { font-size: 13.5px; color: #8b8fa8; word-break: break-all; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+  .chip { font-size: 13.5px; color: #4a4d68; background: #fff; border: 1px solid #eceaf8;
+    border-radius: 999px; padding: 5px 13px; box-shadow: 0 3px 9px rgba(140,150,220,.10); }
+  .note { margin-top: 13px; font-size: 12.5px; color: #7d6cae; background: linear-gradient(120deg,#fff7fb,#f4f2ff);
+    border: 1px dashed #e3d9ff; border-radius: 13px; padding: 9px 13px; line-height: 1.7; }
+
+  .hero { display: flex; gap: 22px; margin-top: 17px; }
+  .cover { flex: 0 0 206px; }
+  .cover img { width: 206px; height: 276px; object-fit: cover; border-radius: 18px; display: block;
+    border: 3px solid #fff; box-shadow: 0 12px 28px rgba(120,130,200,.28); }
+  .cover .ph { width: 206px; height: 276px; border-radius: 18px; border: 3px solid #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 14px; color: #b9bdd8;
+    background: linear-gradient(135deg, #ffe6f2, #e6ecff); box-shadow: 0 12px 28px rgba(120,130,200,.18); }
+  .info { flex: 1; min-width: 0; }
+
+  .score-panel { display: flex; align-items: flex-end; gap: 12px; border-radius: 18px; padding: 12px 16px;
+    background: linear-gradient(120deg, #fff7fc, #f2f6ff); border: 1px solid #f0e9ff; }
+  .score-num { font-size: 42px; font-weight: 800; line-height: .95;
+    background: linear-gradient(120deg, #ff6fae, #7d7bff); -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent; }
+  .score-meta { padding-bottom: 4px; }
+  .score-meta .cnt { font-size: 12.5px; color: #9396b0; }
+  .score-meta .rank { font-size: 12.5px; color: #ff8fb8; font-weight: 700; margin-top: 2px; }
+  .no-score { font-size: 13.5px; color: #a6a9c2; padding: 8px 0; }
+
+  .tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+  .tag { font-size: 12.5px; color: #6d6fa0; background: #f6f4ff; border-radius: 999px; padding: 4px 11px; }
+
+  .sec { margin-top: 19px; }
+  .sec-title { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 700; color: #3a3b55; margin-bottom: 10px; }
+  .sec-title::before { content: ""; width: 8px; height: 18px; border-radius: 6px;
+    background: linear-gradient(180deg, #ff8cc0, #8f86ff); }
+  .more { font-size: 12px; font-weight: 400; color: #a6a9c2; margin-left: 2px; }
+
+  .summary { font-size: 14.5px; line-height: 1.9; color: #4c4f6b; background: #fff;
+    border: 1px solid #f1effb; border-radius: 16px; padding: 14px 17px; }
+
+  .eps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ep { display: flex; gap: 9px; align-items: baseline; min-width: 0; background: #fff; border: 1px solid #f0eefb;
+    border-radius: 14px; padding: 8px 13px; font-size: 13.5px; }
+  .ep .no { flex: 0 0 auto; font-weight: 700; color: #7d7bff; }
+  .ep .nm { flex: 1; min-width: 0; color: #474a66; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ep .dt { flex: 0 0 auto; color: #a2a5bd; font-size: 12px; }
+
+  .chars { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ch { background: #fff; border: 1px solid #eef0fb; border-radius: 14px; padding: 8px 13px;
+    font-size: 13.5px; box-shadow: 0 3px 9px rgba(150,160,220,.08); }
+  .ch b { color: #3c3f5c; font-weight: 700; }
+  .ch .rel { color: #b9b3d8; font-size: 12px; margin-left: 5px; }
+  .ch .cv { color: #8f93ad; margin-left: 7px; }
+
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: 14px;
+    margin-top: 20px; padding-top: 14px; border-top: 1px dashed #e6e6f5; font-size: 12px; color: #a3a6bd; }
+  .foot .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 540px; }
+  .wm { font-weight: 700; letter-spacing: .5px;
+    background: linear-gradient(120deg, #ff8fc0, #8f8bff); -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="inner">
+      <div class="topbar">
+        <span class="badge">🎬 {{ card.source }}</span>
+        <span class="sid">ID {{ card.subject_id }}</span>
+      </div>
+
+      <h1>{{ card.title }}</h1>
+      {% if card.original %}<div class="orig">{{ card.original }}</div>{% endif %}
+
+      {% if card.chips %}
+      <div class="chips">
+        {% for chip in card.chips %}<span class="chip">{{ chip.icon }} {{ chip.label }}</span>{% endfor %}
+      </div>
+      {% endif %}
+
+      {% if card.note %}<div class="note">💡 {{ card.note }}</div>{% endif %}
+
+      <div class="hero">
+        <div class="cover">
+          {% if card.cover %}<img src="{{ card.cover }}" alt="cover">
+          {% else %}<div class="ph">暂无封面</div>{% endif %}
+        </div>
+        <div class="info">
+          {% if card.score %}
+          <div class="score-panel">
+            <div class="score-num">{{ card.score }}</div>
+            <div class="score-meta">
+              {% if card.rating_count %}<div class="cnt">{{ card.rating_count }} 人评分</div>{% endif %}
+              {% if card.rank %}<div class="rank">🏆 排名 {{ card.rank }}</div>{% endif %}
+            </div>
+          </div>
+          {% else %}
+          <div class="no-score">暂无评分数据</div>
+          {% endif %}
+
+          {% if card.tags %}
+          <div class="tags">
+            {% for tag in card.tags %}<span class="tag">#{{ tag }}</span>{% endfor %}
+          </div>
+          {% endif %}
+
+          {% if card.summary %}
+          <div class="sec">
+            <div class="sec-title">简介</div>
+            <div class="summary">{{ card.summary }}</div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if card.episodes %}
+      <div class="sec">
+        <div class="sec-title">剧集{% if card.episode_more %}<span class="more">还有 {{ card.episode_more }} 集未显示</span>{% endif %}</div>
+        <div class="eps">
+          {% for ep in card.episodes %}
+          <div class="ep">
+            <span class="no">{{ ep.no }}</span>
+            <span class="nm">{{ ep.name }}</span>
+            {% if ep.date %}<span class="dt">{{ ep.date }}</span>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if card.characters %}
+      <div class="sec">
+        <div class="sec-title">主要角色与声优{% if card.character_more %}<span class="more">还有 {{ card.character_more }} 位未显示</span>{% endif %}</div>
+        <div class="chars">
+          {% for ch in card.characters %}
+          <div class="ch"><b>{{ ch.name }}</b>{% if ch.relation %}<span class="rel">{{ ch.relation }}</span>{% endif %}{% if ch.cv %}<span class="cv">CV {{ ch.cv }}</span>{% endif %}</div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="foot">
+        <span class="link">{{ card.url }}</span>
+        <span class="wm">我是冻鳗糕手</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

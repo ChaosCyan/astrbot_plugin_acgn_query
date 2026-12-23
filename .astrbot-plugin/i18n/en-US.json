@@ -1,0 +1,130 @@
+{
+  "metadata": {
+    "display_name": "ACGN Encyclopedia Query",
+    "short_desc": "Query Moegirlpedia & Bangumi via natural language or Chinese commands, with illustrated ACGN cards",
+    "desc": "ACGN encyclopedia lookup for AstrBot. Supports natural-language LLM tool calls and Chinese commands to query Moegirlpedia and Bangumi: character settings, plot and memes from Moegirlpedia; ratings, rankings, episodes, air dates, cast, staff and related works from Bangumi. Command results are rendered as bright ACGN-style illustrated cards (subject detail / Moegirl page / candidates / list) with covers and page images. Multiple matches produce a numbered candidate list. Supports HTTP/SOCKS proxies, title fallbacks and gateway retries. Moegirlpedia is queried anonymously (read-only), no login required."
+  },
+  "config": {
+    "enable": {
+      "description": "Master switch",
+      "hint": "When turned off, the plugin ignores all commands and registers no LLM tools."
+    },
+    "network": {
+      "description": "Network",
+      "hint": "Bangumi may require a proxy in some networks; Moegirlpedia usually connects directly.",
+      "proxy": {
+        "description": "Proxy URL",
+        "hint": "Leave empty for direct connection. Supports http:// and socks5h:// (requires aiohttp-socks). In Docker use the host gateway, e.g. http://172.18.0.1:7890."
+      },
+      "timeout": {
+        "description": "Request timeout (seconds)",
+        "hint": "Maximum wait for a single HTTP request. Increase it when using a slow proxy."
+      },
+      "user_agent": {
+        "description": "User-Agent",
+        "hint": "Some sites require an identifiable UA. Keep the default or use your own contact info."
+      },
+      "bangumi_api_base": {
+        "description": "Bangumi API base URL",
+        "hint": "You may point this to a self-hosted reverse proxy if direct access fails (no trailing slash)."
+      },
+      "bangumi_fallback_api_base": {
+        "description": "Bangumi fallback API base URL",
+        "hint": "Used automatically when the primary base returns 5xx. Can be a reverse proxy or mirror. Leave empty to disable."
+      },
+      "moegirl_api_base": {
+        "description": "Moegirlpedia API base URL",
+        "hint": "You may point this to a mirror or your own reverse proxy (no trailing slash)."
+      },
+      "moegirl_fallback_api_base": {
+        "description": "Moegirlpedia fallback API base URL",
+        "hint": "Used automatically when the primary base fails."
+      }
+    },
+    "bangumi": {
+      "description": "Bangumi",
+      "enable": {
+        "description": "Enable Bangumi queries"
+      },
+      "access_token": {
+        "description": "Bangumi Access Token (optional)",
+        "hint": "Can be left empty: public search and subject APIs need no authentication. Supplying one can help with rate limits and authenticated endpoints."
+      },
+      "search_limit": {
+        "description": "Search result count",
+        "hint": "Number of results returned per search to the LLM / user."
+      },
+      "summary_max_chars": {
+        "description": "Summary truncation length (characters)",
+        "hint": "Long Bangumi summaries are truncated and marked."
+      },
+      "retry_times": {
+        "description": "Gateway error retries",
+        "hint": "Retries for 429/500/502/503/504 with exponential backoff. Occasional 502 errors through proxies are common."
+      }
+    },
+    "moegirl": {
+      "description": "Moegirlpedia",
+      "hint": "Queries use anonymous, public, read-only APIs. No login and no credentials are stored. Search is title-prefix matching (e.g. \"御坂\" matches \"御坂美琴\"); page content and images are fully available anonymously.",
+      "enable": {
+        "description": "Enable Moegirlpedia queries"
+      },
+      "search_limit": {
+        "description": "Search result count"
+      },
+      "extract_max_chars": {
+        "description": "Content truncation length (characters)",
+        "hint": "Moegirlpedia pages are long; by default only the first 1200 characters are kept and a truncation note is shown."
+      }
+    },
+    "reply": {
+      "description": "Replies",
+      "render_mode": {
+        "description": "Output format",
+        "labels": [
+          "Image cards",
+          "Auto",
+          "Plain text"
+        ],
+        "subtitles": [
+          "Recommended: render ACGN image cards (requires AstrBot T2I with remote strategy)",
+          "Try image cards first; fall back to text when rendering fails or HTML templates are unsupported",
+          "Always send plain text without rendering images"
+        ],
+        "hint": "Image cards: command results are rendered as dedicated illustrated cards (recommended; requires AstrBot T2I remote strategy; local/Pillow cannot render HTML templates). Auto: try cards first, fall back to text. Plain text: text only."
+      },
+      "card_quality": {
+        "description": "Card image quality",
+        "hint": "JPEG quality; higher is sharper and larger. Default 92."
+      },
+      "card_show_cover": {
+        "description": "Show images on cards",
+        "hint": "Show covers / page images on cards (downloaded through the plugin proxy and embedded, independent of the renderer's network). Turning it off reduces payload size."
+      },
+      "search_option_limit": {
+        "description": "Max candidates shown",
+        "hint": "Maximum number of numbered candidates listed when search returns multiple matches; users pick with /冻鳗 选择 <N>."
+      },
+      "search_cover_limit": {
+        "description": "Number of candidate thumbnails",
+        "hint": "How many candidates carry a thumbnail. 0 disables thumbnails to save traffic. Thumbnails are downloaded through the proxy too."
+      },
+      "session_ttl": {
+        "description": "Selection state TTL (seconds)",
+        "hint": "After a search and selection, commands like /冻鳗 剧集 reuse the chosen entry for this long; afterwards search again."
+      },
+      "show_source_link": {
+        "description": "Include source links",
+        "hint": "Append Moegirlpedia / Bangumi page links to text results and card footers."
+      },
+      "cache_ttl": {
+        "description": "Cache TTL (seconds)",
+        "hint": "Repeated queries are served from cache for this long. 0 disables caching."
+      },
+      "max_concurrent": {
+        "description": "Max concurrent requests",
+        "hint": "Limits simultaneous HTTP requests to avoid hitting site rate limits."
+      }
+    }
+  }
+}

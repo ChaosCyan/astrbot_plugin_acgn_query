@@ -1,0 +1,509 @@
+"""Plugin smoke test: instantiate the plugin and exercise its commands.
+
+Uses the stubs from test_tools_contract (imported first) so that main.py can be
+imported without a real AstrBot installation. Verifies that:
+  * the entrypoint class instantiates with an AstrBotConfig
+  * configuration is parsed and clients/tools are wired up
+  * build_tools is registered through context.add_llm_tools
+  * command coroutines exist and _apply_config() is re-entrant (hot reload)
+  * /acgn status renders without raising
+
+Usage:
+    python tests/test_plugin_smoke.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import inspect
+import io
+import sys
+import types
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+# reuse the astrbot stubs + path setup from the contract test
+import test_tools_contract as base  # noqa: E402
+
+PACKAGE = base.PACKAGE
+PARENT = base.PARENT
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+
+import importlib  # noqa: E402
+
+base_selection = importlib.import_module(f"{PACKAGE}.core.selection")
+
+PASS = 0
+FAIL = 0
+
+
+def check(label: str, ok: bool, detail: str = "") -> None:
+    global PASS, FAIL
+    if ok:
+        PASS += 1
+        print(f"  PASS  {label}")
+    else:
+        FAIL += 1
+        print(f"  FAIL  {label}  {detail}")
+
+
+class FakeToolManager:
+    def __init__(self) -> None:
+        self.funcs: dict[str, object] = {}
+
+    def remove_func(self, name: str) -> None:
+        self.funcs.pop(name, None)
+
+
+class FakeStorage:
+    """模拟 AstrBot context.storage（异步 KV）。"""
+
+    def __init__(self) -> None:
+        self.data: dict[str, object] = {}
+
+    async def get(self, key, default=None):
+        return self.data.get(key, default)
+
+    async def set(self, key, value) -> None:
+        self.data[key] = value
+
+    async def delete(self, key) -> None:
+        self.data.pop(key, None)
+
+    async def keys(self) -> list[str]:
+        return sorted(self.data)
+
+
+class FakeContext:
+    def __init__(self) -> None:
+        self.added: list[object] = []
+        self.tool_manager = FakeToolManager()
+        self.web_routes: dict[str, dict] = {}
+        self.storage = FakeStorage()
+        self.locale = "zh-CN"
+
+    async def get_locale(self, umo=None) -> str:
+        return self.locale
+
+    def add_llm_tools(self, *tools) -> None:
+        for tool in tools:
+            self.added.append(tool)
+            self.tool_manager.funcs[tool.name] = tool
+
+    def get_llm_tool_manager(self) -> FakeToolManager:
+        return self.tool_manager
+
+    def register_web_api(self, route, handler, methods, desc="") -> None:
+        """模拟 AstrBot context.register_web_api（>= 新版插件视图）。"""
+        self.web_routes[route] = {"handler": handler, "methods": list(methods), "desc": desc}
+
+
+def main() -> int:
+    print("=" * 60)
+    print("astrbot_plugin_acgn_query :: plugin smoke test")
+    print("=" * 60)
+
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    plugin_cls = main_mod.AcgnQueryPlugin
+
+    print("\n[1] construct plugin with a config")
+    ctx = FakeContext()
+    config = {
+        "enable": True,
+        "network": {
+            "proxy": "http://172.18.0.1:7890",
+            "timeout": 20,
+            "user_agent": "AstrBot-ACGN-Query/1.0",
+            "bangumi_api_base": "https://api.bgm.tv",
+            "moegirl_api_base": "https://zh.moegirl.org.cn",
+            "moegirl_fallback_api_base": "https://mzh.moegirl.org.cn",
+        },
+        "bangumi": {
+            "enable": True,
+            "access_token": "",
+            "search_limit": 4,
+            "summary_max_chars": 200,
+        },
+        "moegirl": {
+            "enable": True,
+            "search_limit": 5,
+            "extract_max_chars": 900,
+        },
+        "reply": {
+            "use_image": False,
+            "show_source_link": True,
+            "cache_ttl": 300,
+            "max_concurrent": 3,
+        },
+    }
+    try:
+        plugin = plugin_cls(ctx, config)
+        check("instantiated", True)
+    except Exception as exc:  # noqa: BLE001
+        check("instantiated", False, f"{type(exc).__name__}: {exc}")
+        raise
+
+    check("normalized proxy", plugin.http.proxy == "http://172.18.0.1:7890", str(plugin.http.proxy))
+    check("timeout applied", plugin.http.timeout == 20, str(plugin.http.timeout))
+    check("bangumi client built", plugin.bangumi is not None)
+    check("moegirl client built", plugin.moegirl is not None)
+    check(
+        "bangumi search_limit", plugin.bangumi.search_limit == 4, str(plugin.bangumi.search_limit)
+    )
+    check(
+        "moegirl extract len",
+        plugin.moegirl.extract_max_chars == 900,
+        str(plugin.moegirl.extract_max_chars),
+    )
+    check("moegirl fallback base", plugin.moegirl.fallback_api_base == "https://mzh.moegirl.org.cn")
+
+    print("\n[2] tools registered through context")
+    check("9 tools added", len(ctx.added) == 9, str(len(ctx.added)))
+    names = sorted(t.name for t in ctx.added)
+    check("tool manager populated", sorted(ctx.tool_manager.funcs) == names)
+    print("    ", ", ".join(names))
+
+    print("\n[3] command handlers exist (async generator or coroutine)")
+    for cmd in [
+        "cmd_help",
+        "cmd_status",
+        "cmd_reload",
+        "cmd_search",
+        "cmd_moegirl_search",
+        "cmd_article",
+        "cmd_bgm_search",
+        "cmd_subject",
+        "cmd_episodes",
+        "cmd_characters",
+        "cmd_related",
+        "cmd_calendar",
+        "cmd_person",
+        "cmd_proxy",
+        "cmd_select",
+        "cmd_list",
+    ]:
+        fn = getattr(plugin, cmd, None)
+        is_async = fn is not None and (
+            inspect.isasyncgenfunction(fn) or inspect.iscoroutinefunction(fn)
+        )
+        kind = "asyncgen" if fn is not None and inspect.isasyncgenfunction(fn) else "coro"
+        check(f"{cmd} async ({kind})", is_async)
+
+    print("\n[3b] 指令全部为中文，且注册了英文别名")
+    source = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+    check("指令组名为 冻鳗", '@filter.command_group("冻鳗"' in source)
+    check("指令组保留 acgn 别名", 'alias={"acgn"}' in source)
+    for name in [
+        "指南",
+        "状态",
+        "重载",
+        "选择",
+        "列表",
+        "搜索",
+        "萌娘",
+        "萌百",
+        "番组",
+        "条目",
+        "剧集",
+        "角色",
+        "相关",
+        "放送",
+        "人物",
+        "代理",
+    ]:
+        check(f"子指令「{name}」已注册", f'@acgn.command("{name}"' in source)
+    check("说明指令不再叫 帮助", '@acgn.command("帮助"' not in source)
+    check("说明指令不含 help 别名", 'alias={"help"' not in source)
+    check("帮助文本使用中文前缀 /冻鳗", "/冻鳗" in main_mod.HELP_TEXT)
+    check("帮助文本不含旧英文指令", "/acgn search" not in main_mod.HELP_TEXT)
+    check("插件显示名为 我是冻鳗糕手", main_mod.PLUGIN_DISPLAY_NAME == "我是冻鳗糕手")
+
+    print("\n[4] /冻鳗 状态 output")
+    text = asyncio.run(plugin._build_status_text())
+    check("status mentions proxy", "172.18.0.1:7890" in text)
+    check("status lists tools", "moegirl_search" in text and "bangumi_search" in text)
+    check("status mentions selection", "候选清单" in text)
+    check("status mentions moegirl login", "萌娘百科" in text)
+    check("status shows plugin display name", "我是冻鳗糕手" in text)
+    check("status shows render mode", "输出形式" in text)
+
+    print("\n[4a] WebUI 状态面板（Web API 注册 + 数据）")
+    route_status = f"/{main_mod.PLUGIN_NAME}/status"
+    route_check = f"/{main_mod.PLUGIN_NAME}/check"
+    check("注册了 status 路由", route_status in ctx.web_routes, str(list(ctx.web_routes)))
+    check("注册了 check 路由", route_check in ctx.web_routes, str(list(ctx.web_routes)))
+    if route_status in ctx.web_routes:
+        check("status 为 GET", ctx.web_routes[route_status]["methods"] == ["GET"])
+    if route_check in ctx.web_routes:
+        check("check 为 POST", ctx.web_routes[route_check]["methods"] == ["POST"])
+
+    dash = plugin.dashboard_status()
+    check(
+        "面板数据含版本", dash.get("version") == main_mod.PLUGIN_VERSION, str(dash.get("version"))
+    )
+    check("面板数据含两个数据源", len(dash.get("sources") or []) == 2)
+    check("面板数据含工具列表", "moegirl_search" in dash.get("tools", []))
+    check("面板数据含渲染模式", dash.get("render", {}).get("mode") == "图片卡片")
+    check("面板数据含网络超时", dash.get("network", {}).get("timeout") == 20)
+    check("面板数据含会话数", dash.get("sessions") == 0, str(dash.get("sessions")))
+    check(
+        "代理账号密码被隐藏",
+        plugin._mask_proxy("http://user:secret@proxy.example:7890") == "http://proxy.example:7890",
+        plugin._mask_proxy("http://user:secret@proxy.example:7890"),
+    )
+    check(
+        "无账号密码的代理原样返回",
+        plugin._mask_proxy("http://172.18.0.1:7890") == "http://172.18.0.1:7890",
+    )
+    status_resp = asyncio.run(plugin.web_api_status())
+    check("web_api_status 返回状态数据", isinstance(status_resp, dict) and "sources" in status_resp)
+
+    class FakeSearchClient:
+        def __init__(self):
+            self.keywords = []
+
+        async def search(self, keyword, **kwargs):
+            self.keywords.append(keyword)
+            return [{"id": 1, "title": "ok"}]
+
+    original_bangumi, original_moegirl = plugin.bangumi, plugin.moegirl
+    fake_b, fake_m = FakeSearchClient(), FakeSearchClient()
+    plugin.bangumi, plugin.moegirl = fake_b, fake_m
+    try:
+        check_resp = asyncio.run(plugin.web_api_check())
+        results = check_resp.get("results", {})
+        check("连通性检测返回两个源", set(results) == {"bangumi", "moegirl"}, str(results))
+        check("连通性检测成功", all(r.get("ok") for r in results.values()))
+        check("检测调用 Bangumi 搜索", fake_b.keywords and fake_b.keywords[0] == "命运石之门")
+        check("检测调用萌百搜索", fake_m.keywords and fake_m.keywords[0] == "御坂美琴")
+    finally:
+        plugin.bangumi, plugin.moegirl = original_bangumi, original_moegirl
+
+    # 旧版 AstrBot 没有 register_web_api 时不应报错
+    class OldContext(FakeContext):
+        register_web_api = None
+
+    old_ctx = OldContext()
+    try:
+        old_plugin = plugin_cls(old_ctx, config)
+        check("旧版宿主（无 web api）可正常实例化", old_plugin is not None)
+    except Exception as exc:  # noqa: BLE001
+        check("旧版宿主（无 web api）可正常实例化", False, f"{type(exc).__name__}: {exc}")
+
+    print("\n[4b-1] 每会话输出形式偏好（context.storage 持久化）")
+
+    class PrefEvent:
+        unified_msg_origin = "aiocqhttp:GroupMessage:555"
+        outputs: list = []
+
+        def get_group_id(self):
+            return "555"
+
+        def get_platform_name(self):
+            return "aiocqhttp"
+
+        def plain_result(self, text):
+            self.outputs.append(text)
+            return text
+
+        def stop_event(self):
+            pass
+
+    ev = PrefEvent()
+    check("默认跟随全局输出形式", plugin._render_mode_for(ev) == "图片卡片")
+    persisted = asyncio.run(plugin._set_render_pref(ev, "纯文本"))
+    check("设置偏好并持久化", persisted is True)
+    check("会话内立即生效", plugin._render_mode_for(ev) == "纯文本")
+    pref_key = plugin._pref_key(plugin._scope(ev))
+    check("写入 storage 键", ctx.storage.data.get(pref_key) == "纯文本", str(ctx.storage.data))
+
+    plugin_b = plugin_cls(ctx, config)
+    asyncio.run(plugin_b.initialize())
+    check("重新加载后从 storage 恢复偏好", plugin_b._render_mode_for(ev) == "纯文本")
+
+    class OtherScope:
+        unified_msg_origin = "aiocqhttp:FriendMessage:u9"
+
+        def get_group_id(self):
+            return ""
+
+    check("其他会话不受影响", plugin_b._render_mode_for(OtherScope()) == "图片卡片")
+
+    cleared = asyncio.run(plugin._set_render_pref(ev, ""))
+    check("清除偏好成功", cleared is True)
+    check("清除后回退全局", plugin._render_mode_for(ev) == "图片卡片")
+    check("storage 键已删除", pref_key not in ctx.storage.data)
+
+    pref_msgs: list = []
+
+    async def run_pref(args):
+        pref_msgs.clear()
+        async for result in plugin.cmd_pref(ev, args):
+            pref_msgs.append(result)
+
+    asyncio.run(run_pref("纯文本"))
+    check("cmd_pref 设置提示", any("纯文本" in m for m in pref_msgs), str(pref_msgs[-1:]))
+    check("cmd_pref 生效并持久化", plugin._render_mode_for(ev) == "纯文本")
+    asyncio.run(run_pref(""))
+    check("cmd_pref 查看当前偏好", any("纯文本" in m for m in pref_msgs), str(pref_msgs[-1:]))
+    asyncio.run(run_pref("默认"))
+    check("cmd_pref 默认恢复全局", plugin._render_mode_for(ev) == "图片卡片")
+    check("cmd_pref 已清除 storage", pref_key not in ctx.storage.data)
+
+    print("\n[4b-2] 英文回复（en-US）")
+    ctx.locale = "en-US"
+    check("_locale 返回 en-US", asyncio.run(plugin._locale(ev)) == "en-US")
+    en_status = asyncio.run(plugin._build_status_text_en())
+    check("英文状态包含 Output format", "Output format" in en_status)
+    check("英文状态包含 Proxy", "Proxy:" in en_status)
+    check("英文帮助包含 /acgn pref", "/acgn pref" in main_mod.HELP_TEXT_EN)
+    ctx.locale = "zh-CN"
+    check("_locale 回退 zh-CN", asyncio.run(plugin._locale(ev)) == "zh-CN")
+
+    print("\n[4c] 图片卡片：渲染成功走图片，失败降级文本")
+    config["reply"]["render_mode"] = "图片卡片"
+    plugin._apply_config()
+
+    class FakeEvent:
+        def __init__(self):
+            self.outputs = []
+
+        def plain_result(self, text):
+            self.outputs.append(("text", text))
+            return ("text", text)
+
+        def image_result(self, url):
+            self.outputs.append(("image", url))
+            return ("image", url)
+
+    async def drive(card, fallback):
+        ev = FakeEvent()
+        async for _ in plugin._send_card(ev, "list", card, fallback):
+            pass
+        return ev.outputs
+
+    card = {
+        "kind": "剧集表",
+        "source": "Bangumi",
+        "title": "《测试》",
+        "subtitle": "共 1 集",
+        "rows": [{"left": "第1话", "main": "标题", "right": "2011-04-05"}],
+        "hidden": 0,
+        "url": "https://bgm.tv/subject/1",
+        "note": "",
+    }
+    outputs = asyncio.run(drive(card, "纯文本回退"))
+    check("卡片渲染成功时发送图片", outputs and outputs[0][0] == "image", str(outputs[:1]))
+
+    # 让渲染返回 None，验证降级
+    original_render = plugin.renderer.render
+
+    async def broken_render(kind, card):
+        return None
+
+    plugin.renderer.render = broken_render
+    try:
+        outputs2 = asyncio.run(drive(card, "纯文本回退"))
+        check("渲染失败时降级为文本", outputs2 and outputs2[0][0] == "text", str(outputs2[:1]))
+        check("降级文本内容正确", outputs2[0][1] == "纯文本回退")
+    finally:
+        plugin.renderer.render = original_render
+
+    # 纯文本模式直接发文本
+    config["reply"]["render_mode"] = "纯文本"
+    plugin._apply_config()
+    outputs3 = asyncio.run(drive(card, "纯文本回退"))
+    check("纯文本模式不渲染图片", outputs3 and outputs3[0][0] == "text", str(outputs3[:1]))
+
+    print("\n[4b] selection flow helpers")
+    store = plugin.selection
+    items = [
+        base_selection.SelectionItem(id=10380, title="命运石之门", subtitle="动画"),
+        base_selection.SelectionItem(id=101788, title="神圣之门", subtitle="游戏"),
+    ]
+    store.remember("umo:test", items, source="Bangumi", keyword="石头门")
+    check("state remembered", store.get("umo:test") is not None)
+    picked = store.select("umo:test", 2)
+    check("select works", picked is not None and picked.id == 101788)
+    check("current set", store.get("umo:test").current.id == 101788)
+
+    print("\n[4c] _scope：群聊不随「隔离对话」分裂")
+
+    class GroupEv:
+        unified_msg_origin = "aiocqhttp:GroupMessage:123_uid1"
+
+        def get_group_id(self):
+            return "123"
+
+        def get_platform_name(self):
+            return "aiocqhttp"
+
+    class GroupEvOtherUser(GroupEv):
+        unified_msg_origin = "aiocqhttp:GroupMessage:123_uid2"
+
+    class OtherGroup(GroupEv):
+        def get_group_id(self):
+            return "456"
+
+    class PrivateEv:
+        unified_msg_origin = "aiocqhttp:FriendMessage:u1"
+
+        def get_group_id(self):
+            return ""
+
+    scope1 = plugin._scope(GroupEv())
+    scope2 = plugin._scope(GroupEvOtherUser())
+    check("同群不同用户 scope 相同（隔离对话下仍共享）", scope1 == scope2, f"{scope1} != {scope2}")
+    check("scope 含平台名与群号", "aiocqhttp" in scope1 and "123" in scope1, scope1)
+    check("不同群 scope 不同", scope1 != plugin._scope(OtherGroup()), scope1)
+    check(
+        "私聊仍按 unified_msg_origin 区分",
+        plugin._scope(PrivateEv()) == "aiocqhttp:FriendMessage:u1",
+    )
+    check(
+        "事件无 get_group_id 时安全回退",
+        plugin._scope(type("OldEv", (), {"unified_msg_origin": "legacy:1"})()) == "legacy:1",
+    )
+
+    print("\n[5] config hot-reload is re-entrant")
+    config["network"]["proxy"] = ""
+    config["bangumi"]["enable"] = False
+    try:
+        plugin._apply_config()
+        check("reload ok", True)
+    except Exception as exc:  # noqa: BLE001
+        check("reload ok", False, f"{type(exc).__name__}: {exc}")
+    check("proxy cleared", plugin.http.proxy is None, str(plugin.http.proxy))
+    check("bangumi disabled -> client None", plugin.bangumi is None)
+    check(
+        "bangumi tools removed",
+        all(not n.startswith("bangumi") for n in ctx.tool_manager.funcs),
+        str(sorted(ctx.tool_manager.funcs)),
+    )
+
+    print("\n[6] disabled total switch")
+    config["enable"] = False
+    plugin._apply_config()
+    check("all tools dropped", ctx.tool_manager.funcs == {}, str(sorted(ctx.tool_manager.funcs)))
+    check("no clients", plugin.bangumi is None and plugin.moegirl is None)
+
+    print("\n[7] terminate() releases resources")
+    asyncio.run(plugin.terminate())
+    check("terminate ok", True)
+
+    print("\n" + "=" * 60)
+    print(f"RESULT: {PASS} passed, {FAIL} failed")
+    print("=" * 60)
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = main()
+    sys.stdout.write(buf.getvalue())
+    raise SystemExit(rc)

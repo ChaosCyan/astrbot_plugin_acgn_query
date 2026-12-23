@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# 本地开发产物（预览截图、临时文件）
+.ruff_cache/
+tests/_preview/
+*.zip
+*.log
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 本地配置（不要把个人配置提交上去）
+config.local.json

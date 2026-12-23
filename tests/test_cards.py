@@ -1,0 +1,433 @@
+"""卡片层测试：数据整形、模板渲染、图片编码。
+
+覆盖第三轮改动：
+  1. 只保留关键信息（截断/条数上限）；
+  2. 4 套模板均可被 Jinja2 渲染（含 dict.items 命名坑回归）；
+  3. 图片压缩编码与渲染器降级行为。
+"""
+
+from __future__ import annotations
+
+import io
+import sys
+import types
+from pathlib import Path
+
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+PARENT = PLUGIN_ROOT.parent
+for path in (str(PLUGIN_ROOT), str(PARENT)):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import importlib  # noqa: E402
+
+import test_tools_contract as base  # noqa: E402
+
+PACKAGE = base.PACKAGE
+cards = importlib.import_module(f"{PACKAGE}.core.cards")
+render_mod = importlib.import_module(f"{PACKAGE}.core.render")
+http_mod = importlib.import_module(f"{PACKAGE}.core.http")
+
+import jinja2  # noqa: E402
+
+TEMPLATE_DIR = PLUGIN_ROOT / "templates"
+
+PASS = 0
+FAIL = 0
+
+
+def check(label: str, ok: bool, detail: str = "") -> None:
+    global PASS, FAIL
+    if ok:
+        PASS += 1
+        print(f"  PASS  {label}")
+    else:
+        FAIL += 1
+        print(f"  FAIL  {label}  {detail}")
+
+
+def sample_subject() -> dict:
+    return {
+        "subject": {
+            "id": 10380,
+            "name": "STEINS;GATE",
+            "name_cn": "命运石之门",
+            "type": "动画",
+            "date": "2011-04-06",
+            "platform": "TV",
+            "eps_count": 24,
+            "rating": "8.8 分 / 40929 人评分",
+            "rank": "排名 #8",
+            "tags": "科幻、中二病、牧濑红莉栖、嘟嘟噜、空想科学、游戏改、2011年4月、TV、剧情、悬疑",
+            "summary": "故事发生在「CHAOS;HEAD」的“涩谷崩坏”事件一年半之后的世界。" * 10,
+            "image": "https://lain.bgm.tv/r/400/pic/cover/l/a9/79/10380_YwP4R.jpg",
+            "url": "https://bgm.tv/subject/10380",
+        },
+        "episodes": [
+            {
+                "sort": i,
+                "name": f"第{i}话标题",
+                "name_jp": "x",
+                "airdate": "2011-04-05",
+                "duration": "00:23:40",
+            }
+            for i in range(1, 21)
+        ],
+        "characters": [
+            {"id": i, "name": f"角色{i}", "relation": "主角", "actors": ["声优A", "声优B"]}
+            for i in range(1, 16)
+        ],
+        "persons": [{"id": 1, "name": "脚本", "relation": "脚本"}],
+    }
+
+
+def sample_page() -> dict:
+    paragraph = "↑点这里燃起来\n\n== 简介 ==\n御坂美琴是《魔法禁书目录》的登场角色。"
+    return {
+        "title": "御坂美琴",
+        "content": "\n".join([paragraph] * 6),
+        "sections": [f"章节{i}" for i in range(12)],
+        "url": "https://zh.moegirl.org.cn/%E5%BE%A1%E5%9D%82%E7%BE%8E%E7%90%B4",
+        "note": "提示：来自主条目",
+        "truncated": True,
+        "full_length": 13321,
+        "matched_section": "简介",
+    }
+
+
+# --------------------------------------------------------------- 整形
+def test_subject_card() -> None:
+    print("\n[1] subject_card：关键信息与上限")
+    card = cards.subject_card(sample_subject(), cover="data:image/jpeg;base64,AAA", note="已选择 1")
+    check("title 中文优先", card["title"] == "命运石之门", card["title"])
+    check("original 保留原名", card["original"] == "STEINS;GATE")
+    check("chips 含类型/平台/日期/集数", len(card["chips"]) == 4, str(card["chips"]))
+    check("score 解析", card["score"] == "8.8", card["score"])
+    check("rating_count 解析", card["rating_count"] == "40929", card["rating_count"])
+    check("rank 去前缀", card["rank"] == "#8", card["rank"])
+    check("tags 上限 8", len(card["tags"]) == 8, str(len(card["tags"])))
+    check("summary 截断", len(card["summary"]) < 240, str(len(card["summary"])))
+    check("episodes 上限 6", len(card["episodes"]) == 6, str(len(card["episodes"])))
+    check("episode_more 正确", card["episode_more"] == 14, str(card["episode_more"]))
+    check("characters 上限 6", len(card["characters"]) == 6, str(len(card["characters"])))
+    check("character_more 正确", card["character_more"] == 9, str(card["character_more"]))
+    check("cv 拼接", card["characters"][0]["cv"] == "声优A、声优B", card["characters"][0]["cv"])
+    check("note 透传", card["note"] == "已选择 1")
+    check("cover 透传", card["cover"].startswith("data:image/"))
+
+
+def test_escaping() -> None:
+    print("\n[2] HTML 转义（防止 wiki 文本破坏排版）")
+    data = sample_subject()
+    data["subject"]["summary"] = "含 <script>alert(1)</script> 与 <b>粗体</b> & 符号"
+    card = cards.subject_card(data)
+    check(
+        "script 被转义", "&lt;script&gt;" in card["summary"] and "<script>" not in card["summary"]
+    )
+    check("& 被转义", "&amp;" in card["summary"])
+
+
+def test_wiki_clean() -> None:
+    print("\n[3] wiki_clean：去噪声与章节标记")
+    raw = "↑点这里燃起来\n== 简介 ==\n正文第一段\n=== 人物特点 ===\n正文第二段\n"
+    cleaned = cards.wiki_clean(raw)
+    check("去除『点这里』", "点这里" not in cleaned, cleaned)
+    check("去除 == 标记", "==" not in cleaned, cleaned)
+    check("保留正文", "正文第一段" in cleaned and "正文第二段" in cleaned, cleaned)
+    card = cards.moegirl_card(sample_page())
+    check("moegirl excerpt 已清洗", "==" not in card["excerpt"] and "点这里" not in card["excerpt"])
+    check("moegirl url 已解码", "御坂美琴" in card["url"], card["url"])
+    check("moegirl sections 上限", len(card["sections"]) == 6)
+    check("moegirl section_more", card["section_more"] == 6)
+    check("moegirl chips", len(card["chips"]) == 3, str(card["chips"]))
+
+
+def test_options_and_list() -> None:
+    print("\n[4] options_card / list_card")
+    items = [{"title": f"作品{i}", "subtitle": "动画 ｜ 2020"} for i in range(1, 13)]
+    card = cards.options_card(
+        items, keyword="测试", source="Bangumi", covers={1: "data:a", 2: "data:b"}, max_items=10
+    )
+    # 回归：键名必须是 options，不能是 items（Jinja2 中 dict.items 是方法）
+    check("使用 options 键", "options" in card and "items" not in card)
+    check("条目上限", len(card["options"]) == 10, str(len(card["options"])))
+    check("hidden 统计", card["hidden"] == 2, str(card["hidden"]))
+    check("封面映射", card["options"][0]["cover"] == "data:a")
+
+    rows = [{"left": f"第{i}话", "main": f"标题{i}", "right": "2011-04-05"} for i in range(1, 25)]
+    lcard = cards.list_card(kind="剧集表", title="《X》", subtitle="共 24 集", rows=rows)
+    check("rows 上限 18", len(lcard["rows"]) == 18, str(len(lcard["rows"])))
+    check("list hidden", lcard["hidden"] == 6, str(lcard["hidden"]))
+    check("list kind", lcard["kind"] == "剧集表")
+
+
+# --------------------------------------------------------------- 模板
+def test_templates() -> None:
+    print("\n[5] 4 套模板 Jinja2 渲染")
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(TEMPLATE_DIR)), autoescape=False)
+    cases = {
+        "subject": cards.subject_card(sample_subject(), cover="data:image/jpeg;base64,AAA"),
+        "moegirl": cards.moegirl_card(sample_page(), cover="data:image/jpeg;base64,BBB"),
+        "options": cards.options_card(
+            [{"title": "命运石之门", "subtitle": "动画 ｜ 8.8 分"}],
+            keyword="命运石之门",
+            source="Bangumi",
+            covers={1: "data:image/jpeg;base64,CCC"},
+        ),
+        "list": cards.list_card(
+            kind="角色",
+            title="《X》",
+            rows=[{"left": "主角", "main": "冈部", "right": "CV 宫野真守"}],
+        ),
+    }
+    for kind, card in cases.items():
+        filename = render_mod.TEMPLATE_FILES[kind]
+        try:
+            html = env.get_template(filename).render(card=card)
+        except Exception as exc:  # noqa: BLE001
+            check(f"{kind} 渲染", False, f"{type(exc).__name__}: {exc}")
+            continue
+        check(f"{kind} 渲染成功", len(html) > 500, str(len(html)))
+        check(f"{kind} 含卡片容器", '<div class="card">' in html)
+        check(f"{kind} 含水印", "我是冻鳗糕手" in html)
+
+    # 具体内容断言
+    html_subject = env.get_template(render_mod.TEMPLATE_FILES["subject"]).render(
+        card=cases["subject"]
+    )
+    check("subject 含封面 img", 'src="data:image/jpeg' in html_subject)
+    check("subject 含评分", "8.8" in html_subject)
+    check("subject 含剧集", "第1话" in html_subject)
+    check("subject 含 CV", "声优A" in html_subject)
+    html_moe = env.get_template(render_mod.TEMPLATE_FILES["moegirl"]).render(card=cases["moegirl"])
+    check("moegirl 含提示", "来自主条目" in html_moe)
+    check("moegirl 含章节", "章节0" in html_moe)
+    html_opt = env.get_template(render_mod.TEMPLATE_FILES["options"]).render(card=cases["options"])
+    check("options 渲染出条目（dict.items 坑回归）", "命运石之门" in html_opt)
+
+    # 空数据也不应炸
+    empty = cards.subject_card({"subject": {}, "episodes": [], "characters": [], "persons": []})
+    try:
+        env.get_template(render_mod.TEMPLATE_FILES["subject"]).render(card=empty)
+        check("空数据渲染", True)
+    except Exception as exc:  # noqa: BLE001
+        check("空数据渲染", False, str(exc))
+
+
+# --------------------------------------------------------------- 渲染器
+def test_renderer_encoding() -> None:
+    print("\n[6] CardRenderer 编码与模板加载")
+    http = http_mod.HttpClient()
+    renderer = render_mod.CardRenderer(None, http, str(TEMPLATE_DIR), max_cover_width=200)
+
+    # 生成一张 800x1000 的 PNG 作为素材
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (800, 1000), (255, 120, 180)).save(buffer, format="PNG")
+    png = buffer.getvalue()
+
+    uri = renderer._encode(png)
+    check("编码为 data URI", uri.startswith("data:image/jpeg;base64,"), uri[:40])
+    import base64
+
+    decoded = base64.b64decode(uri.split(",", 1)[1])
+    with Image.open(io.BytesIO(decoded)) as im:
+        check("按 max_width 缩放", im.width == 200, str(im.width))
+    check("非图片返回空", renderer._encode(b"not an image") == "")
+
+    for kind in ("subject", "moegirl", "options", "list"):
+        try:
+            html = renderer._template(kind)
+            check(f"模板 {kind} 可加载", len(html) > 500)
+        except Exception as exc:  # noqa: BLE001
+            check(f"模板 {kind} 可加载", False, str(exc))
+
+    check("未知类型抛错", _raises(lambda: renderer._template("nope")))
+    check("截图选项含 full_page", render_mod.DEFAULT_OPTIONS.get("full_page") is True)
+    check("截图选项含 viewport_height", render_mod.DEFAULT_OPTIONS.get("viewport_height") == 1)
+    check("关闭配图时 image_uri 为空", _run(renderer.image_uri("https://x/y.jpg")) == "")
+    _run(http.close())
+
+
+def _raises(fn) -> bool:
+    try:
+        fn()
+        return False
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _run(coro):
+    import asyncio
+
+    return asyncio.run(coro)
+
+
+# ------------------------------------------------------- 视口 / 网关 / 配图
+def test_render_viewport() -> None:
+    print("\n[7] 画布视口设置（修复右侧/底部留白）")
+    for kind, filename in render_mod.TEMPLATE_FILES.items():
+        html = (TEMPLATE_DIR / filename).read_text(encoding="utf-8")
+        check(f"{kind}: 含 viewport meta", 'name="viewport"' in html and "width=820" in html)
+        check(
+            f"{kind}: body 居中布局",
+            "min-height: 100vh" in html and "justify-content: center" in html,
+        )
+        check(f"{kind}: 卡片固定宽度", "width: 776px" in html)
+    check("渲染选项含 viewport_width", render_mod.DEFAULT_OPTIONS.get("viewport_width") == 820)
+    check("渲染选项仍为 full_page", render_mod.DEFAULT_OPTIONS.get("full_page") is True)
+
+
+def test_error_snippet() -> None:
+    print("\n[8] 网关错误文本清洗")
+    html = (
+        "<html><head><title>502 Bad Gateway</title></head>"
+        "<body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>"
+    )
+    snip = http_mod.error_snippet(html)
+    check("去除 HTML 标签", "<" not in snip and ">" not in snip, snip)
+    check("长度受限", len(snip) <= 120, str(len(snip)))
+    check("不残留状态码标题", "Bad Gateway" not in snip, snip)
+    check("空输入返回空", http_mod.error_snippet("") == "")
+    check("无限长文本被截断", len(http_mod.error_snippet("错" * 500)) <= 120)
+
+
+def test_bangumi_retry() -> None:
+    print("\n[9] Bangumi 网关错误重试与备用地址")
+    import asyncio as _asyncio
+
+    class FlakyHttp:
+        """前两次 502，第三次成功。"""
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def get_json(self, url, **kwargs):
+            self.calls += 1
+            if self.calls <= 2:
+                raise http_mod.HttpError("HTTP 502（nginx）", status=502, url=url)
+            return {"ok": True, "url": url}
+
+        async def post_json(self, url, **kwargs):
+            return await self.get_json(url, **kwargs)
+
+    http = FlakyHttp()
+    client = base.BangumiClient(http, retry_times=2, retry_delay=0)
+    result = _asyncio.run(client._get("/v0/subjects/1"))
+    check("重试后成功", result.get("ok") is True, str(result))
+    check("共请求 3 次", http.calls == 3, str(http.calls))
+
+    class AlwaysFail:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.urls = []
+
+        async def get_json(self, url, **kwargs):
+            self.calls += 1
+            self.urls.append(url)
+            raise http_mod.HttpError("HTTP 502（nginx）", status=502, url=url)
+
+        async def post_json(self, url, **kwargs):
+            return await self.get_json(url, **kwargs)
+
+    bad = AlwaysFail()
+    client2 = base.BangumiClient(bad, retry_times=1, retry_delay=0)
+    try:
+        _asyncio.run(client2._get("/v0/subjects/1"))
+        check("耗尽后抛错", False, "没有抛错")
+    except http_mod.HttpError as exc:
+        msg = str(exc)
+        check("提示网关不可用", "网关暂时不可用" in msg, msg)
+        check("保留状态码", "502" in msg, msg)
+        check("给出可操作建议", "切换" in msg or "备用" in msg, msg)
+        check("不再夹带整页 HTML", "nginx</center>" not in msg and "<html>" not in msg, msg)
+    check("重试次数生效", bad.calls == 2, str(bad.calls))
+
+    class FallbackHttp:
+        def __init__(self) -> None:
+            self.urls = []
+
+        async def get_json(self, url, **kwargs):
+            self.urls.append(url)
+            if "primary.example" in url:
+                raise http_mod.HttpError("HTTP 500", status=500, url=url)
+            return {"ok": True}
+
+        async def post_json(self, url, **kwargs):
+            return await self.get_json(url, **kwargs)
+
+    fb = FallbackHttp()
+    client3 = base.BangumiClient(
+        fb,
+        api_base="https://primary.example",
+        fallback_api_base="https://backup.example",
+        retry_times=0,
+        retry_delay=0,
+    )
+    result3 = _asyncio.run(client3._get("/v0/subjects/1"))
+    check("备用地址成功", result3.get("ok") is True, str(result3))
+    check(
+        "先主后备",
+        fb.urls[0].startswith("https://primary") and fb.urls[-1].startswith("https://backup"),
+        str(fb.urls),
+    )
+
+
+def test_moegirl_title_images() -> None:
+    print("\n[10] 萌百批量配图")
+    moe_mod = importlib.import_module(f"{PACKAGE}.core.moegirl")
+
+    class FakeMoe(moe_mod.MoegirlClient):
+        def __init__(self):  # noqa: D107 - 跳过真实客户端初始化
+            self.requests = []
+
+        async def _request(self, params, *, cache_key=None):
+            self.requests.append(params)
+            return {
+                "query": {
+                    "redirects": [{"from": "碧儿翠丝", "to": "御坂美铃"}],
+                    "pages": [
+                        {"title": "御坂美琴", "thumbnail": {"source": "https://img/1.jpg"}},
+                        {"title": "御坂美铃", "thumbnail": {"source": "https://img/2.jpg"}},
+                        {"title": "无配图条目"},
+                    ],
+                }
+            }
+
+    fake = FakeMoe()
+    images = _run(fake.fetch_title_images(["御坂美琴", "御坂美铃", "无配图条目", "碧儿翠丝"]))
+    check("返回三条配图（含重定向别名）", len(images) == 3, str(images))
+    check("key 为条目名", images.get("御坂美琴") == "https://img/1.jpg")
+    check("重定向别名可用", images.get("碧儿翠丝") == "https://img/2.jpg", str(images))
+    check("无配图不返回", "无配图条目" not in images)
+    params = fake.requests[0]
+    check("一次请求批量标题", "|" in params.get("titles", ""), str(params.get("titles")))
+    check("使用 pageimages", params.get("prop") == "pageimages")
+
+    empty = _run(fake.fetch_title_images([]))
+    check("空列表返回空", empty == {})
+
+
+def main() -> int:
+    print("=" * 60)
+    print("astrbot_plugin_acgn_query :: card tests")
+    print("=" * 60)
+    test_subject_card()
+    test_escaping()
+    test_wiki_clean()
+    test_options_and_list()
+    test_templates()
+    test_renderer_encoding()
+    test_render_viewport()
+    test_error_snippet()
+    test_bangumi_retry()
+    test_moegirl_title_images()
+    print("\n" + "=" * 60)
+    print(f"RESULT: {PASS} passed, {FAIL} failed")
+    print("=" * 60)
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

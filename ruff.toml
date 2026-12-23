@@ -1,0 +1,14 @@
+# Ruff 配置（AstrBot 开发原则建议提交前用 ruff 格式化）
+line-length = 100
+target-version = "py310"
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
+ignore = [
+    "E501",  # 行长由 formatter 处理，注释/中文文本允许略长
+    "B008",  # AstrBot 的 GreedyStr 默认值写法需要函数调用
+    "SIM108",# 三元表达式并非总是更清晰
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["E402", "F401", "F811", "B011"]

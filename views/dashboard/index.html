@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>我是冻鳗糕手 · 状态面板</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="hero">
+        <div class="hero-text">
+          <div class="title-row">
+            <h1 id="plugin-name">我是冻鳗糕手</h1>
+            <span class="badge" id="version">v—</span>
+            <span class="badge muted" id="astrbot-version" hidden></span>
+          </div>
+          <p class="sub">ACGN 百科查询 · 插件状态面板</p>
+        </div>
+        <div class="actions">
+          <button type="button" id="refresh">刷新状态</button>
+          <button type="button" id="check" class="primary">测试连通性</button>
+        </div>
+      </header>
+
+      <div id="banner" class="banner hidden" role="status"></div>
+
+      <section class="grid">
+        <article class="card wide">
+          <h2>数据源</h2>
+          <div id="sources" class="source-list"></div>
+        </article>
+
+        <article class="card">
+          <h2>运行配置</h2>
+          <dl id="config" class="kv"></dl>
+        </article>
+
+        <article class="card">
+          <h2>会话状态</h2>
+          <dl id="session" class="kv"></dl>
+        </article>
+
+        <article class="card wide">
+          <h2>LLM 工具 <small id="tool-count"></small></h2>
+          <div id="tools" class="chips"></div>
+          <p class="foot-note">
+            自然语言提问时由模型自动调用；修改工具相关配置后请重载插件。
+          </p>
+        </article>
+      </section>
+
+      <footer class="foot">
+        <span>数据来源：</span>
+        <a id="link-moegirl" href="https://zh.moegirl.org.cn/" target="_blank" rel="noreferrer">萌娘百科</a>
+        <span>·</span>
+        <a id="link-bangumi" href="https://bgm.tv/" target="_blank" rel="noreferrer">Bangumi</a>
+        <span class="sep">|</span>
+        <span>我是冻鳗糕手</span>
+      </footer>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

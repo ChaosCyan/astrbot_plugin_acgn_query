@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=820">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 820px; margin: 0 auto; padding: 22px; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #33344a;
+    background:
+      radial-gradient(circle at 12% 7%, rgba(255,175,210,.50), transparent 44%),
+      radial-gradient(circle at 90% 11%, rgba(155,195,255,.46), transparent 46%),
+      radial-gradient(circle at 48% 100%, rgba(170,245,225,.46), transparent 52%),
+      linear-gradient(140deg, #fff6fb 0%, #eff5ff 54%, #f2fffa 100%);
+  }
+  .card { width: 776px; position: relative; background: rgba(255,255,255,.90); border: 1.5px solid #fff;
+    border-radius: 30px; box-shadow: 0 18px 46px rgba(122,140,220,.20); padding: 26px 28px 20px; overflow: hidden; }
+  .card::before, .card::after { content: ""; position: absolute; border-radius: 50%; filter: blur(8px); }
+  .card::before { width: 220px; height: 220px; left: -55px; top: -75px;
+    background: linear-gradient(135deg, #ffd9ee, #fff1d2); opacity: .55; }
+  .card::after { width: 240px; height: 240px; right: -60px; bottom: -85px;
+    background: linear-gradient(135deg, #d8e7ff, #d9fff3); opacity: .60; }
+  .inner { position: relative; z-index: 1; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 15px; border-radius: 999px;
+    font-size: 13.5px; font-weight: 700; color: #fff; letter-spacing: .6px;
+    background: linear-gradient(120deg, #6fd6c0, #6fa8ff); box-shadow: 0 6px 15px rgba(110,190,220,.32); }
+  .source { font-size: 12px; color: #a6a9c2; }
+  h1 { font-size: 23px; line-height: 1.35; margin: 12px 0 4px; color: #2b2c40; word-break: break-word; }
+  .sub { font-size: 13px; color: #9a9db5; line-height: 1.7; }
+  .note { margin-top: 12px; font-size: 12.5px; color: #7d6cae; background: linear-gradient(120deg,#fff7fb,#f4f2ff);
+    border: 1px dashed #e3d9ff; border-radius: 13px; padding: 9px 13px; line-height: 1.7; }
+
+  .rows { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; gap: 12px; align-items: baseline; background: #fff; border: 1px solid #f0eefb;
+    border-radius: 14px; padding: 9px 14px; font-size: 14px; box-shadow: 0 3px 9px rgba(150,160,220,.07); }
+  .row .l { flex: 0 0 auto; min-width: 54px; font-weight: 700; color: #6fb8a8; font-size: 13px; }
+  .row .m { flex: 1; min-width: 0; color: #43465f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .r { flex: 0 0 auto; color: #a2a5bd; font-size: 12.5px; }
+
+  .more { margin-top: 11px; font-size: 12.5px; color: #a6a9c2; text-align: center; }
+
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: 14px;
+    margin-top: 19px; padding-top: 13px; border-top: 1px dashed #e6e6f5; font-size: 12px; color: #a3a6bd; }
+  .foot .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 540px; }
+  .wm { font-weight: 700; letter-spacing: .5px;
+    background: linear-gradient(120deg, #5fd3bb, #7f9dff); -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="inner">
+      <div class="topbar">
+        <span class="badge">🌸 {{ card.kind }}</span>
+        <span class="source">{{ card.source }}</span>
+      </div>
+
+      <h1>{{ card.title }}</h1>
+      {% if card.subtitle %}<div class="sub">{{ card.subtitle }}</div>{% endif %}
+      {% if card.note %}<div class="note">💡 {{ card.note }}</div>{% endif %}
+
+      <div class="rows">
+        {% for row in card.rows %}
+        <div class="row">
+          <span class="l">{{ row.left }}</span>
+          <span class="m">{{ row.main }}</span>
+          {% if row.right %}<span class="r">{{ row.right }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      {% if card.hidden %}<div class="more">…… 还有 {{ card.hidden }} 条未显示</div>{% endif %}
+
+      <div class="foot">
+        <span class="link">{{ card.url }}</span>
+        <span class="wm">我是冻鳗糕手</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

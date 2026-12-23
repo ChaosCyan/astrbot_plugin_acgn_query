@@ -1,0 +1,252 @@
+{
+  "enable": {
+    "description": "总开关",
+    "type": "bool",
+    "default": true,
+    "hint": "关闭后插件不响应任何指令，也不会向 LLM 注册工具。"
+  },
+  "network": {
+    "description": "网络设置",
+    "type": "object",
+    "hint": "Bangumi 在部分网络环境下需要代理；萌娘百科一般可直连。",
+    "items": {
+      "proxy": {
+        "description": "代理地址",
+        "type": "string",
+        "default": "",
+        "hint": "留空表示直连。支持 http:// 与 socks5h://（需已安装 aiohttp-socks）。Docker 部署时填宿主机网关，例如 http://172.18.0.1:7890。"
+      },
+      "timeout": {
+        "description": "请求超时（秒）",
+        "type": "int",
+        "default": 15,
+        "slider": {
+          "min": 5,
+          "max": 60,
+          "step": 1
+        },
+        "hint": "单次 HTTP 请求的最大等待时间。代理较慢时可调大。"
+      },
+      "user_agent": {
+        "description": "User-Agent",
+        "type": "string",
+        "default": "AstrBot-ACGN-Query/1.0 (AstrBot plugin; +https://github.com/AstrBotDevs/AstrBot)",
+        "hint": "部分站点（如萌娘百科）要求可识别的 UA。建议保留默认值或改成你自己的联系方式。"
+      },
+      "bangumi_api_base": {
+        "description": "Bangumi API 地址",
+        "type": "string",
+        "default": "https://api.bgm.tv",
+        "hint": "直连不通时可改为自建反代地址（不要以 / 结尾）。"
+      },
+      "bangumi_fallback_api_base": {
+        "description": "Bangumi 备用 API 地址",
+        "type": "string",
+        "default": "",
+        "hint": "主地址返回 5xx（网关故障）时自动改用该地址重试。可填自建反代或镜像，例如 https://api.bgm.example.com。留空则不启用。"
+      },
+      "moegirl_api_base": {
+        "description": "萌娘百科 API 地址",
+        "type": "string",
+        "default": "https://zh.moegirl.org.cn",
+        "hint": "直连不通时可改为镜像站或自建反代地址（不要以 / 结尾）。"
+      },
+      "moegirl_fallback_api_base": {
+        "description": "萌娘百科备用 API 地址",
+        "type": "string",
+        "default": "https://mzh.moegirl.org.cn",
+        "hint": "主地址请求失败时自动改用该地址重试。"
+      }
+    }
+  },
+  "bangumi": {
+    "description": "Bangumi 设置",
+    "type": "object",
+    "items": {
+      "enable": {
+        "description": "启用 Bangumi 查询",
+        "type": "bool",
+        "default": true
+      },
+      "access_token": {
+        "description": "Bangumi Access Token（可选）",
+        "type": "string",
+        "default": "",
+        "secret": true,
+        "hint": "留空即可：搜索与公开条目接口无需鉴权。填写后可用于需要登录的接口，并提高限流阈值。"
+      },
+      "search_limit": {
+        "description": "搜索结果条数",
+        "type": "int",
+        "default": 5,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        },
+        "hint": "单次搜索返回给 LLM/用户的条目数量。"
+      },
+      "summary_max_chars": {
+        "description": "简介截断长度（字符）",
+        "type": "int",
+        "default": 300,
+        "slider": {
+          "min": 80,
+          "max": 2000,
+          "step": 20
+        },
+        "hint": "Bangumi 简介可能非常长，超过该长度会被截断并标注。"
+      },
+      "retry_times": {
+        "description": "网关错误重试次数",
+        "type": "int",
+        "default": 2,
+        "slider": {
+          "min": 0,
+          "max": 5,
+          "step": 1
+        },
+        "hint": "Bangumi 返回 429/500/502/503/504 时的重试次数（指数退避）。经代理访问时偶发 502 常见，重试通常可恢复。"
+      }
+    }
+  },
+  "moegirl": {
+    "description": "萌娘百科设置",
+    "type": "object",
+    "hint": "萌娘百科使用匿名公开只读接口查询，无需登录、不保存任何账号凭证。搜索为标题前缀匹配（如「御坂」可命中「御坂美琴」）；正文与配图接口匿名完全可用。",
+    "items": {
+      "enable": {
+        "description": "启用萌娘百科查询",
+        "type": "bool",
+        "default": true
+      },
+      "search_limit": {
+        "description": "搜索结果条数",
+        "type": "int",
+        "default": 5,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      },
+      "extract_max_chars": {
+        "description": "正文截断长度（字符）",
+        "type": "int",
+        "default": 1200,
+        "slider": {
+          "min": 200,
+          "max": 8000,
+          "step": 100
+        },
+        "hint": "萌娘百科条目正文往往很长，默认只取前 1200 字符并标注截断。"
+      }
+    }
+  },
+  "reply": {
+    "description": "回复设置",
+    "type": "object",
+    "items": {
+      "render_mode": {
+        "description": "输出形式",
+        "type": "string",
+        "default": "图片卡片",
+        "options": [
+          "图片卡片",
+          "自动",
+          "纯文本"
+        ],
+        "obvious_hint": true,
+        "hint": "图片卡片：指令查询渲染成专用图文卡片（推荐，需要 AstrBot 的 T2I 使用 remote 自建服务策略，local/Pillow 策略不支持 HTML 模板）；自动：先尝试卡片，失败则发文本；纯文本：只发文字。",
+        "labels": [
+          "图片卡片",
+          "自动",
+          "纯文本"
+        ],
+        "subtitles": [
+          "推荐：渲染成 ACGN 图文卡片（需 AstrBot T2I 使用 remote 策略）",
+          "先尝试卡片；渲染失败或不支持 HTML 模板时改发文本",
+          "始终发送纯文本，不渲染图片"
+        ]
+      },
+      "card_quality": {
+        "description": "卡片画质",
+        "type": "int",
+        "default": 92,
+        "slider": {
+          "min": 40,
+          "max": 100,
+          "step": 2
+        },
+        "hint": "JPEG 质量，越高越清晰、体积越大。默认 92。"
+      },
+      "card_show_cover": {
+        "description": "卡片显示配图",
+        "type": "bool",
+        "default": true,
+        "hint": "在卡片中显示作品封面 / 条目配图（由插件经代理下载后内嵌，不依赖渲染服务的网络）。关闭可显著减小体积。"
+      },
+      "search_option_limit": {
+        "description": "候选清单最多显示条数",
+        "type": "int",
+        "default": 10,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        },
+        "hint": "搜索命中多个条目时，列出的编号清单最多显示多少条；用户用 /冻鳗 选择 <序号> 选择。"
+      },
+      "search_cover_limit": {
+        "description": "候选封面图张数",
+        "type": "int",
+        "default": 4,
+        "slider": {
+          "min": 0,
+          "max": 10,
+          "step": 1
+        },
+        "hint": "候选卡片中附带缩略图的数量，设为 0 关闭（省流量）。缩略图同样走插件代理下载。"
+      },
+      "session_ttl": {
+        "description": "候选/选择状态保留时间（秒）",
+        "type": "int",
+        "default": 900,
+        "slider": {
+          "min": 60,
+          "max": 7200,
+          "step": 60
+        },
+        "hint": "用户搜索并选择条目后，这段时间内可以直接用 /冻鳗 剧集 等指令复用该条目；过期后需要重新搜索。"
+      },
+      "show_source_link": {
+        "description": "附带来源链接",
+        "type": "bool",
+        "default": true,
+        "hint": "在文本结果末尾、以及卡片底部显示萌娘百科/Bangumi 页面链接。"
+      },
+      "cache_ttl": {
+        "description": "缓存时间（秒）",
+        "type": "int",
+        "default": 600,
+        "slider": {
+          "min": 0,
+          "max": 3600,
+          "step": 60
+        },
+        "hint": "相同查询在该时间内直接返回缓存，设为 0 关闭缓存。"
+      },
+      "max_concurrent": {
+        "description": "最大并发请求数",
+        "type": "int",
+        "default": 4,
+        "slider": {
+          "min": 1,
+          "max": 16,
+          "step": 1
+        },
+        "hint": "限制同时进行的 HTTP 请求数量，避免触发站点限流。"
+      }
+    }
+  }
+}

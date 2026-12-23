@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=820">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 820px; margin: 0 auto; padding: 22px; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #33344a;
+    background:
+      radial-gradient(circle at 14% 6%, rgba(255,175,210,.52), transparent 44%),
+      radial-gradient(circle at 88% 10%, rgba(155,195,255,.48), transparent 46%),
+      radial-gradient(circle at 46% 100%, rgba(170,245,225,.46), transparent 52%),
+      linear-gradient(140deg, #fff6fb 0%, #eff5ff 54%, #f2fffa 100%);
+  }
+  .card { width: 776px; position: relative; background: rgba(255,255,255,.90); border: 1.5px solid #fff;
+    border-radius: 30px; box-shadow: 0 18px 46px rgba(122,140,220,.20); padding: 26px 28px 22px; overflow: hidden; }
+  .card::before, .card::after { content: ""; position: absolute; border-radius: 50%; filter: blur(8px); }
+  .card::before { width: 220px; height: 220px; left: -50px; top: -70px;
+    background: linear-gradient(135deg, #ffd9ee, #fff1d2); opacity: .55; }
+  .card::after { width: 240px; height: 240px; right: -60px; bottom: -80px;
+    background: linear-gradient(135deg, #d8e7ff, #d9fff3); opacity: .60; }
+  .inner { position: relative; z-index: 1; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 15px; border-radius: 999px;
+    font-size: 13.5px; font-weight: 700; color: #fff; letter-spacing: .6px;
+    background: linear-gradient(120deg, #7fb8ff, #9a86ff); box-shadow: 0 6px 15px rgba(130,150,255,.34); }
+  .count { font-size: 12.5px; color: #a6a9c2; }
+  h1 { font-size: 25px; line-height: 1.35; margin: 13px 0 4px; color: #2b2c40; word-break: break-word; }
+  h1 .kw { background: linear-gradient(120deg, #ff7ab8, #7d7bff); -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent; }
+  .sub { font-size: 13px; color: #9a9db5; }
+
+  .opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+  .opt { display: flex; gap: 12px; align-items: center; min-width: 0; background: #fff; border: 1px solid #efeefb;
+    border-radius: 18px; padding: 10px 12px; box-shadow: 0 6px 16px rgba(140,150,220,.10); }
+  .opt .idx { flex: 0 0 30px; height: 30px; border-radius: 11px; display: flex; align-items: center;
+    justify-content: center; font-weight: 800; font-size: 15px; color: #fff;
+    background: linear-gradient(135deg, #ff9ac6, #8f8bff); box-shadow: 0 4px 10px rgba(150,140,255,.30); }
+  .opt .thumb { flex: 0 0 62px; }
+  .opt .thumb img { width: 62px; height: 84px; object-fit: cover; border-radius: 10px; display: block; }
+  .opt .thumb .ph { width: 62px; height: 84px; border-radius: 10px;
+    background: linear-gradient(135deg, #ffe9f4, #e8eeff); }
+  .opt .tx { min-width: 0; flex: 1; }
+  .opt .t { font-size: 14.5px; font-weight: 700; color: #34364e; line-height: 1.4;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .opt .s { font-size: 12px; color: #9a9db5; margin-top: 4px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+
+  .more { margin-top: 12px; font-size: 12.5px; color: #a6a9c2; text-align: center; }
+  .hint { margin-top: 16px; font-size: 13.5px; color: #6b6e8d; line-height: 1.8;
+    background: linear-gradient(120deg, #fff7fc, #f2f6ff); border: 1px dashed #ded5ff;
+    border-radius: 15px; padding: 11px 15px; }
+  .hint b { color: #7d6cff; }
+
+  .foot { display: flex; justify-content: flex-end; margin-top: 18px; padding-top: 13px;
+    border-top: 1px dashed #e6e6f5; }
+  .wm { font-weight: 700; font-size: 12px; letter-spacing: .5px;
+    background: linear-gradient(120deg, #ff8fc0, #8f8bff); -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="inner">
+      <div class="topbar">
+        <span class="badge">🔍 {{ card.source }}</span>
+        <span class="count">共 {{ card.count }} 个匹配</span>
+      </div>
+
+      <h1>「<span class="kw">{{ card.keyword }}</span>」</h1>
+      <div class="sub">命中多个条目，请选择要查看的那一个</div>
+
+      <div class="opts">
+        {% for item in card.options %}
+        <div class="opt">
+          <div class="idx">{{ item.index }}</div>
+          <div class="thumb">
+            {% if item.cover %}<img src="{{ item.cover }}" alt="thumb">{% else %}<div class="ph"></div>{% endif %}
+          </div>
+          <div class="tx">
+            <div class="t">{{ item.title }}</div>
+            {% if item.subtitle %}<div class="s">{{ item.subtitle }}</div>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      {% if card.hidden %}<div class="more">…… 还有 {{ card.hidden }} 个未显示</div>{% endif %}
+
+      {% if card.hint %}
+      <div class="hint">{{ card.hint }}</div>
+      {% else %}
+      <div class="hint">回复 <b>/冻鳗 选择 &lt;序号&gt;</b> 查看详情，例如 <b>/冻鳗 选择 1</b></div>
+      {% endif %}
+
+      <div class="foot"><span class="wm">我是冻鳗糕手</span></div>
+    </div>
+  </div>
+</body>
+</html>
