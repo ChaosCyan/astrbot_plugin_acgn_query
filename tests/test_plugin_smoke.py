@@ -469,6 +469,66 @@ def main() -> int:
         plugin._scope(type("OldEv", (), {"unified_msg_origin": "legacy:1"})()) == "legacy:1",
     )
 
+    print("\n[4e] 错误日志级别（warning / error）")
+    log_calls: list = []
+    orig_warning, orig_error = main_mod.logger.warning, main_mod.logger.error
+    main_mod.logger.warning = lambda msg, *a, **k: log_calls.append(("warning", msg, k))
+    main_mod.logger.error = lambda msg, *a, **k: log_calls.append(("error", msg, k))
+    try:
+        main_mod._log_failure("测试", main_mod.HttpError("HTTP 502", status=502))
+        check(
+            "HttpError 记为 warning（黄色）",
+            log_calls and log_calls[-1][0] == "warning" and "测试" in log_calls[-1][1],
+            str(log_calls[-1:]),
+        )
+        main_mod._log_failure("测试", ValueError("boom"))
+        check(
+            "未预期异常记为 error（红色）",
+            log_calls[-1][0] == "error" and "ValueError" in log_calls[-1][1],
+            str(log_calls[-1:]),
+        )
+        check("未预期异常带 exc_info 堆栈", log_calls[-1][2].get("exc_info") is True)
+
+        class BrokenBgm:
+            async def get_subject_detailed(self, sid):
+                raise main_mod.HttpError("HTTP 502（Bad Gateway）", status=502)
+
+        class LogEvent:
+            unified_msg_origin = "aiocqhttp:GroupMessage:777"
+
+            def get_group_id(self):
+                return "777"
+
+            def get_platform_name(self):
+                return "aiocqhttp"
+
+            def plain_result(self, text):
+                return text
+
+            def stop_event(self):
+                pass
+
+        original_bgm = plugin.bangumi
+        plugin.bangumi = BrokenBgm()
+        log_calls.clear()
+        try:
+
+            async def run_detail():
+                async for _ in plugin._send_subject_detail(LogEvent(), 10380):
+                    pass
+
+            asyncio.run(run_detail())
+        finally:
+            plugin.bangumi = original_bgm
+        check(
+            "指令查询失败路径写 warning 日志",
+            any(c[0] == "warning" and "Bangumi 查询" in c[1] for c in log_calls),
+            str(log_calls),
+        )
+    finally:
+        main_mod.logger.warning = orig_warning
+        main_mod.logger.error = orig_error
+
     print("\n[5] config hot-reload is re-entrant")
     config["network"]["proxy"] = ""
     config["bangumi"]["enable"] = False

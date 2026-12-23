@@ -48,8 +48,21 @@ except Exception:  # 旧版本没有 Web API：handler 可以直接返回 dict
         return data
 
 
+def _log_failure(what: str, exc: BaseException) -> None:
+    """在给用户返回错误提示的同时写入 AstrBot 日志。
+
+    - ``HttpError``（超时 / 网关 / 接口错误等预期内失败）：黄色 ``warning``；
+    - 其它异常（代码 bug 等未预期错误）：红色 ``error``，并附完整堆栈。
+    这样管理员能在 AstrBot 控制台看到与用户聊天里一致的失败记录。
+    """
+    if isinstance(exc, HttpError):
+        logger.warning(f"{LOG_PREFIX} {what}失败: {type(exc).__name__}: {exc}")
+    else:
+        logger.error(f"{LOG_PREFIX} {what}异常: {type(exc).__name__}: {exc}", exc_info=True)
+
+
 PLUGIN_NAME = "astrbot_plugin_acgn_query"
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.0.1"
 PLUGIN_DISPLAY_NAME = "我是冻鳗糕手"
 TEMPLATE_DIR = str(Path(__file__).resolve().parent / "templates")
 
@@ -606,6 +619,7 @@ class AcgnQueryPlugin(Star):
             )
             card = card_data.subject_card(data, cover=cover_uri, note=hint)
         except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
                 yield result
             return
@@ -1030,6 +1044,7 @@ class AcgnQueryPlugin(Star):
                 title, intro_only=intro_only, section=section
             )
         except Exception as exc:  # noqa: BLE001
+            _log_failure("萌娘百科查询", exc)
             async for result in self._send(event, f"萌娘百科查询失败：{exc}"):
                 yield result
             return
@@ -1100,6 +1115,7 @@ class AcgnQueryPlugin(Star):
                         yield result
                     return
             except Exception as exc:  # noqa: BLE001
+                _log_failure("Bangumi 查询", exc)
                 yield event.plain_result(f"Bangumi 查询失败：{exc}")
 
         # 萌百：匿名 opensearch，条目本身即可作为详情入口
@@ -1107,6 +1123,7 @@ class AcgnQueryPlugin(Star):
             try:
                 raw_pages = await self.moegirl.search(text)
             except Exception as exc:  # noqa: BLE001
+                _log_failure("萌娘百科查询", exc)
                 yield event.plain_result(f"萌娘百科查询失败：{exc}")
                 return
             items = [self._moegirl_item(raw) for raw in raw_pages]
@@ -1136,6 +1153,7 @@ class AcgnQueryPlugin(Star):
         try:
             results = await self.moegirl.search(text)
         except Exception as exc:  # noqa: BLE001
+            _log_failure("萌娘百科查询", exc)
             yield event.plain_result(f"萌娘百科查询失败：{exc}")
             return
         items = [self._moegirl_item(raw) for raw in results]
@@ -1240,6 +1258,7 @@ class AcgnQueryPlugin(Star):
                 limit=limit or None,
             )
         except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
             yield event.plain_result(f"Bangumi 查询失败：{exc}")
             return
         items = [self._bangumi_item(raw) for raw in results]
@@ -1256,6 +1275,7 @@ class AcgnQueryPlugin(Star):
         try:
             subject_id, hint = await self._resolve_subject_arg(event, raw)
         except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
             yield event.plain_result(f"Bangumi 查询失败：{exc}")
             return
         if subject_id is None:  # 已向用户发出候选清单
@@ -1308,6 +1328,7 @@ class AcgnQueryPlugin(Star):
             ):
                 yield result
         except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
                 yield result
 
@@ -1349,6 +1370,7 @@ class AcgnQueryPlugin(Star):
             ):
                 yield result
         except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
                 yield result
 
@@ -1388,6 +1410,7 @@ class AcgnQueryPlugin(Star):
             ):
                 yield result
         except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
                 yield result
 
@@ -1428,6 +1451,7 @@ class AcgnQueryPlugin(Star):
             ):
                 yield result
         except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
                 yield result
 
@@ -1479,6 +1503,7 @@ class AcgnQueryPlugin(Star):
             ):
                 yield result
         except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
                 yield result
 

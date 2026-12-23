@@ -1,7 +1,7 @@
 # 我是冻鳗糕手 · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.0.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.1-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-aiocqhttp%20%7C%20qq__official%20%7C%20more-9147FF)](#支持的平台)
@@ -38,6 +38,7 @@
 | 插件封面 | 插件目录下的 `logo.png` 即面板外显封面图（256×256，官方推荐尺寸） |
 | 国际化 | WebUI 英文环境下显示英文插件名、描述与配置项文案（`.astrbot-plugin/i18n/en-US.json`）；en-US 会话提供英文帮助与状态回复；附 `README_EN.md` |
 | **WebUI 状态面板** | 插件页独立视图 `views/dashboard`：数据源状态、配置摘要、已注册工具、会话数；一键「测试连通性」调用后端 Web API |
+| **失败日志** | 指令查询失败会写入 AstrBot 日志：预期内网络/接口失败为黄色 `warning`，未预期异常为红色 `error` + 堆栈；日志前缀 `[冻鳗]` |
 | **每会话输出偏好** | `/冻鳗 偏好 [图片卡片|自动|纯文本|默认]`，通过 `context.storage` 持久化，重载/重启后仍生效 |
 
 ## 安装
@@ -313,7 +314,7 @@ python tests/test_market_compliance.py     # 上架规范自检（metadata/包�
 python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 ```
 
-当前全部用例：**离线 517 项 + 联网 35 项，共 552 项全部通过**。
+当前全部用例：**离线 522 项 + 联网 35 项，共 557 项全部通过**。
 
 卡片视觉预览（需要 `playwright` 与 chromium）：
 
