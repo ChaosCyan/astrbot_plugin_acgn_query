@@ -44,8 +44,8 @@ _SKIP_TEXT_TAGS = {"style", "script", "noscript", "sup"}
 _NUMBERED_LABEL_RE = re.compile(r"^(.+?)(\d+)$")
 _WHITESPACE_RE = re.compile(r"\s+")
 _CJK = "\u3400-\u9fff"
-_CJK_LATIN_RE = re.compile(rf"([{_CJK}])([A-Za-z0-9])")
-_LATIN_CJK_RE = re.compile(rf"([A-Za-z0-9])([{_CJK}])")
+_CJK_LATIN_RE = re.compile(rf"([{_CJK}])([A-Za-z])")
+_LATIN_CJK_RE = re.compile(rf"([A-Za-z])([{_CJK}])")
 _MAX_HTML_CHARS = 4 * 1024 * 1024
 
 
@@ -189,6 +189,26 @@ def extract_facts(html: str) -> dict[str, Any]:
                 continue
             label = _node_text(kids[0])
             value = _node_text(kids[1])
+            if not label or not value or len(label) > 16 or label in basic_seen:
+                continue
+            basic_seen.add(label)
+            basic.append({"label": label, "value": _space_mixed(value)})
+
+    # 旧版信息框：table.moe-infobox（部分条目仍用这种表格布局，如「鹿目圆」），
+    # 每行两格 td/th 同样是「标签 / 值」。
+    for table in (
+        node for node in _walk(root) if node.tag == "table" and "moe-infobox" in node.classes()
+    ):
+        for row in (node for node in _walk(table) if node.tag == "tr"):
+            cells = [
+                cell
+                for cell in row.children
+                if isinstance(cell, _Node) and cell.tag in ("td", "th")
+            ]
+            if len(cells) != 2:
+                continue
+            label = _node_text(cells[0])
+            value = _node_text(cells[1])
             if not label or not value or len(label) > 16 or label in basic_seen:
                 continue
             basic_seen.add(label)

@@ -62,7 +62,7 @@ def _log_failure(what: str, exc: BaseException) -> None:
 
 
 PLUGIN_NAME = "astrbot_plugin_acgn_query"
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.1.1"
 PLUGIN_DISPLAY_NAME = "我是冻鳗糕手"
 TEMPLATE_DIR = str(Path(__file__).resolve().parent / "templates")
 

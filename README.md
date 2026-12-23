@@ -1,7 +1,7 @@
 # 我是冻鳗糕手 · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.1.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.1-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-aiocqhttp%20%7C%20qq__official%20%7C%20more-9147FF)](#支持的平台)
@@ -314,7 +314,7 @@ python tests/test_market_compliance.py     # 上架规范自检（metadata/包�
 python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 ```
 
-当前全部用例：**离线 554 项 + 联网 35 项，共 589 项全部通过**。
+当前全部用例：**离线 559 项 + 联网 35 项，共 594 项全部通过**。
 
 卡片视觉预览（需要 `playwright` 与 chromium）：
 

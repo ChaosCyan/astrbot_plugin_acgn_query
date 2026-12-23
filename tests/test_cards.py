@@ -419,11 +419,13 @@ WIKI_FACTS_HTML = """
   <div style="display:flex"><div>声优</div><div>（日语）冈本信彦<br>（汉语）林士程</div></div>
   <div style="display:flex"><div>萌点</div><div>颜艺、超能力者、学霸、高飞车、强气、傲娇、最强、萝莉控、白皮肤、短发、中长发、猫箱性别、项圈</div></div>
   <div style="display:flex"><div>身高</div><div>168cm</div></div>
+  <div style="display:flex"><div>年龄</div><div>14岁</div></div>
   <div>亲属或相关人</div>
 </div>
 <center><div class="acml-dataPanel">
   <table class="infotemplate"><tr><td>学园都市-书库：资料</td></tr><tr><td>机密</td></tr></table>
   <table><tr><td>资料分类</td><td>能力者</td></tr><tr><td>能力</td><td>一方通行</td></tr>
+    <tr><td>素养判定</td><td>超能力者Level 5</td></tr>
     <tr><td>具体表现1</td><td>重力反转</td></tr><tr><td>具体表现2</td><td>血液操控</td></tr>
     <tr><td>其他</td><td>高效演算</td></tr></table>
   <table><tr><td>资料分类</td><td>学园学生</td></tr><tr><td>暗部名称</td><td>集团（Group）</td></tr></table>
@@ -455,6 +457,12 @@ def test_wiki_facts() -> None:
     check("资料表标题", facts["extra_title"] == "学园都市-书库：资料", facts["extra_title"])
     check("能力字段", extra.get("能力") == "一方通行", str(extra.get("能力")))
     check(
+        "中英混排字母两侧补空格",
+        extra.get("素养判定") == "超能力者 Level 5",
+        str(extra.get("素养判定")),
+    )
+    check("数字与中文之间不额外加空格", basic.get("年龄") == "14岁", str(basic.get("年龄")))
+    check(
         "编号标签合并为具体表现",
         extra.get("具体表现") == "重力反转、血液操控",
         str(extra.get("具体表现")),
@@ -471,6 +479,23 @@ def test_wiki_facts() -> None:
     check(
         "has_facts 判断", wikiinfo.has_facts(facts) is True and wikiinfo.has_facts(empty) is False
     )
+
+    legacy_html = """
+    <table class="moe-infobox moe-infobox-legacy">
+      <tr><td>本名</td><td>鹿目圆</td></tr>
+      <tr><td>声优</td><td>悠木碧</td></tr>
+      <tr><td colspan="2">仅一格的行</td></tr>
+      <tr><td><span>萌点</span></td><td>圆神、小圆</td></tr>
+    </table>
+    """
+    legacy = wikiinfo.extract_facts(legacy_html)
+    legacy_basic = {item["label"]: item["value"] for item in legacy["basic"]}
+    check("旧版 table.moe-infobox 可解析", legacy_basic.get("本名") == "鹿目圆", str(legacy_basic))
+    check(
+        "旧版表字段",
+        legacy_basic.get("声优") == "悠木碧" and legacy_basic.get("萌点") == "圆神、小圆",
+    )
+    check("单格/合并行不被当成字段", len(legacy_basic) == 3, str(legacy_basic))
 
     print("\n[12] 萌百卡片接入信息框字段")
     page = {
