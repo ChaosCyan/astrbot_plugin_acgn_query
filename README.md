@@ -1,7 +1,7 @@
 # 我是冻鳗糕手 · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.0.1-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-aiocqhttp%20%7C%20qq__official%20%7C%20more-9147FF)](#支持的平台)
@@ -117,7 +117,7 @@ docker restart astrbot                 # 或在面板中重载插件
 | 卡片 | 用于指令 | 内容 |
 | --- | --- | --- |
 | **作品详情卡** `card_subject.html` | 条目 / 选择 / 唯一命中 | 封面、标题与原名、类型/平台/日期/集数 chips、大号评分与排名、标签、简介（约 170 字）、前 6 集、前 6 位角色与 CV |
-| **萌百条目卡** `card_moegirl.html` | 萌百 / 选择（萌百条目） | 条目配图（消歧义页会借用同名词条的图）、章节数/字数 chips、正文节选（约 260 字，已去除 `== 标题 ==` 与界面噪声）、章节标签 |
+| **萌百条目卡** `card_moegirl.html` | 萌百 / 选择（萌百条目） | 条目配图（消歧义页会借用同名词条的图）、章节数/字数 chips、**人物信息框字段**（本名/别号/发色/瞳色/身高/年龄/声优/萌点/所属团体…）与资料表字段（能力/素养判定/具体表现/就读学校/暗部…）、正文节选（约 260 字，已去除 `== 标题 ==` 与界面噪声）、章节标签 |
 | **候选卡** `card_options.html` | 搜索命中多条 | 双列缩略图 + 编号 + 标题 + 类型/日期/评分，底部提示 `/冻鳗 选择 N`；萌百候选也会批量取缩略图 |
 | **列表卡** `card_list.html` | 剧集 / 角色 / 相关 / 放送 / 人物 | 左标签 + 主内容 + 右侧日期或 CV，最多 18 行并提示剩余条数 |
 
@@ -314,7 +314,7 @@ python tests/test_market_compliance.py     # 上架规范自检（metadata/包�
 python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 ```
 
-当前全部用例：**离线 522 项 + 联网 35 项，共 557 项全部通过**。
+当前全部用例：**离线 554 项 + 联网 35 项，共 589 项全部通过**。
 
 卡片视觉预览（需要 `playwright` 与 chromium）：
 

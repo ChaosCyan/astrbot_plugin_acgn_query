@@ -50,6 +50,17 @@
     border: 1px solid #f1effb; border-radius: 16px; padding: 15px 18px; }
   .cut { margin-top: 8px; font-size: 12px; color: #a6a9c2; text-align: right; }
 
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+  .fact { display: flex; align-items: baseline; gap: 8px; min-width: 0; background: #fff;
+    border: 1px solid #f1edfc; border-radius: 12px; padding: 7px 11px;
+    font-size: 13.5px; line-height: 1.65; }
+  .fact.wide { grid-column: 1 / -1; }
+  .fact .fk { flex: 0 0 auto; font-size: 12px; font-weight: 700; color: #8a62e8;
+    background: linear-gradient(120deg, #f5edff, #fff0f8); border-radius: 999px;
+    padding: 1px 9px; white-space: nowrap; }
+  .fact .fv { min-width: 0; color: #474a66; overflow-wrap: anywhere; }
+  .facts.extra .fact { background: #fbf8ff; }
+
   .sec { margin-top: 18px; }
   .sec-title { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 700; color: #3a3b55; margin-bottom: 9px; }
   .sec-title::before { content: ""; width: 8px; height: 17px; border-radius: 6px;
@@ -94,6 +105,24 @@
           {% if card.truncated %}<div class="cut">（篇幅较长，以上为节选）</div>{% endif %}
         </div>
       </div>
+
+      {% if card.facts %}
+      <div class="sec">
+        <div class="sec-title">基本信息{% if card.facts_more %}<span class="tagline">还有 {{ card.facts_more }} 项</span>{% endif %}</div>
+        <div class="facts">
+          {% for f in card.facts %}<div class="fact{% if f.wide %} wide{% endif %}"><span class="fk">{{ f.label }}</span><span class="fv">{{ f.value }}</span></div>{% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if card.extra_facts %}
+      <div class="sec">
+        <div class="sec-title">{{ card.extra_title }}{% if card.extra_more %}<span class="tagline">还有 {{ card.extra_more }} 项</span>{% endif %}</div>
+        <div class="facts extra">
+          {% for f in card.extra_facts %}<div class="fact{% if f.wide %} wide{% endif %}"><span class="fk">{{ f.label }}</span><span class="fv">{{ f.value }}</span></div>{% endfor %}
+        </div>
+      </div>
+      {% endif %}
 
       {% if card.sections %}
       <div class="sec">

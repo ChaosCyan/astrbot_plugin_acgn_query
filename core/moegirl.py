@@ -21,6 +21,7 @@ from typing import Any
 
 from .http import HttpClient, HttpError
 from .utils import clamp, normalize, to_text, truncate
+from .wikiinfo import extract_facts
 
 # 章节标题形如 "== 简介 ==" 或 "=== 人物特点 ==="
 _SECTION_RE = re.compile(r"^(={2,6})\s*(.+?)\s*\1\s*$", re.MULTILINE)
@@ -180,6 +181,7 @@ class MoegirlClient:
         self.fallback_api_base = (fallback_api_base or "").rstrip("/")
         self.search_limit = clamp(search_limit, 1, 20, 5)
         self.extract_max_chars = clamp(extract_max_chars, 200, 8000, 1200)
+        self._facts_cache: dict[str, dict[str, Any]] = {}
 
     async def _request(self, params: dict[str, Any], *, cache_key: str | None = None) -> Any:
         """匿名调用 api.php，主地址失败时自动尝试备用地址。"""
@@ -398,6 +400,37 @@ class MoegirlClient:
             if actual in by_title:
                 images[alias] = by_title[actual]
         return images
+
+    async def get_wiki_facts(self, title: str) -> dict[str, Any]:
+        """抓取条目渲染 HTML 并解析信息框 / 资料表（extracts 接口不含表格）。
+
+        返回 ``{"basic": [...], "extra": [...], "extra_title": str}``；失败时返回空结构，
+        不影响正文与图片查询。页面 HTML 较大，这里只缓存解析后的精简字段（最多 64 条）。
+        """
+        title = to_text(title).strip()
+        empty: dict[str, Any] = {"basic": [], "extra": [], "extra_title": ""}
+        if not title:
+            return empty
+        cached = self._facts_cache.get(title)
+        if cached is not None:
+            return cached
+        bases = [self.api_base]
+        if self.fallback_api_base and self.fallback_api_base != self.api_base:
+            bases.append(self.fallback_api_base)
+        html = ""
+        for base in bases:
+            url = f"{base}/{urllib.parse.quote(title, safe='/')}"
+            try:
+                html = await self.http.get_text(url)
+            except HttpError:
+                continue
+            if html:
+                break
+        facts = extract_facts(html) if html else dict(empty)
+        if len(self._facts_cache) >= 64:
+            self._facts_cache.clear()
+        self._facts_cache[title] = facts
+        return facts
 
     async def resolve_title(self, title: str) -> tuple[str, str, list[str]]:
         """把用户/模型给的标题解析为真实存在的条目名（仅返回名称与说明）。

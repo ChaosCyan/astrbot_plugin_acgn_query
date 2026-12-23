@@ -62,7 +62,7 @@ def _log_failure(what: str, exc: BaseException) -> None:
 
 
 PLUGIN_NAME = "astrbot_plugin_acgn_query"
-PLUGIN_VERSION = "1.0.1"
+PLUGIN_VERSION = "1.1.0"
 PLUGIN_DISPLAY_NAME = "我是冻鳗糕手"
 TEMPLATE_DIR = str(Path(__file__).resolve().parent / "templates")
 
@@ -1062,8 +1062,16 @@ class AcgnQueryPlugin(Star):
                     cover_url = next((v for v in image_map.values() if v), "")
             except Exception as exc:  # noqa: BLE001
                 logger.debug(f"{LOG_PREFIX} 萌百条目配图回退失败: {exc}")
+        # 信息框/资料表（extracts 接口会丢表格）：只在要渲染卡片时抓页面 HTML 解析；
+        # 失败不影响正文（facts 为空时卡片退化为旧版样式）。
+        facts: dict = {}
+        if self._render_mode_for(event) != "纯文本":
+            try:
+                facts = await self.moegirl.get_wiki_facts(to_text(page.get("title")))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"{LOG_PREFIX} 萌百信息框解析失败: {exc}")
         cover_uri = await self.renderer.image_uri(cover_url)
-        card = card_data.moegirl_card(page, cover=cover_uri)
+        card = card_data.moegirl_card(page, cover=cover_uri, facts=facts)
         async for result in self._send_card(event, "moegirl", card, fallback):
             yield result
 

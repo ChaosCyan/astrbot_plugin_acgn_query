@@ -53,7 +53,7 @@ from core import moegirl as moe  # noqa: E402
 from core import render as render_mod  # noqa: E402
 from core.http import HttpClient  # noqa: E402
 
-OUT_DIR = Path(__file__).resolve().parent / "_preview"
+OUT_DIR = Path(os.environ.get("ACGN_PREVIEW_DIR") or (Path(__file__).resolve().parent / "_preview"))
 TEMPLATE_DIR = PLUGIN_ROOT / "templates"
 
 
@@ -95,10 +95,14 @@ async def collect(proxy: str) -> dict[str, dict]:
             print(f"    {cards['subject']['title']} | cover={'yes' if cover else 'no'}")
 
         print("[2] Moegirl card")
-        page = await moe_client.get_page_resolved("御坂美琴", max_chars=1200)
+        page = await moe_client.get_page_resolved("一方通行", max_chars=1200)
         cover2 = await make_uri(http, page.get("image") or "", renderer._encode)
-        cards["moegirl"] = card_data.moegirl_card(page, cover=cover2)
-        print(f"    {cards['moegirl']['title']} | cover={'yes' if cover2 else 'no'}")
+        facts = await moe_client.get_wiki_facts(str(page.get("title") or "一方通行"))
+        cards["moegirl"] = card_data.moegirl_card(page, cover=cover2, facts=facts)
+        print(
+            f"    {cards['moegirl']['title']} | cover={'yes' if cover2 else 'no'} | "
+            f"facts={len(cards['moegirl']['facts'])} extra={len(cards['moegirl']['extra_facts'])}"
+        )
 
         print("[3] Options card")
         if results:

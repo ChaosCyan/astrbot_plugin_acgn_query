@@ -1,7 +1,7 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.0.1-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
@@ -23,7 +23,7 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 - **Commands**: `/冻鳗` (alias `/acgn`) with search, candidate selection, subject details, episodes,
   characters, related works, daily calendar, person profiles and more.
 - **Image cards**: 4 dedicated HTML templates — subject detail, Moegirlpedia article, candidate options,
-  list card — with covers/images, grades, tags, episodes, cast and more.
+  list card — with covers/images, grades, tags, episodes, cast and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
 - **Candidate flow**: multiple matches show a numbered list; pick with `/冻鳗 选择 N`.
 - **Proxy support**: `http://`, `https://`, `socks5h://`, `socks4a://` (SOCKS needs `aiohttp-socks`).
 - **Resilience**: TTL cache, concurrency limit, gateway retry with exponential backoff, fallback API base,

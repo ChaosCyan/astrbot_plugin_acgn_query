@@ -186,14 +186,46 @@ def subject_card(
     }
 
 
+def _fact_rows(items: Any, *, max_items: int, max_value_chars: int) -> tuple[list[dict], int]:
+    """把 [{label, value}] 裁剪成卡片行：条数上限 + 每条值截断 + 长字段整行。"""
+    rows: list[dict] = []
+    total = 0
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        label = to_text(item.get("label")).strip()
+        value = to_text(item.get("value")).strip()
+        if not label or not value:
+            continue
+        total += 1
+        if len(rows) >= max_items:
+            continue
+        rows.append(
+            {
+                "label": esc(label),
+                "value": clip(value, max_value_chars),
+                # 长值（如萌点/声优）横跨两列，避免被挤成窄窄一列
+                "wide": len(value) > 24,
+            }
+        )
+    return rows, max(0, total - len(rows))
+
+
 def moegirl_card(
     page: dict,
     *,
     cover: str = "",
+    facts: dict | None = None,
     max_excerpt: int = 260,
     max_sections: int = 6,
+    max_facts: int = 12,
+    max_extra_facts: int = 12,
 ) -> dict:
-    """萌娘百科条目卡。``page`` 为 ``get_page_resolved()`` 的返回值。"""
+    """萌娘百科条目卡。``page`` 为 ``get_page_resolved()`` 的返回值。
+
+    ``facts`` 为 ``get_wiki_facts()`` 的返回值（信息框 + 资料表）；
+    没有传时卡片与旧版一致，只显示正文节选。
+    """
     title = to_text(page.get("title") or "（无标题）")
     sections = [to_text(s) for s in (page.get("sections") or []) if to_text(s)]
     chips: list[dict] = []
@@ -204,6 +236,12 @@ def moegirl_card(
         chips.append(_chip(f"约 {int(length)} 字", "✍"))
     if page.get("matched_section"):
         chips.append(_chip(f"定位：{page['matched_section']}", "📍"))
+
+    facts = facts if isinstance(facts, dict) else {}
+    fact_rows, facts_more = _fact_rows(facts.get("basic"), max_items=max_facts, max_value_chars=52)
+    extra_rows, extra_more = _fact_rows(
+        facts.get("extra"), max_items=max_extra_facts, max_value_chars=64
+    )
 
     return {
         "kind": "moegirl",
@@ -217,6 +255,11 @@ def moegirl_card(
         "note": clip(page.get("note"), 120),
         "truncated": bool(page.get("truncated")),
         "url": pretty_url(page.get("url")),
+        "facts": fact_rows,
+        "facts_more": facts_more,
+        "extra_facts": extra_rows,
+        "extra_more": extra_more,
+        "extra_title": esc(to_text(facts.get("extra_title")) or "资料表"),
     }
 
 

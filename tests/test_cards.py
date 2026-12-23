@@ -409,6 +409,122 @@ def test_moegirl_title_images() -> None:
     check("空列表返回空", empty == {})
 
 
+WIKI_FACTS_HTML = """
+<html><body>
+<style>.moe-infobox { color: red; }</style>
+<div class="moe-infobox infobox3">
+  <div class="infobox-image-container"><a><img src="x.png" alt=""></a></div>
+  <div style="font-weight:bold">基本资料</div>
+  <div style="display:flex"><div><span>本名</span></div><div>姓是两个字，名是三个字<sup class="reference">[1]</sup></div></div>
+  <div style="display:flex"><div>声优</div><div>（日语）冈本信彦<br>（汉语）林士程</div></div>
+  <div style="display:flex"><div>萌点</div><div>颜艺、超能力者、学霸、高飞车、强气、傲娇、最强、萝莉控、白皮肤、短发、中长发、猫箱性别、项圈</div></div>
+  <div style="display:flex"><div>身高</div><div>168cm</div></div>
+  <div>亲属或相关人</div>
+</div>
+<center><div class="acml-dataPanel">
+  <table class="infotemplate"><tr><td>学园都市-书库：资料</td></tr><tr><td>机密</td></tr></table>
+  <table><tr><td>资料分类</td><td>能力者</td></tr><tr><td>能力</td><td>一方通行</td></tr>
+    <tr><td>具体表现1</td><td>重力反转</td></tr><tr><td>具体表现2</td><td>血液操控</td></tr>
+    <tr><td>其他</td><td>高效演算</td></tr></table>
+  <table><tr><td>资料分类</td><td>学园学生</td></tr><tr><td>暗部名称</td><td>集团（Group）</td></tr></table>
+</div></center>
+</body></html>
+"""
+
+
+def test_wiki_facts() -> None:
+    print("\n[11] 萌百页面 HTML 信息框 / 资料表解析")
+    wikiinfo = importlib.import_module(f"{PACKAGE}.core.wikiinfo")
+    facts = wikiinfo.extract_facts(WIKI_FACTS_HTML)
+    basic = {item["label"]: item["value"] for item in facts["basic"]}
+    extra = {item["label"]: item["value"] for item in facts["extra"]}
+
+    check(
+        "解析出信息框字段",
+        "本名" in basic and "声优" in basic and "萌点" in basic,
+        str(list(basic)),
+    )
+    check("标题/分组文字未被当成字段", "基本资料" not in basic and "亲属或相关人" not in basic)
+    check("sup 脚注被忽略", "[1]" not in basic.get("本名", ""), basic.get("本名", ""))
+    check("style 文本不混入", all("color:red" not in v for v in basic.values()))
+    check(
+        "<br> 变空格、声优两行保留",
+        "冈本信彦" in basic.get("声优", "") and "林士程" in basic.get("声优", ""),
+        basic.get("声优", ""),
+    )
+    check("资料表标题", facts["extra_title"] == "学园都市-书库：资料", facts["extra_title"])
+    check("能力字段", extra.get("能力") == "一方通行", str(extra.get("能力")))
+    check(
+        "编号标签合并为具体表现",
+        extra.get("具体表现") == "重力反转、血液操控",
+        str(extra.get("具体表现")),
+    )
+    check(
+        "重复资料分类合并", extra.get("资料分类") == "能力者、学园学生", str(extra.get("资料分类"))
+    )
+    check("资料表其他字段", extra.get("暗部名称") == "集团（Group）", str(extra.get("暗部名称")))
+    check("机密标题未混入", "机密" not in facts["extra_title"] and "机密" not in extra)
+
+    empty = wikiinfo.extract_facts("<html><body><p>没有信息框</p></body></html>")
+    check("无信息框返回空结构", empty["basic"] == [] and empty["extra"] == [])
+    check("空 HTML 安全", wikiinfo.extract_facts("")["basic"] == [])
+    check(
+        "has_facts 判断", wikiinfo.has_facts(facts) is True and wikiinfo.has_facts(empty) is False
+    )
+
+    print("\n[12] 萌百卡片接入信息框字段")
+    page = {
+        "title": "一方通行",
+        "content": "一方通行（Accelerator）是《魔法禁书目录》的登场角色。" * 20,
+        "sections": ["人物介绍", "性格", "外貌"],
+        "url": "https://zh.moegirl.org.cn/一方通行",
+        "truncated": True,
+        "full_length": 8935,
+    }
+    card = cards.moegirl_card(page, cover="", facts=facts)
+    check("卡片带 facts", len(card["facts"]) >= 3, str(card["facts"]))
+    check("卡片带 extra_facts", len(card["extra_facts"]) >= 3, str(card["extra_facts"]))
+    check("卡片 extra_title", card["extra_title"] == "学园都市-书库：资料")
+    long_fact = next((f for f in card["facts"] if f["label"] == "萌点"), None)
+    check("长字段 wide 标记", bool(long_fact and long_fact.get("wide")))
+    check("短字段不 wide", any(f["label"] == "身高" and not f["wide"] for f in card["facts"]))
+    many = {"basic": [{"label": f"字段{i}", "value": "v"} for i in range(30)]}
+    capped = cards.moegirl_card(page, facts=many)
+    check("facts 条数上限 12", len(capped["facts"]) == 12, str(len(capped["facts"])))
+    check("facts_more 记录隐藏数", capped["facts_more"] == 18, str(capped["facts_more"]))
+    plain_card = cards.moegirl_card(page)
+    check("无 facts 时向后兼容", plain_card["facts"] == [] and plain_card["extra_facts"] == [])
+
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(TEMPLATE_DIR)), autoescape=False)
+    html = env.get_template(render_mod.TEMPLATE_FILES["moegirl"]).render(card=card)
+    check("模板含基本信息标题", "基本信息" in html)
+    check("模板含资料表标题", "学园都市-书库：资料" in html)
+    check("模板渲染出声优字段", "冈本信彦" in html)
+    check("模板渲染能力字段", "一方通行" in html)
+    check("模板渲染具体表现", "重力反转" in html)
+    check("模板长字段 wide 类", 'class="fact wide"' in html)
+    no_facts_html = env.get_template(render_mod.TEMPLATE_FILES["moegirl"]).render(card=plain_card)
+    check("无 facts 模板不渲染空网格", "基本信息" not in no_facts_html)
+
+    moe_mod = importlib.import_module(f"{PACKAGE}.core.moegirl")
+
+    class FakeHtmlHttp:
+        def __init__(self):
+            self.calls = []
+
+        async def get_text(self, url, **kwargs):
+            self.calls.append(url)
+            return WIKI_FACTS_HTML
+
+    fake_http = FakeHtmlHttp()
+    client = moe_mod.MoegirlClient(fake_http)  # type: ignore[arg-type]
+    fetched = _run(client.get_wiki_facts("一方通行"))
+    check("MoegirlClient 抓取并解析页面 HTML", bool(fetched.get("basic")))
+    check("请求的是条目页面 URL", fake_http.calls and "%E4%B8%80%E6%96%B9" in fake_http.calls[0])
+    _run(client.get_wiki_facts("一方通行"))
+    check("同一标题第二次走缓存", len(fake_http.calls) == 1, str(len(fake_http.calls)))
+
+
 def main() -> int:
     print("=" * 60)
     print("astrbot_plugin_acgn_query :: card tests")
@@ -423,6 +539,7 @@ def main() -> int:
     test_error_snippet()
     test_bangumi_retry()
     test_moegirl_title_images()
+    test_wiki_facts()
     print("\n" + "=" * 60)
     print(f"RESULT: {PASS} passed, {FAIL} failed")
     print("=" * 60)
