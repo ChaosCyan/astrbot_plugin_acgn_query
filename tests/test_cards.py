@@ -77,7 +77,10 @@ def sample_subject() -> dict:
             {"id": i, "name": f"角色{i}", "relation": "主角", "actors": ["声优A", "声优B"]}
             for i in range(1, 16)
         ],
-        "persons": [{"id": 1, "name": "脚本", "relation": "脚本"}],
+        "persons": [
+            {"id": i, "name": f"制作{i}", "relation": "监督" if i == 1 else "脚本"}
+            for i in range(1, 11)
+        ],
     }
 
 
@@ -112,6 +115,12 @@ def test_subject_card() -> None:
     check("characters 上限 6", len(card["characters"]) == 6, str(len(card["characters"])))
     check("character_more 正确", card["character_more"] == 9, str(card["character_more"]))
     check("cv 拼接", card["characters"][0]["cv"] == "声优A、声优B", card["characters"][0]["cv"])
+    check("staff 上限 8", len(card["staff"]) == 8, str(len(card["staff"])))
+    check("staff_more 正确", card["staff_more"] == 2, str(card["staff_more"]))
+    check(
+        "staff 姓名/职位",
+        card["staff"][0]["name"] == "制作1" and card["staff"][0]["relation"] == "监督",
+    )
     check("note 透传", card["note"] == "已选择 1")
     check("cover 透传", card["cover"].startswith("data:image/"))
 
@@ -199,6 +208,8 @@ def test_templates() -> None:
     check("subject 含评分", "8.8" in html_subject)
     check("subject 含剧集", "第1话" in html_subject)
     check("subject 含 CV", "声优A" in html_subject)
+    check("subject 含制作人员", "制作人员" in html_subject and "制作1" in html_subject)
+    check("subject 制作人员还有提示", "还有 2 位未显示" in html_subject)
     html_moe = env.get_template(render_mod.TEMPLATE_FILES["moegirl"]).render(card=cases["moegirl"])
     check("moegirl 含提示", "来自主条目" in html_moe)
     check("moegirl 含章节", "章节0" in html_moe)
@@ -533,6 +544,36 @@ def test_wiki_facts() -> None:
 
     moe_mod = importlib.import_module(f"{PACKAGE}.core.moegirl")
 
+    fact_text = moe_mod.format_facts(facts)
+    check(
+        "format_facts 含基本信息标题",
+        "【基本信息】" in fact_text and "- 本名：" in fact_text,
+        fact_text[:200],
+    )
+    check(
+        "format_facts 含资料表标题",
+        "【学园都市-书库：资料】" in fact_text and "- 具体表现：" in fact_text,
+    )
+    check(
+        "format_facts 空输入", moe_mod.format_facts(None) == "" and moe_mod.format_facts({}) == ""
+    )
+    capped_text = moe_mod.format_facts(
+        {"basic": [{"label": f"字段{i}", "value": "值"} for i in range(15)]}
+    )
+    check("format_facts 字段上限与提示", "还有 3 项未显示" in capped_text, capped_text[-80:])
+    page_text = moe_mod.format_page(page, facts=facts, include_link=False)
+    check("format_page 注入基本信息", "【基本信息】" in page_text and "冈本信彦" in page_text)
+    check(
+        "format_page 信息框在正文之前",
+        page_text.index("【基本信息】") < page_text.index("一方通行（Accelerator）")
+        if "一方通行（Accelerator）" in page_text
+        else True,
+    )
+    check(
+        "format_page 无 facts 保持原样",
+        "【基本信息】" not in moe_mod.format_page(page, include_link=False),
+    )
+
     class FakeHtmlHttp:
         def __init__(self):
             self.calls = []
@@ -548,6 +589,15 @@ def test_wiki_facts() -> None:
     check("请求的是条目页面 URL", fake_http.calls and "%E4%B8%80%E6%96%B9" in fake_http.calls[0])
     _run(client.get_wiki_facts("一方通行"))
     check("同一标题第二次走缓存", len(fake_http.calls) == 1, str(len(fake_http.calls)))
+    client._facts_ttl = 0
+    _run(client.get_wiki_facts("一方通行"))
+    check(
+        "facts_ttl=0 时不吃缓存（重新抓取）", len(fake_http.calls) == 2, str(len(fake_http.calls))
+    )
+    client_default = moe_mod.MoegirlClient(fake_http)  # type: ignore[arg-type]
+    check(
+        "facts TTL 默认为 1800s", client_default._facts_ttl == 1800, str(client_default._facts_ttl)
+    )
 
 
 def main() -> int:

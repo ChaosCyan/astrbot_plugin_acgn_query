@@ -167,6 +167,8 @@ class HttpClient:
         user_agent: str = "AstrBot-ACGN-Query/1.0",
         max_concurrent: int = 4,
         cache_ttl: int = 600,
+        min_interval: float = 0.35,
+        max_429_retries: int = 2,
     ) -> None:
         self.proxy = normalize_proxy(proxy)
         self.timeout = max(3, int(timeout))
@@ -177,6 +179,11 @@ class HttpClient:
         self._session_lock = asyncio.Lock()
         self._socks_warned = False
         self._last_headers: dict[str, str] = {}
+        # 同一 host 两次请求的最小间隔 + 429 重试次数
+        self.min_interval = max(0.0, float(min_interval))
+        self.max_429_retries = max(0, int(max_429_retries))
+        self._host_locks: dict[str, asyncio.Lock] = {}
+        self._host_next_at: dict[str, float] = {}
 
     @property
     def last_headers(self) -> dict[str, str]:
@@ -240,6 +247,37 @@ class HttpClient:
                 "配置了 SOCKS 代理但缺少 aiohttp-socks 依赖，请改用 http:// 代理"
             ) from exc
 
+    @staticmethod
+    def _host_key(url: str) -> str:
+        return (urllib.parse.urlparse(url).netloc or "").lower()
+
+    async def _throttle(self, url: str) -> None:
+        """按 host 保证两次请求之间至少间隔 ``min_interval`` 秒。"""
+        if self.min_interval <= 0:
+            return
+        host = self._host_key(url)
+        if not host:
+            return
+        lock = self._host_locks.setdefault(host, asyncio.Lock())
+        async with lock:
+            wait = self._host_next_at.get(host, 0.0) - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._host_next_at[host] = time.monotonic() + self.min_interval
+
+    @staticmethod
+    def _retry_delay(headers: Mapping[str, str], attempt: int) -> float:
+        """解析 429 的等待时间：优先 Retry-After，否则指数退避（1s/2s…）。"""
+        raw = ""
+        try:
+            raw = str(headers.get("Retry-After") or "").strip()
+            delay = float(raw) if raw else 0.0
+        except (TypeError, ValueError):
+            delay = 0.0
+        if delay <= 0:
+            delay = float(2 ** max(0, attempt - 1))
+        return min(max(delay, 0.5), 30.0)
+
     async def request(
         self,
         method: str,
@@ -266,35 +304,51 @@ class HttpClient:
         await self._require_socks_support()
         session = await self._get_session()
 
-        try:
-            async with (
-                self._semaphore,
-                session.request(
-                    method=method.upper(),
-                    url=url,
-                    params=dict(params) if params else None,
-                    json=json_body,
-                    data=data,
-                    headers=dict(headers) if headers else None,
-                    proxy=self.proxy,
-                ) as response,
-            ):
-                raw = await response.read()
-                content_type = response.headers.get("Content-Type", "")
-                self._last_headers = dict(response.headers)
-                parsed, text = decode_body(raw, content_type)
-                if response.status >= 400:
-                    snippet = error_snippet(text)
-                    detail = f"HTTP {response.status}"
-                    if snippet:
-                        detail += f"（{snippet}）"
-                    raise HttpError(detail, status=response.status, url=url)
-        except HttpError:
-            raise
-        except asyncio.TimeoutError as exc:
-            raise HttpError(f"请求超时（{self.timeout}s）: {url}", url=url) from exc
-        except aiohttp.ClientError as exc:
-            raise HttpError(f"网络错误: {type(exc).__name__}: {exc}", url=url) from exc
+        attempts = 1 + self.max_429_retries
+        retry_delay: float | None = None
+        for attempt in range(1, attempts + 1):
+            await self._throttle(url)
+            retry_delay = None
+            try:
+                async with (
+                    self._semaphore,
+                    session.request(
+                        method=method.upper(),
+                        url=url,
+                        params=dict(params) if params else None,
+                        json=json_body,
+                        data=data,
+                        headers=dict(headers) if headers else None,
+                        proxy=self.proxy,
+                    ) as response,
+                ):
+                    raw = await response.read()
+                    content_type = response.headers.get("Content-Type", "")
+                    self._last_headers = dict(response.headers)
+                    parsed, text = decode_body(raw, content_type)
+                    if response.status == 429 and attempt < attempts:
+                        retry_delay = self._retry_delay(response.headers, attempt)
+                    elif response.status >= 400:
+                        snippet = error_snippet(text)
+                        detail = f"HTTP {response.status}"
+                        if snippet:
+                            detail += f"（{snippet}）"
+                        raise HttpError(detail, status=response.status, url=url)
+            except HttpError:
+                raise
+            except asyncio.TimeoutError as exc:
+                raise HttpError(f"请求超时（{self.timeout}s）: {url}", url=url) from exc
+            except aiohttp.ClientError as exc:
+                raise HttpError(f"网络错误: {type(exc).__name__}: {exc}", url=url) from exc
+
+            if retry_delay is not None:
+                logger.warning(
+                    f"{LOG_PREFIX} 触发限流 HTTP 429，{retry_delay:.1f} 秒后重试"
+                    f"（第 {attempt}/{attempts - 1} 次重试）: {url}"
+                )
+                await asyncio.sleep(retry_delay)
+                continue
+            break
 
         result: Any = parsed if expect_json else text
         if result is None and expect_json:
@@ -330,6 +384,7 @@ class HttpClient:
         """
         await self._require_socks_support()
         session = await self._get_session()
+        await self._throttle(url)
         try:
             async with (
                 self._semaphore,

@@ -1,7 +1,7 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.1.1-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
@@ -21,12 +21,18 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 - **Natural language**: 9 LLM function tools; ask "Who is Misaka Mikoto?" / "Steins;Gate rating and cast?"
   and the model queries real data before answering.
 - **Commands**: `/冻鳗` (alias `/acgn`) with search, candidate selection, subject details, episodes,
-  characters, related works, daily calendar, person profiles and more.
+  characters, related works, daily calendar, person profiles, and person/character works.
 - **Image cards**: 4 dedicated HTML templates — subject detail, Moegirlpedia article, candidate options,
-  list card — with covers/images, grades, tags, episodes, cast and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
-- **Candidate flow**: multiple matches show a numbered list; pick with `/冻鳗 选择 N`.
+  list card — with covers/images, grades, tags, episodes, cast, **staff credits**, and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
+- **Works lists**: `/冻鳗 作品 <personID> [N]` for a person's works (with staff roles such as 补间动画/OP・ED 分镜);
+  `/冻鳗 作品 角色 <characterID> [N]` for a character's appearances (主角/配角). The `bangumi_person` LLM tool includes top 12 works.
+- **Facts in text & LLM**: Moegirlpedia text replies and the `moegirl_article` tool now include `【基本信息】` and data-panel fields
+  (name, voice actor, moe traits, abilities, school, …) — not only the image card.
+- **Candidate flow**: multiple matches show a numbered list; pick with `/冻鳗 选择 N`. Candidate lists and the current
+  selection are persisted in `context.storage`, so they survive reloads/restarts within the TTL.
 - **Proxy support**: `http://`, `https://`, `socks5h://`, `socks4a://` (SOCKS needs `aiohttp-socks`).
-- **Resilience**: TTL cache, concurrency limit, gateway retry with exponential backoff, fallback API base,
+- **Resilience**: TTL cache, concurrency limit, per-host request throttling (0.35s), HTTP 429 backoff
+  (`Retry-After` or exponential, up to 2 retries), gateway retry, fallback API base,
   automatic title fallback (full/half-width brackets, base title) and candidate suggestions.
 - **Per-session preferences**: `/冻鳗 偏好 [图片卡片|自动|纯文本|默认]` persists the output format via
   AstrBot `context.storage`.
@@ -97,7 +103,8 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 | `/冻鳗 相关 [ID\|name]` | Related works |
 | `/冻鳗 放送 [星期]` | Daily air schedule |
 | `/冻鳗 人物 <id>` / `/冻鳗 人物 角色 <id>` | Bangumi person / character profile |
-| `/冻鳗 萌百 [title] [--章节 名称] [--简介]` | Moegirlpedia article |
+| `/冻鳗 作品 <personID> [N]` / `/冻鳗 作品 角色 <characterID> [N]` | Person's works / character's appearances (default 20, max 50) |
+| `/冻鳗 萌百 [title] [--章节 名称] [--简介]` | Moegirlpedia article (includes infobox/data-panel facts) |
 | `/冻鳗 状态` | Runtime status |
 | `/冻鳗 偏好 [mode]` | Per-session output format (persisted via `context.storage`) |
 | `/冻鳗 重载` | Reload config (admin) |
@@ -105,8 +112,9 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 
 ## LLM tools
 
-`moegirl_search`, `moegirl_article`, `bangumi_search`, `bangumi_subject`, `bangumi_episodes`,
-`bangumi_characters`, `bangumi_related`, `bangumi_calendar`, `bangumi_person`
+`moegirl_search`, `moegirl_article` (includes infobox facts), `bangumi_search`, `bangumi_subject`,
+`bangumi_episodes`, `bangumi_characters`, `bangumi_related`, `bangumi_calendar`,
+`bangumi_person` (includes top works)
 
 ## Troubleshooting
 
@@ -117,6 +125,9 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 - **Cards not sent / only text** → AstrBot T2I must use the remote strategy; or set `render_mode` to 自动 / 纯文本.
 - **Cards have large blank margins** → make sure the latest `templates/` are installed (viewport meta + centring).
 - **Missing `aiohttp_socks`** → `pip install aiohttp-socks` or use an HTTP proxy.
+- **HTTP 429** → the HTTP layer throttles per host and retries with backoff (warning in logs); try again later if it persists.
+- **Moegirlpedia infobox fields missing** → only `.moe-infobox` (including legacy `table.moe-infobox`) and `.acml-dataPanel` are parsed;
+  unusual templates fall back to plain excerpt without affecting the query.
 
 ## Development & tests
 
@@ -131,7 +142,14 @@ python tests/test_tools_contract.py
 python tests/test_plugin_smoke.py
 python tests/test_market_compliance.py
 python tests/verify_live.py --proxy http://127.0.0.1:7890
+
+# CI-only checks
+python tests/test_dashboard_e2e.py   # Playwright dashboard E2E (needs playwright + chromium)
+python tests/test_real_host.py       # real AstrBot 4.30.5 host registry/FunctionTool smoke
 ```
+
+Current offline suite: **619 checks**; plus 35 live checks, 21 dashboard browser checks and 26 real-host checks.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guidelines.
 
 - The plugin follows the [AstrBot plugin docs](https://docs.astrbot.app/dev/star/plugin-new.html) and
   [plugin market spec](https://docs.astrbot.app/dev/plugin-market/2026-11-25.html).

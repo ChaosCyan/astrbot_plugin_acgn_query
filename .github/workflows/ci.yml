@@ -47,3 +47,35 @@ jobs:
           python tests/test_plugin_smoke.py
       - name: Market compliance
         run: python tests/test_market_compliance.py
+
+  dashboard-e2e:
+    name: Dashboard E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Dashboard browser E2E
+        run: python tests/test_dashboard_e2e.py
+
+  host-compat:
+    name: Real AstrBot host (4.30.5)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install real AstrBot
+        run: |
+          python -m pip install --upgrade pip
+          pip install astrbot==4.30.5
+      - name: Real-host registration & FunctionTool smoke
+        run: python tests/test_real_host.py

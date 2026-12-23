@@ -169,6 +169,17 @@
       </div>
       {% endif %}
 
+      {% if card.staff %}
+      <div class="sec">
+        <div class="sec-title">制作人员{% if card.staff_more %}<span class="more">还有 {{ card.staff_more }} 位未显示</span>{% endif %}</div>
+        <div class="chars">
+          {% for person in card.staff %}
+          <div class="ch"><b>{{ person.name }}</b>{% if person.relation %}<span class="rel">{{ person.relation }}</span>{% endif %}</div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
       <div class="foot">
         <span class="link">{{ card.url }}</span>
         <span class="wm">我是冻鳗糕手</span>

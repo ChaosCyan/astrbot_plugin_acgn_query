@@ -102,6 +102,10 @@ class FakeContext:
         self.web_routes[route] = {"handler": handler, "methods": list(methods), "desc": desc}
 
 
+async def _collect(agen):
+    return [item async for item in agen]
+
+
 def main() -> int:
     print("=" * 60)
     print("astrbot_plugin_acgn_query :: plugin smoke test")
@@ -160,6 +164,11 @@ def main() -> int:
         str(plugin.moegirl.extract_max_chars),
     )
     check("moegirl fallback base", plugin.moegirl.fallback_api_base == "https://mzh.moegirl.org.cn")
+    check(
+        "moegirl facts TTL 跟随 cache_ttl",
+        plugin.moegirl._facts_ttl == 300,
+        str(plugin.moegirl._facts_ttl),
+    )
 
     print("\n[2] tools registered through context")
     check("9 tools added", len(ctx.added) == 9, str(len(ctx.added)))
@@ -182,6 +191,7 @@ def main() -> int:
         "cmd_related",
         "cmd_calendar",
         "cmd_person",
+        "cmd_works",
         "cmd_proxy",
         "cmd_select",
         "cmd_list",
@@ -213,12 +223,15 @@ def main() -> int:
         "相关",
         "放送",
         "人物",
+        "作品",
         "代理",
     ]:
         check(f"子指令「{name}」已注册", f'@acgn.command("{name}"' in source)
     check("说明指令不再叫 帮助", '@acgn.command("帮助"' not in source)
     check("说明指令不含 help 别名", 'alias={"help"' not in source)
     check("帮助文本使用中文前缀 /冻鳗", "/冻鳗" in main_mod.HELP_TEXT)
+    check("帮助文本含新指令 作品", "/冻鳗 作品" in main_mod.HELP_TEXT)
+    check("帮助文本含信息框字段说明", "信息框" in main_mod.HELP_TEXT)
     check("帮助文本不含旧英文指令", "/acgn search" not in main_mod.HELP_TEXT)
     check("插件显示名为 我是冻鳗糕手", main_mod.PLUGIN_DISPLAY_NAME == "我是冻鳗糕手")
 
@@ -353,6 +366,46 @@ def main() -> int:
     asyncio.run(run_pref("默认"))
     check("cmd_pref 默认恢复全局", plugin._render_mode_for(ev) == "图片卡片")
     check("cmd_pref 已清除 storage", pref_key not in ctx.storage.data)
+
+    print("\n[4b-1b] 候选/已选状态持久化（context.storage）")
+
+    class SelEvent:
+        unified_msg_origin = "aiocqhttp:GroupMessage:556"
+
+        def get_group_id(self):
+            return "556"
+
+        def get_platform_name(self):
+            return "aiocqhttp"
+
+    sel_scope = plugin._scope(SelEvent())
+    sel_items = [
+        base_selection.SelectionItem(
+            id=10380, title="命运石之门", subtitle="动画", source="Bangumi"
+        ),
+        base_selection.SelectionItem(
+            id=101788, title="神圣之门", subtitle="游戏", source="Bangumi"
+        ),
+    ]
+    plugin.selection.remember(sel_scope, sel_items, source="Bangumi", keyword="石头门")
+    plugin.selection.select(sel_scope, 2)
+    asyncio.run(plugin._persist_selection(sel_scope))
+    sel_key = plugin._selection_key(sel_scope)
+    check("候选状态写入 storage", sel_key in ctx.storage.data, str(ctx.storage.data.keys()))
+    plugin_sel = plugin_cls(ctx, config)
+    asyncio.run(plugin_sel.initialize())
+    restored_sel = plugin_sel._state(SelEvent())
+    check("新实例恢复候选清单", restored_sel is not None and len(restored_sel.items) == 2)
+    check(
+        "新实例恢复已选条目",
+        restored_sel is not None
+        and restored_sel.current is not None
+        and restored_sel.current.id == 101788,
+    )
+    check("新实例恢复 keyword", restored_sel is not None and restored_sel.keyword == "石头门")
+    plugin_sel.selection.clear(sel_scope)
+    asyncio.run(plugin_sel._persist_selection(sel_scope))
+    check("清除后 storage 键删除", sel_key not in ctx.storage.data)
 
     print("\n[4b-2] 英文回复（en-US）")
     ctx.locale = "en-US"
@@ -528,6 +581,76 @@ def main() -> int:
     finally:
         main_mod.logger.warning = orig_warning
         main_mod.logger.error = orig_error
+
+    print("\n[4f] /冻鳗 作品 指令（人物参与作品 / 角色登场作品）")
+
+    class WorksFakeBgm:
+        async def get_person(self, person_id):
+            return {"id": person_id, "name": "佐藤卓哉", "url": "https://bgm.tv/person/200"}
+
+        async def get_person_subjects(self, person_id, *, limit=20):
+            return [
+                {"id": 3621, "name": "魔神坛斗士", "type": "动画", "staff": "补间动画"},
+                {"id": 1, "name": "X", "type": "游戏", "staff": "脚本"},
+            ]
+
+        async def get_character(self, character_id):
+            return {
+                "id": character_id,
+                "name": "冈部伦太郎",
+                "url": "https://bgm.tv/character/12392",
+            }
+
+        async def get_character_subjects(self, character_id, *, limit=20):
+            return [{"id": 3154, "name": "命运石之门", "type": "游戏", "staff": "主角"}]
+
+    class WorksEvent:
+        unified_msg_origin = "aiocqhttp:GroupMessage:557"
+        outputs: list = []
+
+        def get_group_id(self):
+            return "557"
+
+        def get_platform_name(self):
+            return "aiocqhttp"
+
+        def plain_result(self, text):
+            self.outputs.append(text)
+            return text
+
+        def stop_event(self):
+            pass
+
+    original_bgm = plugin.bangumi
+    original_mode = plugin._summary.get("render_mode")
+    works_event = WorksEvent()
+    try:
+        plugin.bangumi = WorksFakeBgm()
+        plugin._summary["render_mode"] = "纯文本"
+        asyncio.run(_collect(plugin.cmd_works(works_event, "200")))
+        check(
+            "人物作品输出",
+            any("人物参与作品：佐藤卓哉" in m and "魔神坛斗士" in m for m in works_event.outputs),
+            str(works_event.outputs[-1:]),
+        )
+        works_event.outputs.clear()
+        asyncio.run(_collect(plugin.cmd_works(works_event, "角色 12392")))
+        check(
+            "角色作品输出",
+            any("角色登场作品：冈部伦太郎" in m and "命运石之门" in m for m in works_event.outputs),
+            str(works_event.outputs[-1:]),
+        )
+        works_event.outputs.clear()
+        asyncio.run(_collect(plugin.cmd_works(works_event, "")))
+        check(
+            "作品用法提示",
+            any("用法：/冻鳗 作品" in m for m in works_event.outputs),
+            str(works_event.outputs[-1:]),
+        )
+    finally:
+        plugin.bangumi = original_bgm
+        if original_mode is not None:
+            plugin._summary["render_mode"] = original_mode
 
     print("\n[5] config hot-reload is re-entrant")
     config["network"]["proxy"] = ""

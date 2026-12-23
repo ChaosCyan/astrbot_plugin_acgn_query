@@ -40,6 +40,7 @@ except ImportError:  # 兼容 v4.30.0 之前的旧布局
 from ..core import bangumi as bgm_fmt
 from ..core import moegirl as moe_fmt
 from ..core.http import HttpError
+from ..core.utils import to_text
 
 LOG_PREFIX = "[ACGN]"
 
@@ -116,10 +117,16 @@ async def _moegirl_article(
             max_chars=int(max_chars) if max_chars else None,
             section=str(section or ""),
         )
+        facts = {}
+        try:
+            facts = await client.get_wiki_facts(str(page.get("title") or title))
+        except Exception as exc:  # noqa: BLE001 - 信息框失败不影响正文
+            logger.debug(f"{LOG_PREFIX} 萌百信息框获取失败: {exc}")
         return moe_fmt.format_page(
             page,
             section_hint=page.get("matched_section") or "",
             include_link=ctx.show_source_link,
+            facts=facts,
         )
     except Exception as exc:  # noqa: BLE001
         return _error(exc, f"萌娘百科条目「{title}」")
@@ -251,11 +258,28 @@ async def _bangumi_person(
         if not id:
             return "请提供 Bangumi 人物或角色 ID。"
         client = ctx.bangumi_ready()
-        if str(kind or "person").strip().lower() == "character":
+        is_character = str(kind or "person").strip().lower() == "character"
+        if is_character:
             data = await client.get_character(int(id))
-            return ctx.with_link(bgm_fmt.format_character_detail(data), data.get("url") or "")
-        data = await client.get_person(int(id))
-        return ctx.with_link(bgm_fmt.format_person_detail(data), data.get("url") or "")
+            detail = bgm_fmt.format_character_detail(data)
+            try:
+                subjects = await client.get_character_subjects(int(id), limit=12)
+            except Exception:  # noqa: BLE001 - 作品列表失败不影响档案本身
+                subjects = []
+        else:
+            data = await client.get_person(int(id))
+            detail = bgm_fmt.format_person_detail(data)
+            try:
+                subjects = await client.get_person_subjects(int(id), limit=12)
+            except Exception:  # noqa: BLE001
+                subjects = []
+        if subjects:
+            detail += "\n\n" + bgm_fmt.format_person_subjects(
+                subjects,
+                name=to_text(data.get("name")),
+                kind="character" if is_character else "person",
+            )
+        return ctx.with_link(detail, data.get("url") or "")
     except Exception as exc:  # noqa: BLE001
         return _error(exc, f"Bangumi {kind} {id}")
 
@@ -496,10 +520,11 @@ def build_tools(ctx: ToolContext) -> list[FunctionTool]:
             _make_tool(
                 name="bangumi_person",
                 description=(
-                    "【Bangumi·人物/角色档案】按 ID 查询从业者（声优/动画师/脚本/音乐等）的档案，"
-                    "或角色（kind=character）的基础档案（性别、生日、简介）。"
-                    "适合「声优生日是哪天」；人物经历与作品轶事请用 moegirl_article 查萌百。\n"
-                    + _COMMON_RULES
+                    "【Bangumi·人物/角色档案】按 ID 查询从业者（声优/动画师/脚本/音乐等）"
+                    "或角色（kind=character）的基础档案（性别、生日、简介），"
+                    "并附带其参与/登场作品（staff 关系）。"
+                    "适合「声优生日是哪天」「这位声优配过哪些动画」；"
+                    "人物经历与作品轶事请用 moegirl_article 查萌百。\n" + _COMMON_RULES
                 ),
                 parameters={
                     "type": "object",

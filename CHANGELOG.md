@@ -2,6 +2,35 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.2.0] - 2026-12-23
+
+### 新增
+
+- **人物/角色作品**：新增 `/冻鳗 作品 <人物ID> [数量]` 与 `/冻鳗 作品 角色 <角色ID> [数量]`
+  （别名 参与作品 / 登场作品 / works / appearances），基于 `/v0/persons/{id}/subjects` 与
+  `/v0/characters/{id}/subjects`，显示 staff 关系（主角/配角/补间动画/OP・ED 分镜…），默认 20 部、最多 50 部；
+  LLM `bangumi_person` 自动附带前 12 部作品。
+- **作品详情卡「制作人员」**：`subject_card` 新增 `staff` 区块（最多 8 位，数据来自已有的 `/subjects/{id}/persons`，
+  不增加请求），模板展示监督/脚本/音乐等。
+- **信息框字段进入文本与 LLM**：新增 `format_facts()` / `format_page(facts=...)`；`/冻鳗 萌百` 文本模式与
+  `moegirl_article` 工具都会输出 `【基本信息】` 与资料表字段（本名/声优/萌点/能力/就读学校…），补足 extracts 丢表格的问题。
+- **候选/已选状态持久化**：`SelectionStore.export_state()/restore_state()` 序列化候选清单、keyword、
+  current 及 current_index（保留剩余 TTL）；每次搜索/选择/显式设定后写入 `context.storage`，`initialize()` 恢复；
+  插件重载/重启后仍可继续 `/冻鳗 列表`、`/冻鳗 选择`、`/冻鳗 剧集`。
+
+### 优化
+
+- **HTTP 按 host 限速 + 429 退避**：默认同 host 最小间隔 0.35s（含图片下载）；HTTP 429 优先遵循 `Retry-After`，
+  无该头时指数退避（最多 2 次重试）并写 `warning` 日志；`get_wiki_facts` 缓存跟随 `cache_ttl`（默认 1800s）过期刷新。
+- **代码结构整理**：`main.py` 只保留插件生命周期、配置与 `@acgn.command` 注册壳；指令实现移到
+  `commands.py`（CommandsMixin），偏好持久化移到 `prefs.py`，Web API 移到 `webui.py`，常量/帮助文本/日志辅助
+  移到 `constants.py` / `texts.py` / `core/logging_utils.py`。说明：AstrBot 按 handler 的 `__module__` 精确匹配
+  插件模块来绑定指令，故指令注册函数必须保留在 `main.py`。
+- **测试与 CI**：新增 Dashboard Playwright 浏览器 E2E（`tests/test_dashboard_e2e.py`，21 项）与真实 AstrBot 4.30.5
+  宿主 CI job（`tests/test_real_host.py`，校验真实 star_handlers_registry / 指令组子指令 / 真实 FunctionTool schema）；
+  新增 `CONTRIBUTING.md` 与 `.github/ISSUE_TEMPLATE/`（Bug / 功能建议）。
+- 离线测试 619 项全部通过（test_core 71、test_cards 149、test_routing 75、test_selection 42、
+  test_tools_contract 76、test_plugin_smoke 128、test_market_compliance 78）。
 ## [1.1.1] - 2026-12-23
 
 ### 修复

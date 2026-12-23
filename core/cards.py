@@ -106,6 +106,7 @@ def subject_card(
     max_tags: int = 8,
     max_episodes: int = 6,
     max_characters: int = 6,
+    max_staff: int = 8,
 ) -> dict:
     """Bangumi 条目详情卡。``data`` 为 ``get_subject_detailed()`` 的返回值。"""
     subject = data.get("subject") or {}
@@ -164,6 +165,18 @@ def subject_card(
         )
     character_total = len(data.get("characters") or [])
 
+    staff: list[dict] = []
+    for index, person in enumerate(data.get("persons") or []):
+        if index >= max_staff:
+            break
+        staff.append(
+            {
+                "name": esc(to_text(person.get("name")) or "（未知）"),
+                "relation": esc(to_text(person.get("relation"))),
+            }
+        )
+    staff_total = len(data.get("persons") or [])
+
     return {
         "kind": "subject",
         "source": "Bangumi",
@@ -180,6 +193,8 @@ def subject_card(
         "episode_more": max(0, episode_total - len(episodes)),
         "characters": characters,
         "character_more": max(0, character_total - len(characters)),
+        "staff": staff,
+        "staff_more": max(0, staff_total - len(staff)),
         "url": to_text(subject.get("url")),
         "subject_id": esc(subject.get("id")),
         "note": clip(note, 100),

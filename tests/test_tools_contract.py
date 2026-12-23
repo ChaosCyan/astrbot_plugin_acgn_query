@@ -350,6 +350,88 @@ def main() -> int:
 
     asyncio.run(guarded())
 
+    print("\n[6] 新功能：信息框字段进工具、人物/角色作品进工具")
+
+    class FakeMoeClient:
+        async def get_page_resolved(self, title, **kwargs):
+            return {
+                "title": "一方通行",
+                "content": "一方通行是《魔法禁书目录》的登场角色。",
+                "sections": ["人物介绍"],
+                "url": "https://zh.moegirl.org.cn/一方通行",
+                "truncated": False,
+                "full_length": 22,
+            }
+
+        async def get_wiki_facts(self, title):
+            return {
+                "basic": [{"label": "本名", "value": "姓是两个字，名是三个字"}],
+                "extra": [{"label": "能力", "value": "一方通行"}],
+                "extra_title": "学园都市-书库：资料",
+            }
+
+    class FakeBangumiClient:
+        async def get_person(self, person_id):
+            return {
+                "id": 200,
+                "name": "佐藤卓哉",
+                "url": "https://bgm.tv/person/200",
+                "summary": "动画监督。",
+            }
+
+        async def get_person_subjects(self, person_id, *, limit=20):
+            return [
+                {
+                    "id": 3621,
+                    "name": "魔神坛斗士",
+                    "type": "动画",
+                    "staff": "补间动画",
+                }
+            ]
+
+        async def get_character(self, character_id):
+            return {"id": 12392, "name": "冈部伦太郎", "url": "https://bgm.tv/character/12392"}
+
+        async def get_character_subjects(self, character_id, *, limit=20):
+            return [{"id": 3154, "name": "命运石之门", "type": "游戏", "staff": "主角"}]
+
+    async def new_features() -> None:
+        ctx2 = ToolContext(
+            bangumi=FakeBangumiClient(),
+            moegirl=FakeMoeClient(),
+            bangumi_enabled=True,
+            moegirl_enabled=True,
+        )
+        tools2 = build_tools(ctx2)
+        moe_article = next(t for t in tools2 if t.name == "moegirl_article")
+        out = await moe_article.handler(_Ev(), title="一方通行")
+        check(
+            "moegirl_article 注入基本信息",
+            "【基本信息】" in out and "本名：姓是两个字" in out,
+            out[:160],
+        )
+        check(
+            "moegirl_article 注入资料表",
+            "【学园都市-书库：资料】" in out and "能力：一方通行" in out,
+        )
+        check("moegirl_article 保留正文", "一方通行是《魔法禁书目录》的登场角色。" in out)
+
+        person_tool = next(t for t in tools2 if t.name == "bangumi_person")
+        out2 = await person_tool.handler(_Ev(), id=200, kind="person")
+        check(
+            "bangumi_person 附带人物参与作品",
+            "人物参与作品：佐藤卓哉" in out2 and "魔神坛斗士" in out2,
+            out2[:200],
+        )
+        out3 = await person_tool.handler(_Ev(), id=12392, kind="character")
+        check(
+            "bangumi_person 附带角色登场作品",
+            "角色登场作品：冈部伦太郎" in out3 and "命运石之门" in out3,
+            out3[:200],
+        )
+
+    asyncio.run(new_features())
+
     print("\n" + "=" * 60)
     print(f"RESULT: {PASS} passed, {FAIL} failed")
     print("=" * 60)

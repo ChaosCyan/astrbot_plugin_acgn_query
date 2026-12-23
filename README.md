@@ -1,7 +1,7 @@
 # 我是冻鳗糕手 · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.1.1-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-aiocqhttp%20%7C%20qq__official%20%7C%20more-9147FF)](#支持的平台)
@@ -9,7 +9,7 @@
 为 [AstrBot](https://astrbot.app) 提供 **萌娘百科** 与 **Bangumi** 的 ACGN 信息查询能力：
 
 - **自然语言**：注册 9 个 LLM function tools，随口提问即可触发（「御坂美琴是谁」「命运石之门评分多少、谁配音的」「今天有什么新番」）；
-- **全中文指令**：`/冻鳗` 指令组（`/acgn` 为兼容别名），查询结果渲染为**明亮 ACGN 风格的图文卡片**，覆盖搜索、候选选择、条目详情、剧集、角色、关联作品、每日放送、人物资料。
+- **全中文指令**：`/冻鳗` 指令组（`/acgn` 为兼容别名），查询结果渲染为**明亮 ACGN 风格的图文卡片**，覆盖搜索、候选选择、条目详情、剧集、角色、关联作品、每日放送、人物资料、人物/角色作品。
 
 ## 效果预览
 
@@ -26,12 +26,16 @@
 | 能力 | 说明 |
 | --- | --- |
 | 双数据源 | 萌娘百科（MediaWiki API）+ Bangumi（v0 API） |
-| **图片卡片输出** | 4 套专用模板：作品详情卡（封面 + 评分 + 标签 + 简介 + 剧集 + 角色 CV）、萌百条目卡（配图 + 正文节选 + 章节）、候选卡（缩略图 + 编号）、列表卡（剧集/角色/相关/放送/人物） |
+| **图片卡片输出** | 4 套专用模板：作品详情卡（封面 + 评分 + 标签 + 简介 + 剧集 + 角色 CV + **制作人员**）、萌百条目卡（配图 + 正文节选 + 章节 + **信息框/资料表字段**）、候选卡（缩略图 + 编号）、列表卡（剧集/角色/相关/放送/人物/作品） |
+| **人物/角色作品** | `/冻鳗 作品 <人物ID> [数量]` 查看人物参与作品（staff 关系如「补间动画」）、`/冻鳗 作品 角色 <角色ID>` 查看角色登场作品；LLM `bangumi_person` 自动附带前 12 部作品 |
+| **信息框进 LLM / 文本** | 萌百正文、纯文本模式与 `moegirl_article` 工具都会附带 `【基本信息】` 与资料表字段（本名/声优/萌点/能力/就读学校…），不再只有图片卡片可见 |
+| **状态持久化** | 每会话渲染偏好 + 最近候选清单/已选条目均写入 `context.storage`，插件重载/重启后仍可继续 `/冻鳗 列表`、`/冻鳗 选择`、`/冻鳗 剧集` |
+| **请求限速/退避** | HTTP 层按 host 保证最小请求间隔（0.35s），遇到 HTTP 429 自动按 `Retry-After` / 指数退避重试（最多 2 次）并写 warning 日志；`get_wiki_facts` 缓存跟随 `cache_ttl` 过期刷新 |
 | **多候选选择** | 搜索命中多个条目时先给编号清单，`/冻鳗 选择 2` 选定后再看详情；之后可直接用 `/冻鳗 剧集` 等指令复用该条目 |
-| **萌百匿名查询** | 直接调用萌娘百科匿名公开只读接口（`opensearch` 搜索、`extracts` 正文、`pageimages` 配图），**无需登录、不保存任何账号凭证** |
+| **萌百匿名查询** | 直接调用萌娘百科匿名公开只读接口（`opensearch` 搜索、`extracts` 正文、`pageimages` 配图），并抓取公开页面 HTML 用零依赖 `HTMLParser` 解析信息框/资料表；**无需登录、不保存任何账号凭证** |
 | 代理支持 | `http://`、`https://`、`socks5h://`、`socks4a://`（SOCKS 需装 `aiohttp-socks`）；**卡片配图同样走插件代理下载**后内嵌，不依赖渲染服务联网 |
 | **网关容错** | Bangumi 经代理偶发 nginx **500/502**：自动指数退避重试（默认 2 次）、可配**备用 API 地址**、失败时给可操作的中文提示（不再把整页 HTML 丢进聊天） |
-| 缓存与限流 | 相同查询走内存 TTL 缓存；信号量限制并发，避免触发站点限流 |
+| 缓存与限流 | 相同查询走内存 TTL 缓存；信号量限制并发 + 按 host 最小间隔 + HTTP 429 退避，避免触发站点限流 |
 | 配置热更新 | 大部分配置改动即时生效；工具列表变更需重载插件 |
 | 自动降级 | 渲染服务不可用时自动改发文本；也可配置为「纯文本」模式 |
 | 健壮性 | 双 API 地址回退、超时/速率/404 分类错误提示、图片完整性校验、正文长度自适应截断 |
@@ -196,14 +200,16 @@ docker restart astrbot                 # 或在面板中重载插件
 | `/冻鳗 番组 <关键词> [--类型 动画] [--排序 热度] [--数量 N]` | 搜索 Bangumi 条目 |
 | **`/冻鳗 选择 <序号>`** | **从候选清单中选择条目并查看详情** |
 | **`/冻鳗 列表`** | **重新显示上一次的候选清单** |
-| `/冻鳗 条目 [ID\|名称]` | Bangumi 条目详情（简介/剧集/角色/制作）；不带参数用已选条目 |
+| `/冻鳗 条目 [ID\|名称]` | Bangumi 条目详情（简介/剧集/角色/**制作人员**）；不带参数用已选条目 |
 | `/冻鳗 剧集 [ID\|名称] [集数]` | 剧集列表；不带参数用已选条目 |
 | `/冻鳗 角色 [ID\|名称]` | 角色与声优；不带参数用已选条目 |
 | `/冻鳗 相关 [ID\|名称]` | 关联作品（前作/续作/同系列）；不带参数用已选条目 |
-| `/冻鳗 萌百 [条目名] [--章节 名称] [--简介]` | 萌百条目正文；不带参数用已选条目 |
+| `/冻鳗 萌百 [条目名] [--章节 名称] [--简介]` | 萌百条目正文，自动附带**基本信息与资料表字段**；不带参数用已选条目 |
 | `/冻鳗 放送 [星期]` | 每日放送，如 `/冻鳗 放送 星期三` 或 `/冻鳗 放送 3` |
 | `/冻鳗 人物 <人物ID>` | Bangumi 人物资料 |
 | `/冻鳗 人物 角色 <角色ID>` | Bangumi 角色资料 |
+| `/冻鳗 作品 <人物ID> [数量]` | 人物参与作品列表（默认 20 部，最多 50），显示 staff 关系 |
+| `/冻鳗 作品 角色 <角色ID> [数量]` | 角色登场作品列表（默认 20 部，最多 50），显示主角/配角等关系 |
 | `/冻鳗 状态` | 查看运行状态、代理、数据源状态、已注册工具（en-US 会话返回英文） |
 | `/冻鳗 偏好 [图片卡片\|自动\|纯文本\|默认]` | 查看/设置**当前会话**的输出形式；通过 `context.storage` 持久化，`默认` 清除偏好 |
 | `/冻鳗 重载` | 重新读取配置（仅管理员） |
@@ -261,7 +267,7 @@ docker restart astrbot                 # 或在面板中重载插件
 
 经代理访问 `api.bgm.tv` 时，代理节点到 Bangumi 的链路偶发故障会返回 **nginx 500/502**（不是插件问题）。插件会：
 
-1. 对 429/500/502/503/504 **指数退避重试**（`retry_times` 可调）；
+1. 对 429/500/502/503/504 **指数退避重试**（`retry_times` 可调）；HTTP 层还会按 host 限制请求频率，遇到 429 优先遵循 `Retry-After`（无该头时按 1s/2s 退避，最多 2 次重试）；
 2. 若配置了 `bangumi_fallback_api_base`，主地址失败后**自动换备用地址**再试；
 3. 全部失败时给出可读提示（而不是整页 HTML）：
 
@@ -276,7 +282,9 @@ docker restart astrbot                 # 或在面板中重载插件
 | 萌百搜索只能前缀匹配 | 萌娘百科采用**匿名公开接口**，只提供标题前缀匹配（`opensearch`），属正常行为。输入「御坂」能命中「御坂美琴」；想搜某个作品的角色，可尝试用角色名/作品名开头再搜索 |
 | 萌百返回 `action-notallowed` | 该接口对匿名访问不开放（如 `list=search`、`parse`），插件已改用匿名可用的 `opensearch` / `extracts` / `pageimages`，正常查询不会触发；若持续出现请反馈 |
 | 萌百条目改了名 / 同名角色搜不到 | 插件自带四级标题回退与 opensearch 候选建议；同名角色请带作品名括号查询（如「某某(作品名)」） |
-| 搜索后 `/冻鳗 选择` 说没有清单 | 候选状态默认保留 900 秒，超时需重新搜索；跨群不共享 |
+| 搜索后 `/冻鳗 选择` 说没有清单 | 候选状态默认保留 900 秒，超时需重新搜索；跨群不共享。候选/已选条目会写入 `context.storage`，重载/重启后仍可恢复（仍在 TTL 内） |
+| 萌百信息框/资料表字段缺失 | 插件只解析 `.moe-infobox`（含旧版 `table.moe-infobox`）与 `.acml-dataPanel`；极少数特殊模板可能不识别，此时卡片/文本自动退化为旧版（正文节选），不影响查询 |
+| 触发 HTTP 429 | 已按 host 限速并自动退避重试 2 次；若仍失败，日志会有黄色 warning，稍后重试即可。萌百匿名全文搜索页面本身可能返回 429，插件不依赖该接口 |
 | 条目名明明存在却查不到 | 多为「消歧义页链接了并不存在的条目名」，插件已内置四级标题回退；若候选里确实没有，请用更完整的条目名（如 `某某(作品名)`）再查 |
 | 模型的回答仍然不查资料 | 工具描述已强制要求「先查证」；请确认模型支持 function calling，并在人格设定里补充「回答 ACGN 问题必须先调用工具查询」 |
 | 候选清单没有封面图 | Bangumi 候选用条目封面；萌百候选用 `prop=pageimages` 批量取图（部分条目确实没有配图）。`search_cover_limit=0` 会关闭缩略图 |
@@ -312,9 +320,15 @@ python tests/test_tools_contract.py        # FunctionTool 契约
 python tests/test_plugin_smoke.py          # 插件实例化/注册/热更新
 python tests/test_market_compliance.py     # 上架规范自检（metadata/包体/依赖）
 python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
+
+# 真实 AstrBot 宿主 & Dashboard 浏览器测试（CI 独立 job）
+python -m pip install playwright && python -m playwright install chromium
+python tests/test_dashboard_e2e.py         # 面板 UI（mock AstrBotPluginView 桥接）
+python -m pip install astrbot==4.30.5
+python tests/test_real_host.py             # 真实注册表 / 18 个指令 / 9 个 FunctionTool
 ```
 
-当前全部用例：**离线 559 项 + 联网 35 项，共 594 项全部通过**。
+当前全部用例：**离线 619 项 + 联网 35 项，共 654 项全部通过**；另有 Dashboard 浏览器 E2E 21 项、真实 AstrBot 4.30.5 宿主测试 26 项（CI `host-compat` job）。
 
 卡片视觉预览（需要 `playwright` 与 chromium）：
 
@@ -335,12 +349,18 @@ ruff format --check .
 ```
 astrbot_plugin_acgn_query/
 ├── __init__.py             # 导出插件类
-├── main.py                 # 插件主体：中文指令组、候选选择、图片卡片输出、配置热更新、工具注册
+├── main.py                 # 插件入口：配置/生命周期 + 指令注册壳（AstrBot 按模块路径绑定 handler）
+├── commands.py             # CommandsMixin：18 个指令实现体（_impl_cmd_*）+ 搜索/卡片/发送辅助
+├── prefs.py                # PrefsMixin：每会话渲染偏好（context.storage 持久化）
+├── webui.py                # WebUIMixin：Dashboard 状态/连通性 API（无密钥）
+├── constants.py / texts.py # 元信息常量 / 中英文帮助文本
+├── CONTRIBUTING.md         # 贡献指南（开发约定/结构/发布流程）
 ├── metadata.yaml           # 插件元信息（市场据此生成 plugin_id）
 ├── config.schema.json      # 新版配置 schema（AstrBot 新文档推荐文件名）
 ├── _conf_schema.json       # 旧版配置 schema（兼容旧版 AstrBot，内容与上面一致）
 ├── .astrbot-plugin/        # i18n：i18n/en-US.json（插件名/描述/配置项英文文案）
-├── .github/workflows/ci.yml # CI：ruff + 离线测试 + 市场合规自检
+├── .github/workflows/ci.yml # CI：ruff + Python 3.10/3.12 离线测试 + 合规 + Dashboard E2E + 真实 AstrBot 宿主
+├── .github/ISSUE_TEMPLATE/  # Bug 反馈 / 功能建议模板
 ├── requirements.txt        # 依赖（aiohttp）
 ├── logo.png                # 插件面板外显封面图（AstrBot 约定文件名）
 ├── LICENSE                 # MIT
@@ -355,15 +375,17 @@ astrbot_plugin_acgn_query/
 │   ├── card_options.html   # 候选卡：缩略图+编号+提示
 │   └── card_list.html      # 列表卡：剧集/角色/相关/放送/人物
 ├── core/
-│   ├── http.py             # HTTP 客户端：代理/超时/并发/缓存/错误分类/图片分块下载
+│   ├── http.py             # HTTP 客户端：代理/超时/并发/缓存/按 host 限速/429 退避/图片分块下载
 │   ├── utils.py            # 文本处理与格式化工具
 │   ├── cards.py            # 卡片数据整形（关键信息裁剪 + HTML 转义 + wiki 噪声清洗）
 │   ├── render.py           # 卡片渲染器：模板缓存 + 图片 base64 内嵌 + 失败降级
-│   ├── selection.py        # 候选清单与「选择后再看详情」的会话状态
-│   ├── moegirl.py          # 萌娘百科客户端 + 标题回退解析 + 配图 + 格式化器
+│   ├── selection.py        # 候选清单与「选择后再看详情」的会话状态（可导出/恢复）
+│   ├── moegirl.py          # 萌娘百科客户端 + 标题回退解析 + 配图 + 格式化器 + 信息框文本化
+│   ├── wikiinfo.py         # 零依赖 HTMLParser：解析信息框/资料表（含旧版 table.moe-infobox）
+│   ├── logging_utils.py    # 失败日志分级（HttpError→warning，未知异常→error+堆栈）
 │   └── bangumi.py          # Bangumi 客户端 + 格式化器 + 封面下载
 ├── tools/
-│   └── acgn.py             # 9 个 FunctionTool（含站点分工描述 + handler 闭包绑定依赖）
+│   └── acgn.py             # 9 个 FunctionTool（信息框注入、人物/角色作品、handler 依赖绑定）
 └── tests/
     ├── test_core.py            # 解析器/格式化器/代理 离线测试 + 联网联调
     ├── test_cards.py           # 卡片整形/模板渲染/图片编码测试
@@ -372,6 +394,8 @@ astrbot_plugin_acgn_query/
     ├── test_tools_contract.py  # 复刻 AstrBot FunctionTool 契约测试
     ├── test_plugin_smoke.py    # 插件实例化/注册/中文指令/图卡降级/热更新测试
     ├── test_market_compliance.py # 上架规范自检
+    ├── test_dashboard_e2e.py   # Dashboard 面板 Playwright 浏览器 E2E
+    ├── test_real_host.py       # 真实 AstrBot 注册表 + FunctionTool 冒烟
     ├── verify_live.py          # 两数据源端到端联网验证（支持 --proxy）
     └── render_preview.py       # 卡片视觉预览（真实数据 + Playwright 截图）
 ```

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -241,6 +242,70 @@ def test_bangumi_formatters() -> None:
     check("calendar filter miss", "没有找到" in cal2, cal2)
 
 
+async def test_person_subjects() -> None:
+    print("\n[8] Bangumi 人物参与作品 / 角色登场作品")
+
+    class FakeHttp:
+        def __init__(self):
+            self.calls = []
+
+        async def get_json(self, url, **kwargs):
+            self.calls.append((url, kwargs.get("params")))
+            if url.endswith("/persons/200/subjects"):
+                return [
+                    {
+                        "id": 3621,
+                        "name": "鎧伝サムライトルーパー",
+                        "name_cn": "魔神坛斗士",
+                        "type": 2,
+                        "staff": "补间动画",
+                        "image": "https://example.com/a.jpg",
+                    },
+                    {"id": 1, "name": "X", "name_cn": "", "type": 4, "staff": "脚本"},
+                ]
+            if url.endswith("/characters/12392/subjects"):
+                return [
+                    {
+                        "id": 3154,
+                        "name": "STEINS;GATE",
+                        "name_cn": "命运石之门",
+                        "type": 4,
+                        "staff": "主角",
+                    }
+                ]
+            return []
+
+    fake = FakeHttp()
+    client = bgm.BangumiClient(fake, retry_times=0)
+    people = await client.get_person_subjects(200, limit=2)
+    check("人物作品数量", len(people) == 2, str(people))
+    check("作品中文名优先", people[0]["name"] == "魔神坛斗士", people[0]["name"])
+    check("保留原名", people[0]["original"] == "鎧伝サムライトルーパー")
+    check("类型映射为中文", people[0]["type"] == "动画", people[0]["type"])
+    check("staff 关系保留", people[0]["staff"] == "补间动画", people[0]["staff"])
+    check("英文名回退", people[1]["name"] == "X", people[1]["name"])
+    check(
+        "请求路径与参数",
+        fake.calls[0][0].endswith("/v0/persons/200/subjects")
+        and fake.calls[0][1] == {"limit": 2, "offset": 0},
+        str(fake.calls),
+    )
+    chars = await client.get_character_subjects(12392, limit=5)
+    check("角色登场作品", len(chars) == 1 and chars[0]["staff"] == "主角", str(chars))
+    check(
+        "角色请求路径",
+        fake.calls[1][0].endswith("/v0/characters/12392/subjects")
+        and fake.calls[1][1] == {"limit": 5, "offset": 0},
+        str(fake.calls),
+    )
+    text = bgm.format_person_subjects(people, name="佐藤卓哉", kind="person")
+    check("人物作品文本标题", "人物参与作品：佐藤卓哉" in text, text[:80])
+    check("人物作品文本条目", "《魔神坛斗士》" in text and "补间动画" in text and "ID 3621" in text)
+    text2 = bgm.format_person_subjects(chars, name="冈部伦太郎", kind="character")
+    check("角色作品文本标题", "角色登场作品：冈部伦太郎" in text2, text2[:80])
+    check("空作品文本", "暂无作品记录" in bgm.format_person_subjects([], name="某人"))
+
+
 def test_empty_results() -> None:
     print("\n[7] empty result messages")
     check("moegirl empty", "没有找到" in moe.format_search_results([], "xx"))
@@ -319,6 +384,61 @@ async def test_live_missing_page() -> None:
         await http.close()
 
 
+async def test_http_429_and_throttle() -> None:
+    print("\n[9] HTTP 429 退避与按 host 限速")
+    from aiohttp import web
+
+    hits: list[float] = []
+
+    async def handler(request):
+        hits.append(time.monotonic())
+        if request.path == "/limited":
+            return web.Response(status=429, headers={"Retry-After": "0.1"}, text="slow down")
+        if len(hits) == 1:
+            return web.Response(status=429, headers={"Retry-After": "0.1"}, text="slow down")
+        return web.json_response({"ok": True})
+
+    app = web.Application()
+    app.router.add_get("/x", handler)
+    app.router.add_get("/limited", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+
+    http = HttpClient(timeout=5, min_interval=0.15, max_429_retries=2)
+    try:
+        data = await http.get_json(f"{base}/x")
+        check("429 后自动重试成功", data == {"ok": True}, str(data))
+        check("429 正好重试一次", len(hits) == 2, str(len(hits)))
+        if len(hits) >= 2:
+            check(
+                "429 遵循 Retry-After（至少 0.5s）",
+                hits[1] - hits[0] >= 0.45,
+                f"{hits[1] - hits[0]:.2f}s",
+            )
+        # 限速：同 host 并发两次请求也应至少间隔 min_interval
+        started = time.monotonic()
+        await asyncio.gather(http.get_json(f"{base}/x?n=1"), http.get_json(f"{base}/x?n=2"))
+        elapsed = time.monotonic() - started
+        check("同 host 请求按 min_interval 串行", elapsed >= 0.12, f"{elapsed:.2f}s")
+    finally:
+        await http.close()
+
+    http2 = HttpClient(timeout=5, min_interval=0.01, max_429_retries=1)
+    try:
+        try:
+            await http2.get_json(f"{base}/limited")
+            check("持续 429 最终抛错", False, "no error")
+        except HttpError as exc:
+            check("持续 429 最终抛 HttpError", exc.status == 429, str(exc))
+    finally:
+        await http2.close()
+        await runner.cleanup()
+
+
 async def main() -> int:
     print("=" * 60)
     print("astrbot_plugin_acgn_query :: core tests")
@@ -331,6 +451,8 @@ async def main() -> int:
     test_extract_parser_and_sections()
     test_bangumi_helpers()
     test_bangumi_formatters()
+    await test_person_subjects()
+    await test_http_429_and_throttle()
     test_empty_results()
 
     if "--live" in sys.argv:

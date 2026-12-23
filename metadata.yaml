@@ -7,7 +7,7 @@ desc: |
   指令查询默认渲染为明亮 ACGN 风格的图文卡片（作品详情卡 / 萌百条目卡 / 候选卡 / 列表卡，含封面与配图），
   搜索命中多个条目时先给出候选清单，用户选择后再展示详情。
   支持 HTTP/SOCKS 代理、标题自动回退与网关错误重试；萌娘百科匿名只读查询，无需登录。
-version: "1.1.1"
+version: "1.2.0"
 author: ChaosCyan
 repo: https://github.com/ChaosCyan/astrbot_plugin_acgn_query
 social_link: https://github.com/ChaosCyan

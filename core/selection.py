@@ -44,6 +44,31 @@ class SelectionItem:
             parts.append(self.subtitle)
         return " ｜ ".join(parts)
 
+    def to_dict(self) -> dict[str, Any]:
+        """可 JSON 序列化的字典（用于 context.storage 持久化）。"""
+        return {
+            "id": self.id,
+            "title": self.title,
+            "subtitle": self.subtitle,
+            "kind": self.kind,
+            "source": self.source,
+            "image": self.image,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> SelectionItem | None:
+        if not isinstance(raw, dict):
+            return None
+        kind = str(raw.get("kind") or KIND_BANGUMI_SUBJECT)
+        return cls(
+            id=raw.get("id"),
+            title=str(raw.get("title") or ""),
+            subtitle=str(raw.get("subtitle") or ""),
+            kind=kind,
+            source=str(raw.get("source") or ""),
+            image=str(raw.get("image") or ""),
+        )
+
 
 @dataclass
 class SessionState:
@@ -145,6 +170,54 @@ class SelectionStore:
 
     def clear(self, scope: str) -> None:
         self._states.pop(scope, None)
+
+    def export_state(self, scope: str) -> dict[str, Any] | None:
+        """导出某个会话的候选/当前选择（带墙钟时间，供重启后恢复）。"""
+        state = self._state(scope)
+        if state is None:
+            return None
+        return {
+            "saved_at": time.time(),
+            "source": state.source,
+            "keyword": state.keyword,
+            "current_index": state.current_index,
+            "items": [item.to_dict() for item in state.items],
+            "current": state.current.to_dict() if state.current is not None else None,
+        }
+
+    def restore_state(self, scope: str, payload: Any) -> bool:
+        """从导出数据恢复会话；超过 TTL 或格式非法时返回 False。"""
+        if not isinstance(payload, dict):
+            return False
+        try:
+            age = max(0.0, time.time() - float(payload.get("saved_at")))
+        except (TypeError, ValueError):
+            age = 0.0
+        if age > self.ttl:
+            return False
+        items: list[SelectionItem] = []
+        for raw in payload.get("items") or []:
+            item = SelectionItem.from_dict(raw)
+            if item is not None:
+                items.append(item)
+        try:
+            current_index = int(payload.get("current_index") or 0)
+        except (TypeError, ValueError):
+            current_index = 0
+        current = SelectionItem.from_dict(payload.get("current"))
+        if current is None and 1 <= current_index <= len(items):
+            current = items[current_index - 1]
+        state = SessionState(
+            items=items,
+            source=str(payload.get("source") or ""),
+            keyword=str(payload.get("keyword") or ""),
+            current_index=current_index,
+            current=current,
+            updated_at=time.monotonic() - age,
+        )
+        self._states[scope] = state
+        self._enforce_limit()
+        return True
 
     @property
     def size(self) -> int:

@@ -1,0 +1,265 @@
+"""真实 AstrBot 宿主冒烟测试（CI host-compat job 使用）。
+
+与离线测试不同：这里**不 stub astrbot**，使用 pip 安装的真实 AstrBot（4.30.5）验证：
+1. 插件模块可以用真实 AstrBot API 导入；
+2. @filter.command_group / @acgn.command 注册到真实 star_handlers_registry，
+   且 18 个指令与指令组子命令过滤器完整（AstrBot 会按 handler 模块路径绑定插件类）；
+3. build_tools() 产出 9 个真实 FunctionTool 实例，参数 schema 合法；
+4. Web API 的 json_response 导入路径可用。
+
+用法：先 pip install astrbot==4.30.5，再运行本脚本（CI 见 .github/workflows/ci.yml host-compat job）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT.parent) not in sys.path:
+    sys.path.insert(0, str(ROOT.parent))
+
+PASS = 0
+FAIL = 0
+
+
+def check(label: str, ok: bool, detail: str = "") -> None:
+    global PASS, FAIL
+    if ok:
+        PASS += 1
+        print(f"  PASS  {label}")
+    else:
+        FAIL += 1
+        print(f"  FAIL  {label}  {detail}")
+
+
+def main() -> int:
+    print("=" * 60)
+    print("astrbot_plugin_acgn_query :: real AstrBot host test")
+    print("=" * 60)
+    try:
+        import astrbot
+        from astrbot.api import FunctionTool
+        from astrbot.api.star import Context, Star
+        from astrbot.core.star.filter.command import CommandFilter
+        from astrbot.core.star.filter.command_group import CommandGroupFilter
+        from astrbot.core.star.register.star_handler import star_handlers_registry
+    except Exception as exc:  # noqa: BLE001
+        print(f"SKIP: 未安装真实 AstrBot（{type(exc).__name__}: {exc}）")
+        return 2
+
+    print(f"  AstrBot version: {getattr(astrbot, '__version__', 'unknown')}")
+    try:
+        import astrbot_plugin_acgn_query.main as main_mod
+        from astrbot_plugin_acgn_query.tools import ToolContext, build_tools
+    except Exception as exc:  # noqa: BLE001
+        print(f"  FAIL  导入插件失败: {type(exc).__name__}: {exc}")
+        raise
+    check("真实 AstrBot 下导入插件 main 成功", True)
+    check("AcgnQueryPlugin 继承真实 Star", issubclass(main_mod.AcgnQueryPlugin, Star))
+
+    # ---- handlers registry: 模块路径必须仍是 astrbot_plugin_acgn_query.main
+    handlers = [
+        h
+        for h in star_handlers_registry
+        if h.handler_module_path == "astrbot_plugin_acgn_query.main"
+    ]
+    by_name = {h.handler_name: h for h in handlers}
+    expected_cmds = {
+        "cmd_help",
+        "cmd_status",
+        "cmd_pref",
+        "cmd_reload",
+        "cmd_select",
+        "cmd_list",
+        "cmd_search",
+        "cmd_moegirl_search",
+        "cmd_article",
+        "cmd_bgm_search",
+        "cmd_subject",
+        "cmd_episodes",
+        "cmd_characters",
+        "cmd_related",
+        "cmd_calendar",
+        "cmd_person",
+        "cmd_works",
+        "cmd_proxy",
+    }
+    missing = expected_cmds - set(by_name)
+    check("18 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
+    check("指令组 handler 注册", "acgn" in by_name, str(sorted(by_name)))
+    check(
+        "指令 handler 均为异步生成器",
+        all(inspect.isasyncgenfunction(by_name[n].handler) for n in expected_cmds if n in by_name),
+    )
+
+    # ---- command group：子命令过滤器中应包含新老子指令（中文名 + alias）
+    groups = [
+        f
+        for f in star_handlers_registry.get_handlers_by_module_name(
+            "astrbot_plugin_acgn_query.main"
+        )
+        for f in (by_name.get("acgn").event_filters if by_name.get("acgn") else [])
+        if isinstance(f, CommandGroupFilter)
+    ]
+    group_names = [f.group_name for f in groups]
+    check("根指令组为 冻鳗", "冻鳗" in group_names, str(group_names))
+    sub_names: set[str] = set()
+    if groups:
+        for sub in groups[0].sub_command_filters:
+            if isinstance(sub, CommandFilter):
+                sub_names.add(sub.command_name)
+            elif isinstance(sub, CommandGroupFilter):
+                sub_names.add(sub.group_name)
+    for name in ("搜索", "萌百", "人物", "作品", "状态", "偏好"):
+        check(f"子指令「{name}」已注册", name in sub_names, str(sorted(sub_names)))
+    check(
+        "新指令「作品」注册",
+        "作品" in sub_names
+        and any(
+            "works" in (getattr(sub, "alias", set()) or set())
+            for sub in groups[0].sub_command_filters
+        )
+        if groups
+        else False,
+    )
+
+    # ---- 真实 FunctionTool：9 个工具、schema 校验、参数描述
+    ctx = ToolContext()
+    tools = build_tools(ctx)
+    check("build_tools 返回 9 个工具", len(tools) == 9, str(len(tools)))
+    check("均为真实 FunctionTool 实例", all(isinstance(t, FunctionTool) for t in tools))
+    names = sorted(t.name for t in tools)
+    check(
+        "工具名齐全",
+        names
+        == sorted(
+            [
+                "moegirl_search",
+                "moegirl_article",
+                "bangumi_search",
+                "bangumi_subject",
+                "bangumi_episodes",
+                "bangumi_characters",
+                "bangumi_related",
+                "bangumi_calendar",
+                "bangumi_person",
+            ]
+        ),
+        str(names),
+    )
+    bad_schema = []
+    for t in tools:
+        params = getattr(t, "parameters", None)
+        if (
+            not isinstance(params, dict)
+            or params.get("type") != "object"
+            or "properties" not in params
+        ):
+            bad_schema.append(t.name)
+    check("工具 parameters 均为合法 JSON Schema 对象", not bad_schema, str(bad_schema))
+    check(
+        "人物工具描述含「作品」",
+        any("作品" in (t.description or "") for t in tools if t.name == "bangumi_person"),
+    )
+
+    # ---- 真实 Web API 导出路径（>=4.30）
+    try:
+        from astrbot_plugin_acgn_query import webui
+
+        check("Web API json_response 导入成功", callable(webui._json_response))
+    except Exception as exc:  # noqa: BLE001
+        check("Web API json_response 导入成功", False, f"{type(exc).__name__}: {exc}")
+
+    # ---- 用真实 Context 类型做一次轻量实例化可行性检查（只检查类签名，不启动宿主）
+    check(
+        "插件类 MRO 包含 CommandsMixin/PrefsMixin/WebUIMixin",
+        all(
+            cls.__name__ in [c.__name__ for c in main_mod.AcgnQueryPlugin.__mro__]
+            for cls in (main_mod.CommandsMixin, main_mod.PrefsMixin, main_mod.WebUIMixin)
+        ),
+    )
+
+    # ---- 用真实 Context 子类做最小宿主：实例化 + initialize + 工具注册 + Web API 路由
+    class _Storage:
+        def __init__(self):
+            self.data = {}
+
+        async def get(self, key, default=None):
+            return self.data.get(key, default)
+
+        async def set(self, key, value):
+            self.data[key] = value
+
+        async def delete(self, key):
+            self.data.pop(key, None)
+
+        async def keys(self):
+            return sorted(self.data)
+
+    class _ToolManager:
+        def __init__(self):
+            self.funcs = {}
+
+        def remove_func(self, name):
+            self.funcs.pop(name, None)
+
+    class _MiniContext(Context):
+        """只实现插件用到的 Context 接口；instanceof 仍是真实 AstrBot Context。"""
+
+        def __init__(self):
+            self.storage = _Storage()
+            self.tool_manager = _ToolManager()
+            self.routes = {}
+            self.added = []
+
+        def get_llm_tool_manager(self):
+            return self.tool_manager
+
+        def add_llm_tools(self, *new_tools):
+            self.added.extend(new_tools)
+            for tool in new_tools:
+                self.tool_manager.funcs[tool.name] = tool
+
+        def register_web_api(self, route, handler, methods, desc=""):
+            self.routes[route] = list(methods)
+
+        async def get_locale(self, umo=None):
+            return "zh-CN"
+
+    host_ctx = _MiniContext()
+    try:
+        host_plugin = main_mod.AcgnQueryPlugin(host_ctx, {"enable": True})
+        asyncio.run(host_plugin.initialize())
+        check("真实 Context 子类实例化插件", isinstance(host_plugin, main_mod.AcgnQueryPlugin))
+        check("插件 context 为真实 Context", isinstance(host_plugin.context, Context))
+        check(
+            "initialize 注册 9 个真实 FunctionTool",
+            len(host_ctx.added) == 9 and all(isinstance(t, FunctionTool) for t in host_ctx.added),
+            str(len(host_ctx.added)),
+        )
+        check("工具管理器收到 9 个工具", sorted(host_ctx.tool_manager.funcs) == names)
+        check(
+            "Web API 路由注册 2 条",
+            set(host_ctx.routes)
+            == {
+                "/astrbot_plugin_acgn_query/status",
+                "/astrbot_plugin_acgn_query/check",
+            },
+            str(host_ctx.routes),
+        )
+        asyncio.run(host_plugin.terminate())
+        check("terminate 释放工具与 HTTP 会话", len(host_ctx.tool_manager.funcs) == 0)
+    except Exception as exc:  # noqa: BLE001
+        check("真实 Context 子类实例化插件", False, f"{type(exc).__name__}: {exc}")
+
+    print("\n" + "=" * 60)
+    print(f"RESULT: {PASS} passed, {FAIL} failed")
+    print("=" * 60)
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

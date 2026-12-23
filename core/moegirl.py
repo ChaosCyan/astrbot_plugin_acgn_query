@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import re
+import time
 import urllib.parse
 from typing import Any
 
@@ -175,13 +176,15 @@ class MoegirlClient:
         fallback_api_base: str = "https://mzh.moegirl.org.cn",
         search_limit: int = 5,
         extract_max_chars: int = 1200,
+        facts_ttl: int = 1800,
     ) -> None:
         self.http = http
         self.api_base = (api_base or "https://zh.moegirl.org.cn").rstrip("/")
         self.fallback_api_base = (fallback_api_base or "").rstrip("/")
         self.search_limit = clamp(search_limit, 1, 20, 5)
         self.extract_max_chars = clamp(extract_max_chars, 200, 8000, 1200)
-        self._facts_cache: dict[str, dict[str, Any]] = {}
+        self._facts_ttl = max(0, int(facts_ttl))
+        self._facts_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
     async def _request(self, params: dict[str, Any], *, cache_key: str | None = None) -> Any:
         """匿名调用 api.php，主地址失败时自动尝试备用地址。"""
@@ -413,7 +416,10 @@ class MoegirlClient:
             return empty
         cached = self._facts_cache.get(title)
         if cached is not None:
-            return cached
+            cached_at, cached_facts = cached
+            if self._facts_ttl > 0 and time.monotonic() - cached_at < self._facts_ttl:
+                return cached_facts
+            self._facts_cache.pop(title, None)
         bases = [self.api_base]
         if self.fallback_api_base and self.fallback_api_base != self.api_base:
             bases.append(self.fallback_api_base)
@@ -429,7 +435,7 @@ class MoegirlClient:
         facts = extract_facts(html) if html else dict(empty)
         if len(self._facts_cache) >= 64:
             self._facts_cache.clear()
-        self._facts_cache[title] = facts
+        self._facts_cache[title] = (time.monotonic(), facts)
         return facts
 
     async def resolve_title(self, title: str) -> tuple[str, str, list[str]]:
@@ -553,8 +559,51 @@ def format_search_results(results: list[dict], keyword: str) -> str:
     return "\n".join(lines).strip()
 
 
-def format_page(page: dict, section_hint: str = "", *, include_link: bool = True) -> str:
-    """格式化萌娘百科条目正文。"""
+def format_facts(
+    facts: Any, *, max_basic: int = 12, max_extra: int = 12, max_value: int = 120
+) -> str:
+    """把 get_wiki_facts() 的结构化字段变成文本（LLM 工具与纯文本模式用）。
+
+    extracts 会丢表格，没有这段的话模型/文本用户看不到「基本信息」与资料表字段。
+    """
+    if not isinstance(facts, dict):
+        return ""
+    blocks: list[str] = []
+
+    def add_block(heading: str, rows: Any, cap: int) -> None:
+        if not isinstance(rows, list) or not rows:
+            return
+        lines = [f"【{heading}】"]
+        for item in rows[:cap]:
+            if not isinstance(item, dict):
+                continue
+            label = to_text(item.get("label")).strip()
+            value = to_text(item.get("value")).strip()
+            if label and value:
+                lines.append(f"- {label}：{truncate(value, max_value, '…')}")
+        if len(lines) > 1:
+            if len(rows) > cap:
+                lines.append(f"（还有 {len(rows) - cap} 项未显示）")
+            blocks.append("\n".join(lines))
+
+    add_block("基本信息", facts.get("basic"), max_basic)
+    extra_title = to_text(facts.get("extra_title")) or "资料表"
+    add_block(extra_title, facts.get("extra"), max_extra)
+    return "\n\n".join(blocks)
+
+
+def format_page(
+    page: dict,
+    section_hint: str = "",
+    *,
+    include_link: bool = True,
+    facts: Any = None,
+) -> str:
+    """格式化萌娘百科条目正文。
+
+    ``facts`` 为 ``get_wiki_facts()`` 的结果；提供时会把信息框/资料表字段放在正文之前，
+    补足 extracts 接口丢表格导致的信息缺失。
+    """
     title = page.get("title") or ""
     lines = [f"萌娘百科：{title}"]
     note = to_text(page.get("note"))
@@ -567,6 +616,9 @@ def format_page(page: dict, section_hint: str = "", *, include_link: bool = True
         if sections:
             lines.append(f"章节：{'、'.join(sections[:10])}")
     chunks = ["\n".join(lines)]
+    fact_text = format_facts(facts)
+    if fact_text:
+        chunks.append(fact_text)
     chunks.append(page.get("content") or "（无内容）")
     if page.get("truncated"):
         chunks.append(f"（正文共约 {page.get('full_length', 0)} 字，以上为节选）")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 import types
@@ -122,6 +123,30 @@ def main() -> int:
     print("\n[7] clear")
     store.clear("umo:1")
     check("cleared", store.get("umo:1") is None)
+
+    print("\n[7b] export_state / restore_state（重启后继续使用候选）")
+    store.remember("persist", items, source="Bangumi", keyword="石头门")
+    store.select("persist", 2)
+    payload = store.export_state("persist")
+    check(
+        "导出包含全部字段",
+        payload is not None and len(payload["items"]) == 3 and payload["current"]["id"] == 101788,
+    )
+    # 经过 JSON 往返（真实 storage 会序列化）
+    payload = json.loads(json.dumps(payload, ensure_ascii=False))
+    restarted = SelectionStore(ttl=900)
+    check("恢复成功", restarted.restore_state("persist", payload) is True)
+    restored = restarted.get("persist")
+    check("恢复 items", restored is not None and len(restored.items) == 3)
+    check("恢复 keyword/source", restored.keyword == "石头门" and restored.source == "Bangumi")
+    check("恢复当前选择", restored.current is not None and restored.current.id == 101788)
+    check("恢复 current_index", restored.current_index == 2)
+    check("恢复后仍可再次选择", restarted.select("persist", 3).id == 9757)
+    check("导出不存在的 scope 返回 None", store.export_state("nope") is None)
+    old = dict(payload)
+    old["saved_at"] = time.time() - 10000
+    check("过期快照拒绝恢复", SelectionStore(ttl=60).restore_state("old", old) is False)
+    check("非法快照安全拒绝", restarted.restore_state("bad", "not-a-dict") is False)
 
     print("\n[8] format_option_list")
     text = format_option_list(items, keyword="石头门", source="Bangumi", max_items=10)

@@ -405,6 +405,50 @@ class BangumiClient:
             raise HttpError("Bangumi 角色响应格式异常")
         return self._brief_character(payload, full=True)
 
+    async def get_person_subjects(
+        self, person_id: int, *, limit: int = 20, offset: int = 0
+    ) -> list[dict]:
+        """人物参与的作品（``/v0/persons/{id}/subjects``，接口返回纯列表、无 total）。"""
+        return await self._subjects_of("/v0/persons", person_id, limit=limit, offset=offset)
+
+    async def get_character_subjects(
+        self, character_id: int, *, limit: int = 20, offset: int = 0
+    ) -> list[dict]:
+        """角色登场作品（``/v0/characters/{id}/subjects``）。"""
+        return await self._subjects_of("/v0/characters", character_id, limit=limit, offset=offset)
+
+    async def _subjects_of(
+        self, prefix: str, target_id: int, *, limit: int, offset: int
+    ) -> list[dict]:
+        count = clamp(limit, 1, 50, 20)
+        payload = await self._get(
+            f"{prefix}/{int(target_id)}/subjects",
+            {"limit": count, "offset": max(0, int(offset))},
+        )
+        items = (
+            payload
+            if isinstance(payload, list)
+            else (payload.get("data") if isinstance(payload, dict) else None)
+        )
+        if not isinstance(items, list):
+            return []
+        results: list[dict] = []
+        for item in items:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            results.append(
+                {
+                    "id": item.get("id"),
+                    "name": to_text(item.get("name_cn")) or to_text(item.get("name")),
+                    "original": to_text(item.get("name")),
+                    "type": SUBJECT_TYPE_NAMES.get(item.get("type"), to_text(item.get("type"))),
+                    "staff": to_text(item.get("staff")),
+                    "eps": to_text(item.get("eps")),
+                    "image": to_text(item.get("image")),
+                }
+            )
+        return results
+
     async def get_calendar(self) -> list[dict]:
         """获取每日放送。"""
         payload = await self._get("/calendar")
@@ -747,6 +791,25 @@ def format_character_detail(character: dict) -> str:
     if character.get("url"):
         chunks.append(f"链接：{character['url']}")
     return join_sections(*chunks)
+
+
+def format_person_subjects(subjects: list[dict], *, name: str = "", kind: str = "person") -> str:
+    """格式化人物参与作品 / 角色登场作品。"""
+    heading = "角色登场作品" if kind == "character" else "人物参与作品"
+    if not subjects:
+        return f"{heading}：{name or '该条目'} 暂无作品记录。"
+    lines = [f"{heading}：{name}（显示 {len(subjects)} 部）", ""]
+    for index, item in enumerate(subjects, start=1):
+        bits = []
+        if item.get("staff"):
+            bits.append(to_text(item["staff"]))
+        if item.get("type"):
+            bits.append(to_text(item["type"]))
+        suffix = (
+            f"（{'，'.join(bits)}，ID {item.get('id')}）" if bits else f"（ID {item.get('id')}）"
+        )
+        lines.append(f"{index}. 《{to_text(item.get('name'))}》{suffix}")
+    return "\n".join(lines)
 
 
 def format_ranking(items: Iterable[dict], weekday: Any = None) -> str:
