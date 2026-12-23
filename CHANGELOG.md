@@ -4,6 +4,7 @@
 
 ## [1.0.0] - 2026-12-23
 
+
 首个公开版本。
 
 ### 功能
@@ -23,3 +24,4 @@
   en-US 会话下的英文帮助与状态回复、`README_EN.md`。
 - **上架合规**：`metadata.yaml`（分类 `utility`、语义化版本、平台声明）、`LICENSE`（MIT）、
   `config.schema.json`（与旧版 `_conf_schema.json` 同步）、CHANGELOG、README 截图、CI 与规范自检。
+- 兼容性：修复 Python 3.10 下裸 `host:port` 代理地址解析差异（不再依赖 urllib 的 scheme 判断）。

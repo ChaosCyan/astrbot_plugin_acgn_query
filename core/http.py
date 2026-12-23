@@ -42,9 +42,12 @@ def normalize_proxy(raw: Any) -> str | None:
     proxy = str(raw).strip()
     if not proxy:
         return None
-    parsed = urllib.parse.urlparse(proxy)
-    if not parsed.scheme:
+    # 注意：不能用 urlparse 的 scheme 是否为空来判断有无协议头——
+    # Python 3.10 与 3.12 对 "127.0.0.1:7890" 这种裸 host:port 的解析结果不同。
+    # 直接检查 "://" 才跨版本稳定。
+    if "://" not in proxy:
         return f"http://{proxy}"
+    parsed = urllib.parse.urlparse(proxy)
     if parsed.scheme in _SOCKS_SCHEMES:
         scheme = (
             "socks4"
