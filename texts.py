@@ -14,6 +14,12 @@ HELP_TEXT = f"""🎀 我是冻鳗糕手 {PLUGIN_VERSION}
 /冻鳗 搜索 <关键词>          同时搜萌娘百科 + Bangumi
 /冻鳗 萌娘 <关键词>          只搜萌娘百科（角色设定/剧情/梗）
 /冻鳗 番组 <关键词> [--类型 动画] [--排序 热度]   只搜 Bangumi（评分/集数/放送）
+/冻鳗 动画 <关键词>          只搜 Bangumi 动画分类
+/冻鳗 书籍 <关键词>          只搜 Bangumi 书籍分类
+/冻鳗 游戏 <关键词>          只搜 Bangumi 游戏分类
+/冻鳗 音乐 <关键词>          只搜 Bangumi 音乐分类
+/冻鳗 三次元 <关键词>        只搜 Bangumi 三次元（真人剧）分类
+（以上分类指令固定分类，仍可加 --排序 热度 / --数量 N）
 命中多个条目时会列出编号清单，Bangumi 候选附带封面图。
 
 ────── 第二步：选择（多候选时）──────
@@ -65,6 +71,12 @@ Subcommands accept Chinese or English aliases.
 /acgn search <keyword>        Search Moegirlpedia + Bangumi
 /acgn moegirl <keyword>       Moegirlpedia only (character lore, plot, memes)
 /acgn bgm <keyword> [--type 动画] [--sort heat]   Bangumi only (ratings, episodes, air dates)
+/acgn anime <keyword>         Bangumi anime category only
+/acgn book <keyword>          Bangumi book category only
+/acgn game <keyword>          Bangumi game category only
+/acgn music <keyword>         Bangumi music category only
+/acgn real <keyword>          Bangumi live-action (三次元) category only
+(Category commands fix the type; --sort heat / --limit N are still supported.)
 Multiple matches show a numbered list; Bangumi candidates include cover thumbnails.
 
 ────── Step 2: Choose (when multiple) ──────

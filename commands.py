@@ -741,18 +741,31 @@ class CommandsMixin:
         ):
             yield result
 
-    async def _impl_cmd_bgm_search(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """搜索 Bangumi 条目，支持 --类型 动画 --排序 热度"""
+    async def _impl_cmd_bgm_search(
+        self,
+        event: AstrMessageEvent,
+        args: GreedyStr = GreedyStr,
+        default_type: str = "",
+    ):
+        """搜索 Bangumi 条目，支持 --类型 动画 --排序 热度
+
+        ``default_type`` 非空时为分类指令（/冻鳗 动画 / 书籍 / 游戏 / 音乐 / 三次元），
+        固定在该分类内搜索，忽略 --类型 覆盖；--排序 / --数量 仍然可用。
+        """
         event.stop_event()
         raw = "" if args is GreedyStr else to_text(args).strip()
+        if default_type:
+            usage = f"用法：/冻鳗 {default_type} <关键词> [--排序 热度] [--数量 N]"
+        else:
+            usage = "用法：/冻鳗 番组 <关键词> [--类型 动画] [--排序 热度] [--数量 N]"
         if not raw:
-            yield event.plain_result("用法：/冻鳗 番组 <关键词> [--类型 动画] [--排序 热度]")
+            yield event.plain_result(usage)
             return
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
 
-        subject_type = ""
+        subject_type = default_type
         sort = "match"
         limit = 0
         words: list[str] = []
@@ -762,7 +775,9 @@ class CommandsMixin:
             token = tokens[index]
             # 同时接受中文与英文参数写法
             if token in ("--类型", "--type", "-t") and index + 1 < len(tokens):
-                subject_type = tokens[index + 1]
+                # 分类指令固定类型，不允许被 --类型 覆盖
+                if not default_type:
+                    subject_type = tokens[index + 1]
                 index += 2
                 continue
             if token in ("--排序", "--sort", "-s") and index + 1 < len(tokens):
@@ -777,7 +792,7 @@ class CommandsMixin:
             index += 1
         keyword = " ".join(words).strip()
         if not keyword:
-            yield event.plain_result("用法：/冻鳗 番组 <关键词> [--类型 动画] [--排序 热度]")
+            yield event.plain_result(usage)
             return
 
         try:
@@ -792,8 +807,9 @@ class CommandsMixin:
             yield event.plain_result(f"Bangumi 查询失败：{exc}")
             return
         items = [self._bangumi_item(raw) for raw in results]
+        source = f"Bangumi · {default_type}" if default_type else "Bangumi"
         async for result in self._send_search_result(
-            event, items, keyword=keyword, source="Bangumi", raw_subjects=results
+            event, items, keyword=keyword, source=source, raw_subjects=results
         ):
             yield result
 

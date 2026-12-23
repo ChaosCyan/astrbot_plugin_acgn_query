@@ -1,7 +1,7 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.2.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
@@ -18,6 +18,8 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 ## Features
 
 - **Two data sources**: Moegirlpedia (MediaWiki API, anonymous read-only) and Bangumi (v0 API).
+- **Bangumi category shortcuts**: `/冻鳗 动画 <kw>` (anime), `/冻鳗 书籍 <kw>` (books), `/冻鳗 游戏 <kw>` (games),
+  `/冻鳗 音乐 <kw>` (music), `/冻鳗 三次元 <kw>` (live-action) search within each Bangumi category; `--sort` / `--limit` still work.
 - **Natural language**: 9 LLM function tools; ask "Who is Misaka Mikoto?" / "Steins;Gate rating and cast?"
   and the model queries real data before answering.
 - **Commands**: `/冻鳗` (alias `/acgn`) with search, candidate selection, subject details, episodes,
@@ -96,6 +98,7 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 | `/冻鳗 搜索 <kw>` | Search Moegirlpedia + Bangumi |
 | `/冻鳗 萌娘 <kw>` | Search Moegirlpedia |
 | `/冻鳗 番组 <kw> [--类型 动画] [--排序 热度]` | Search Bangumi |
+| `/冻鳗 动画 <kw>` / `/冻鳗 书籍 <kw>` / `/冻鳗 游戏 <kw>` / `/冻鳗 音乐 <kw>` / `/冻鳗 三次元 <kw>` | Bangumi category-only search (anime / books / games / music / live-action) |
 | `/冻鳗 选择 <N>` / `/冻鳗 列表` | Choose / re-show candidates |
 | `/冻鳗 条目 [ID\|name]` | Bangumi subject details |
 | `/冻鳗 剧集 [ID\|name] [N]` | Episodes |
@@ -148,7 +151,7 @@ python tests/test_dashboard_e2e.py   # Playwright dashboard E2E (needs playwrigh
 python tests/test_real_host.py       # real AstrBot 4.30.5 host registry/FunctionTool smoke
 ```
 
-Current offline suite: **619 checks**; plus 35 live checks, 21 dashboard browser checks and 26 real-host checks.
+Current offline suite: **645 checks**; plus 35 live checks, 21 dashboard browser checks and 32 real-host checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guidelines.
 
 - The plugin follows the [AstrBot plugin docs](https://docs.astrbot.app/dev/star/plugin-new.html) and

@@ -300,6 +300,36 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
         async for result in self._impl_cmd_bgm_search(event, args):
             yield result
 
+    @acgn.command("动画", alias={"anime"})
+    async def cmd_anime(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """在 Bangumi 动画分类中搜索（支持 --排序 / --数量）"""
+        async for result in self._impl_cmd_bgm_search(event, args, "动画"):
+            yield result
+
+    @acgn.command("书籍", alias={"book", "books"})
+    async def cmd_book(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """在 Bangumi 书籍分类中搜索（支持 --排序 / --数量）"""
+        async for result in self._impl_cmd_bgm_search(event, args, "书籍"):
+            yield result
+
+    @acgn.command("游戏", alias={"game", "games"})
+    async def cmd_game(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """在 Bangumi 游戏分类中搜索（支持 --排序 / --数量）"""
+        async for result in self._impl_cmd_bgm_search(event, args, "游戏"):
+            yield result
+
+    @acgn.command("音乐", alias={"music"})
+    async def cmd_music(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """在 Bangumi 音乐分类中搜索（支持 --排序 / --数量）"""
+        async for result in self._impl_cmd_bgm_search(event, args, "音乐"):
+            yield result
+
+    @acgn.command("三次元", alias={"real", "真人"})
+    async def cmd_real(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """在 Bangumi 三次元（真人剧）分类中搜索（支持 --排序 / --数量）"""
+        async for result in self._impl_cmd_bgm_search(event, args, "三次元"):
+            yield result
+
     @acgn.command("条目", alias={"subject"})
     async def cmd_subject(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """查看 Bangumi 条目详情；不带参数时使用上次选中的条目"""

@@ -185,6 +185,11 @@ def main() -> int:
         "cmd_moegirl_search",
         "cmd_article",
         "cmd_bgm_search",
+        "cmd_anime",
+        "cmd_book",
+        "cmd_game",
+        "cmd_music",
+        "cmd_real",
         "cmd_subject",
         "cmd_episodes",
         "cmd_characters",
@@ -217,6 +222,11 @@ def main() -> int:
         "萌娘",
         "萌百",
         "番组",
+        "动画",
+        "书籍",
+        "游戏",
+        "音乐",
+        "三次元",
         "条目",
         "剧集",
         "角色",
@@ -646,6 +656,89 @@ def main() -> int:
             "作品用法提示",
             any("用法：/冻鳗 作品" in m for m in works_event.outputs),
             str(works_event.outputs[-1:]),
+        )
+    finally:
+        plugin.bangumi = original_bgm
+        if original_mode is not None:
+            plugin._summary["render_mode"] = original_mode
+
+    print("\n[4g] Bangumi 分类指令（动画/书籍/游戏/音乐/三次元）")
+
+    class TypeSearchFake:
+        def __init__(self):
+            self.calls = []
+
+        async def search(self, keyword, *, subject_type=None, sort="match", limit=None):
+            self.calls.append(
+                {"keyword": keyword, "subject_type": subject_type, "sort": sort, "limit": limit}
+            )
+            return [
+                {
+                    "id": 100 + i,
+                    "name": f"作品{i}",
+                    "name_cn": f"作品{i}",
+                    "type": subject_type,
+                    "date": "2020-01-01",
+                    "rating": "8.0 分 / 100 人评分",
+                    "image": "",
+                }
+                for i in range(1, 3)
+            ]
+
+    type_fake = TypeSearchFake()
+    original_bgm = plugin.bangumi
+    original_mode = plugin._summary.get("render_mode")
+    try:
+        plugin.bangumi = type_fake
+        plugin._summary["render_mode"] = "纯文本"
+        for method, expected in [
+            ("cmd_anime", "动画"),
+            ("cmd_book", "书籍"),
+            ("cmd_game", "游戏"),
+            ("cmd_music", "音乐"),
+            ("cmd_real", "三次元"),
+        ]:
+            type_fake.calls.clear()
+            works_event.outputs.clear()
+            asyncio.run(
+                _collect(
+                    getattr(plugin, method)(
+                        works_event, "命运石之门 --排序 heat --数量 3 --类型 游戏"
+                    )
+                )
+            )
+            call = type_fake.calls[-1] if type_fake.calls else {}
+            check(
+                f"{method} 固定分类 {expected}",
+                call.get("subject_type") == expected
+                and call.get("keyword") == "命运石之门"
+                and call.get("sort") == "heat"
+                and call.get("limit") == 3,
+                str(call),
+            )
+            check(
+                f"{method} 来源标签",
+                any(f"Bangumi · {expected}" in m for m in works_event.outputs),
+                str(works_event.outputs[-1:]),
+            )
+        works_event.outputs.clear()
+        asyncio.run(_collect(plugin.cmd_anime(works_event, "")))
+        check(
+            "分类指令空关键词用法",
+            any("用法：/冻鳗 动画" in m for m in works_event.outputs),
+            str(works_event.outputs[-1:]),
+        )
+        type_fake.calls.clear()
+        asyncio.run(
+            _collect(plugin.cmd_bgm_search(works_event, "测试 --类型 游戏 --排序 score --数量 4"))
+        )
+        call = type_fake.calls[-1] if type_fake.calls else {}
+        check(
+            "番组 --类型 仍可覆盖",
+            call.get("subject_type") == "游戏"
+            and call.get("sort") == "score"
+            and call.get("limit") == 4,
+            str(call),
         )
     finally:
         plugin.bangumi = original_bgm

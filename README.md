@@ -1,7 +1,7 @@
 # 我是冻鳗糕手 · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.2.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-aiocqhttp%20%7C%20qq__official%20%7C%20more-9147FF)](#支持的平台)
@@ -26,6 +26,7 @@
 | 能力 | 说明 |
 | --- | --- |
 | 双数据源 | 萌娘百科（MediaWiki API）+ Bangumi（v0 API） |
+| **Bangumi 分类直达** | `/冻鳗 动画 <关键词>`、`/冻鳗 书籍 <关键词>`、`/冻鳗 游戏 <关键词>`、`/冻鳗 音乐 <关键词>`、`/冻鳗 三次元 <关键词>` 分别在 Bangumi 对应分类内搜索（固定类型，仍支持 `--排序` / `--数量`）；`/冻鳗 番组` 仍可用 `--类型` 自由指定 |
 | **图片卡片输出** | 4 套专用模板：作品详情卡（封面 + 评分 + 标签 + 简介 + 剧集 + 角色 CV + **制作人员**）、萌百条目卡（配图 + 正文节选 + 章节 + **信息框/资料表字段**）、候选卡（缩略图 + 编号）、列表卡（剧集/角色/相关/放送/人物/作品） |
 | **人物/角色作品** | `/冻鳗 作品 <人物ID> [数量]` 查看人物参与作品（staff 关系如「补间动画」）、`/冻鳗 作品 角色 <角色ID>` 查看角色登场作品；LLM `bangumi_person` 自动附带前 12 部作品 |
 | **信息框进 LLM / 文本** | 萌百正文、纯文本模式与 `moegirl_article` 工具都会附带 `【基本信息】` 与资料表字段（本名/声优/萌点/能力/就读学校…），不再只有图片卡片可见 |
@@ -198,6 +199,11 @@ docker restart astrbot                 # 或在面板中重载插件
 | `/冻鳗 搜索 <关键词>` | 同时搜索萌娘百科与 Bangumi |
 | `/冻鳗 萌娘 <关键词>` | 搜索萌娘百科条目 |
 | `/冻鳗 番组 <关键词> [--类型 动画] [--排序 热度] [--数量 N]` | 搜索 Bangumi 条目 |
+| `/冻鳗 动画 <关键词>` | 只在 Bangumi **动画** 分类搜索（支持 `--排序`/`--数量`） |
+| `/冻鳗 书籍 <关键词>` | 只在 Bangumi **书籍** 分类搜索（支持 `--排序`/`--数量`） |
+| `/冻鳗 游戏 <关键词>` | 只在 Bangumi **游戏** 分类搜索（支持 `--排序`/`--数量`） |
+| `/冻鳗 音乐 <关键词>` | 只在 Bangumi **音乐** 分类搜索（支持 `--排序`/`--数量`） |
+| `/冻鳗 三次元 <关键词>` | 只在 Bangumi **三次元（真人剧）** 分类搜索（支持 `--排序`/`--数量`） |
 | **`/冻鳗 选择 <序号>`** | **从候选清单中选择条目并查看详情** |
 | **`/冻鳗 列表`** | **重新显示上一次的候选清单** |
 | `/冻鳗 条目 [ID\|名称]` | Bangumi 条目详情（简介/剧集/角色/**制作人员**）；不带参数用已选条目 |
@@ -325,10 +331,10 @@ python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 python -m pip install playwright && python -m playwright install chromium
 python tests/test_dashboard_e2e.py         # 面板 UI（mock AstrBotPluginView 桥接）
 python -m pip install astrbot==4.30.5
-python tests/test_real_host.py             # 真实注册表 / 18 个指令 / 9 个 FunctionTool
+python tests/test_real_host.py             # 真实注册表 / 23 个指令 / 9 个 FunctionTool
 ```
 
-当前全部用例：**离线 619 项 + 联网 35 项，共 654 项全部通过**；另有 Dashboard 浏览器 E2E 21 项、真实 AstrBot 4.30.5 宿主测试 26 项（CI `host-compat` job）。
+当前全部用例：**离线 645 项 + 联网 35 项，共 680 项全部通过**；另有 Dashboard 浏览器 E2E 21 项、真实 AstrBot 4.30.5 宿主测试 32 项（CI `host-compat` job）。
 
 卡片视觉预览（需要 `playwright` 与 chromium）：
 
@@ -350,7 +356,7 @@ ruff format --check .
 astrbot_plugin_acgn_query/
 ├── __init__.py             # 导出插件类
 ├── main.py                 # 插件入口：配置/生命周期 + 指令注册壳（AstrBot 按模块路径绑定 handler）
-├── commands.py             # CommandsMixin：18 个指令实现体（_impl_cmd_*）+ 搜索/卡片/发送辅助
+├── commands.py             # CommandsMixin：23 个指令实现体（_impl_cmd_*）+ 搜索/卡片/发送辅助
 ├── prefs.py                # PrefsMixin：每会话渲染偏好（context.storage 持久化）
 ├── webui.py                # WebUIMixin：Dashboard 状态/连通性 API（无密钥）
 ├── constants.py / texts.py # 元信息常量 / 中英文帮助文本

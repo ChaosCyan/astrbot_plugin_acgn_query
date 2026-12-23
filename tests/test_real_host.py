@@ -3,7 +3,7 @@
 与离线测试不同：这里**不 stub astrbot**，使用 pip 安装的真实 AstrBot（4.30.5）验证：
 1. 插件模块可以用真实 AstrBot API 导入；
 2. @filter.command_group / @acgn.command 注册到真实 star_handlers_registry，
-   且 18 个指令与指令组子命令过滤器完整（AstrBot 会按 handler 模块路径绑定插件类）；
+   且 23 个指令与指令组子命令过滤器完整（AstrBot 会按 handler 模块路径绑定插件类）；
 3. build_tools() 产出 9 个真实 FunctionTool 实例，参数 schema 合法；
 4. Web API 的 json_response 导入路径可用。
 
@@ -78,6 +78,11 @@ def main() -> int:
         "cmd_moegirl_search",
         "cmd_article",
         "cmd_bgm_search",
+        "cmd_anime",
+        "cmd_book",
+        "cmd_game",
+        "cmd_music",
+        "cmd_real",
         "cmd_subject",
         "cmd_episodes",
         "cmd_characters",
@@ -88,7 +93,7 @@ def main() -> int:
         "cmd_proxy",
     }
     missing = expected_cmds - set(by_name)
-    check("18 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
+    check("23 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
     check("指令组 handler 注册", "acgn" in by_name, str(sorted(by_name)))
     check(
         "指令 handler 均为异步生成器",
@@ -96,13 +101,9 @@ def main() -> int:
     )
 
     # ---- command group：子命令过滤器中应包含新老子指令（中文名 + alias）
+    acgn_md = by_name.get("acgn")
     groups = [
-        f
-        for f in star_handlers_registry.get_handlers_by_module_name(
-            "astrbot_plugin_acgn_query.main"
-        )
-        for f in (by_name.get("acgn").event_filters if by_name.get("acgn") else [])
-        if isinstance(f, CommandGroupFilter)
+        f for f in (acgn_md.event_filters if acgn_md else []) if isinstance(f, CommandGroupFilter)
     ]
     group_names = [f.group_name for f in groups]
     check("根指令组为 冻鳗", "冻鳗" in group_names, str(group_names))
@@ -113,7 +114,20 @@ def main() -> int:
                 sub_names.add(sub.command_name)
             elif isinstance(sub, CommandGroupFilter):
                 sub_names.add(sub.group_name)
-    for name in ("搜索", "萌百", "人物", "作品", "状态", "偏好"):
+    for name in (
+        "搜索",
+        "番组",
+        "动画",
+        "书籍",
+        "游戏",
+        "音乐",
+        "三次元",
+        "萌百",
+        "人物",
+        "作品",
+        "状态",
+        "偏好",
+    ):
         check(f"子指令「{name}」已注册", name in sub_names, str(sorted(sub_names)))
     check(
         "新指令「作品」注册",
