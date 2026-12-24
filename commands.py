@@ -412,6 +412,43 @@ class CommandsMixin:
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
                 yield result
 
+    async def _send_moegirl_entity_results(
+        self,
+        event: AstrMessageEvent,
+        keyword: str,
+        results: list[dict],
+        *,
+        hint: str = "",
+    ):
+        """输出萌娘百科角色/人物名称搜索结果。
+
+        标题与关键词归一化后完全相等时直接展示条目正文；否则列出候选卡交由 /选择。
+        """
+        items = [self._moegirl_item(raw) for raw in results]
+        exact = next(
+            (
+                item
+                for item in items
+                if item.title and bgm_fmt.entity_name_score(item.title, keyword) == 3
+            ),
+            None,
+        )
+        if exact is not None:
+            self.selection.set_current(self._scope(event), exact)
+            await self._persist_selection(self._scope(event))
+            async for result in self._send_moegirl_page(event, exact.title):
+                yield result
+            return
+        async for result in self._send_search_result(
+            event,
+            items,
+            keyword=keyword,
+            source="萌娘百科（标题前缀匹配）",
+            cover_titles=[item.title for item in items],
+            hint=hint or "回复 /冻鳗 选择 <序号> 查看萌娘百科条目",
+        ):
+            yield result
+
     async def _send_entity_works(
         self,
         event: AstrMessageEvent,
@@ -1288,15 +1325,18 @@ class CommandsMixin:
                 yield result
 
     async def _impl_cmd_characters(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """查看角色与声优；输入作品名看作品角色表，输入角色名直接查角色档案。"""
+        """查看角色与声优：精确作品名走 Bangumi 作品角色表；角色/人物名到萌娘百科搜索。"""
         event.stop_event()
         raw = "" if args is GreedyStr else to_text(args).strip()
         try:
-            if self.bangumi is None:
-                yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
-                return
             number = parse_ascii_int(raw)
             if not raw or (number is not None and number > 0):
+                if self.bangumi is None:
+                    yield event.plain_result(
+                        "Bangumi 查询已在插件配置中关闭，无法查看作品角色表。\n"
+                        "按角色/人物名搜索请直接发送 /冻鳗 角色 <名称>（萌娘百科）。"
+                    )
+                    return
                 subject_id, hint, pending = await self._resolve_subject_arg(event, raw)
                 for result in pending:
                     yield result
@@ -1307,7 +1347,15 @@ class CommandsMixin:
                 return
 
             limit = int(self._summary.get("option_limit", 10))
-            matches = await self.bangumi.search(raw, limit=limit)
+            matches: list[dict] = []
+            subject_error = ""
+            if self.bangumi is not None:
+                # 只用于识别「完整作品名 → 作品角色表」；Bangumi 不可用时仍继续尝试萌百
+                try:
+                    matches = await self.bangumi.search(raw, limit=limit)
+                except Exception as exc:  # noqa: BLE001
+                    _log_failure("Bangumi 查询", exc)
+                    subject_error = f"Bangumi 查询失败：{exc}"
             # 作品名优先匹配精确同名的作品（如「命运石之门」），保持原 /角色 <作品名> 语义
             exact_subjects = [
                 item
@@ -1333,37 +1381,24 @@ class CommandsMixin:
                     yield result
                 return
 
-            # 不是精确作品名：先按角色名搜角色库，再跨类型搜人物；都没有才考虑模糊作品
-            resolved_kind, raw_entity, note, outputs = await self._resolve_entity_name(
-                event,
-                "character",
-                raw,
-                candidate_hint=(
-                    "回复 /冻鳗 选择 <序号> 查看角色档案；"
-                    "选中后可发 /冻鳗 作品 角色 <名称或ID> 查看登场作品"
-                ),
-            )
-            for result in outputs:
-                yield result
-            if outputs:
-                return
-            if resolved_kind is not None and raw_entity is not None:
-                label = ENTITY_KIND_LABELS.get(resolved_kind, "角色")
-                extra = (
-                    "发送 /冻鳗 作品 角色 <名称或ID> 查看登场作品"
-                    if resolved_kind == "character"
-                    else "发送 /冻鳗 作品 <名称或ID> 查看参与作品"
-                )
-                profile_note = "；".join(p for p in (note, f"已按{label}名匹配", extra) if p)
-                async for result in self._send_entity_profile(
-                    event,
-                    resolved_kind,
-                    int(raw_entity["id"]),
-                    note=profile_note,
-                    remember=True,
-                ):
-                    yield result
-                return
+            # 不是精确作品名：按角色/人物名到萌娘百科搜索（不再查 Bangumi 角色/人物库）
+            if self.moegirl is not None:
+                try:
+                    moe_results = await self.moegirl.search(raw)
+                except Exception as exc:  # noqa: BLE001
+                    _log_failure("萌娘百科查询", exc)
+                    yield event.plain_result(f"萌娘百科查询失败：{exc}")
+                    return
+                if moe_results:
+                    hint = (
+                        "回复 /冻鳗 选择 <序号> 查看萌娘百科条目；"
+                        "也可用 /冻鳗 萌百 <条目名> 直接看正文"
+                    )
+                    async for result in self._send_moegirl_entity_results(
+                        event, raw, moe_results, hint=hint
+                    ):
+                        yield result
+                    return
 
             partial_subjects = [
                 item
@@ -1389,11 +1424,26 @@ class CommandsMixin:
                     yield result
                 return
 
-            yield event.plain_result(
-                f"没有找到与「{raw}」匹配的作品、角色或人物。\n"
-                "用法：/冻鳗 角色 <作品名> 查看该作品的角色与声优；\n"
-                "或 /冻鳗 人物 角色 <角色名或ID> 直接查角色档案（如 /冻鳗 人物 角色 牧濑红莉栖）。"
-            )
+            if subject_error:
+                yield event.plain_result(
+                    f"{subject_error}\n萌娘百科没有找到与「{raw}」相关的条目。\n"
+                    "可稍后重试，或使用完整作品名 / 冻鳗 角色 <作品名> 查作品角色与声优。"
+                )
+            elif self.moegirl is None:
+                yield event.plain_result(
+                    f"没有找到与「{raw}」匹配的作品；萌娘百科查询已在插件配置中关闭。\n"
+                    "启用萌娘百科后可按角色/人物名搜索，或用完整作品名 / 冻鳗 角色 <作品名> 查角色与声优。"
+                )
+            else:
+                closed_note = (
+                    "Bangumi 查询已关闭，无法查看作品角色表；\n" if self.bangumi is None else ""
+                )
+                yield event.plain_result(
+                    f"萌娘百科没有找到与「{raw}」相关的条目，也没有找到匹配的作品。\n"
+                    f"{closed_note}"
+                    "萌娘百科匿名搜索只支持标题开头匹配，可尝试更完整的角色名或作品名；\n"
+                    "查某部作品的角色与声优请用完整作品名（如 /冻鳗 角色 命运石之门），或直接使用数字 ID。"
+                )
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 查询", exc)
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
@@ -1481,16 +1531,13 @@ class CommandsMixin:
                 yield result
 
     async def _impl_cmd_person(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """查看 Bangumi 人物/角色资料；支持 ID 或名称，如 /冻鳗 人物 角色 牧濑红莉栖。"""
+        """查看人物/角色资料：名称走萌娘百科搜索（如 /冻鳗 人物 角色 牧濑红莉栖），数字 ID 走 Bangumi。"""
         event.stop_event()
         raw = "" if args is GreedyStr else to_text(args).strip()
         usage = (
             "用法：/冻鳗 人物 <人物ID|名称> 或 /冻鳗 人物 角色 <角色ID|名称>\n"
             "例：/冻鳗 人物 花泽香菜 或 /冻鳗 人物 角色 牧濑红莉栖"
         )
-        if self.bangumi is None:
-            yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
-            return
         tokens = raw.split()
         kind = "person"
         if tokens and tokens[0].lower() in ("character", "char", "角色", "person", "人物"):
@@ -1515,39 +1562,32 @@ class CommandsMixin:
             if not name:
                 yield event.plain_result(usage)
                 return
-            resolved_kind, raw_entity, note, outputs = await self._resolve_entity_name(
-                event,
-                kind,
-                name,
-                candidate_hint=("回复 /冻鳗 选择 <序号> 查看档案；选中后可发 /冻鳗 作品 查看作品"),
-            )
-            for result in outputs:
-                yield result
-            if outputs:
-                return
-            if resolved_kind is None or raw_entity is None:
-                label = ENTITY_KIND_LABELS.get(kind, "人物")
-                other = "角色" if kind == "person" else "人物（声优/制作人员）"
+            # 按名称查角色/人物：只搜萌娘百科，不再调用 Bangumi 角色/人物搜索
+            if self.moegirl is None:
                 yield event.plain_result(
-                    f"没有找到与「{name}」匹配的 Bangumi {label}，也没有匹配到{other}。\n"
-                    f"{usage}\n"
-                    "提示：声优/制作人员请用 /冻鳗 人物，角色请用 /冻鳗 人物 角色；"
-                    "/冻鳗 角色 <作品名> 可查看作品角色表。"
+                    "萌娘百科查询已在插件配置中关闭，按名称查询角色/人物需先启用萌娘百科。\n"
+                    "可用数字 ID 查询 Bangumi 资料：/冻鳗 人物 <人物ID> 或 /冻鳗 人物 角色 <角色ID>。"
                 )
                 return
-            label = ENTITY_KIND_LABELS.get(resolved_kind, "人物")
-            extra = (
-                "发送 /冻鳗 作品 角色 <名称或ID> 查看登场作品"
-                if resolved_kind == "character"
-                else "发送 /冻鳗 作品 <名称或ID> 查看参与作品"
+            try:
+                moe_results = await self.moegirl.search(name)
+            except Exception as exc:  # noqa: BLE001
+                _log_failure("萌娘百科查询", exc)
+                yield event.plain_result(f"萌娘百科查询失败：{exc}")
+                return
+            if not moe_results:
+                yield event.plain_result(
+                    f"萌娘百科没有找到与「{name}」相关的条目。\n"
+                    "萌娘百科匿名搜索只支持标题开头匹配，可尝试更完整的条目名；\n"
+                    "也可用数字 ID 查询 Bangumi 资料（/冻鳗 人物 <人物ID> 或 /冻鳗 人物 角色 <角色ID>）。"
+                )
+                return
+            hint = (
+                f"回复 /冻鳗 选择 <序号> 查看萌娘百科{'角色' if kind == 'character' else '人物'}条目；"
+                "也可用 /冻鳗 萌百 <条目名> 直接看正文"
             )
-            profile_note = f"{note}；{extra}" if note else f"已按{label}名匹配；{extra}"
-            async for result in self._send_entity_profile(
-                event,
-                resolved_kind,
-                int(raw_entity["id"]),
-                note=profile_note,
-                remember=True,
+            async for result in self._send_moegirl_entity_results(
+                event, name, moe_results, hint=hint
             ):
                 yield result
         except Exception as exc:  # noqa: BLE001

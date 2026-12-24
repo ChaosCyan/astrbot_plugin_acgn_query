@@ -2734,7 +2734,7 @@ def test_real_pipeline_multi_yield() -> None:
 
 
 def test_entity_name_search() -> None:
-    print("\n[2n] 角色/人物名称搜索：/人物 角色 牧濑红莉栖、/角色、/作品 与多候选")
+    print("\n[2n] 人物/角色名称走萌娘百科搜索；数字 ID 与 /作品 保留 Bangumi")
     main_mod = importlib.import_module(f"{PACKAGE}.main")
     bgm_mod = importlib.import_module(f"{PACKAGE}.core.bangumi")
     selection_mod = importlib.import_module(f"{PACKAGE}.core.selection")
@@ -2745,11 +2745,59 @@ def test_entity_name_search() -> None:
         bgm_mod.normalize_entity_name("牧瀬紅莉栖"),
     )
     check(
-        "角色名匹配分：完全相等 3 / 包含 2 / 无关 0",
-        bgm_mod.entity_name_score("牧瀬紅莉栖", "牧濑红莉栖") == 3
-        and bgm_mod.entity_name_score("牧瀬紅莉栖", "红莉栖") == 2
+        "名称匹配分：完全相等 3 / 包含 2 / 无关 0",
+        bgm_mod.entity_name_score("牧濑红莉栖", "牧濑红莉栖") == 3
+        and bgm_mod.entity_name_score("牧濑红莉栖(永远的7日之都)", "牧濑红莉栖") == 2
         and bgm_mod.entity_name_score("牧瀬昴", "牧濑红莉栖") == 0,
     )
+
+    class FakeMoegirl:
+        def __init__(self):
+            self.search_calls = []
+            self.page_calls = []
+            self.catalog = {
+                "牧濑红莉栖": ["牧濑红莉栖", "牧濑红莉栖(永远的7日之都)"],
+                "花泽香菜": ["花泽香菜", "花泽香菜(天气之子)"],
+                "牧濑": ["牧濑红莉栖", "牧濑红莉栖(永远的7日之都)"],
+                "花泽": ["花泽香菜", "花泽香菜(天气之子)", "花泽类"],
+                "命运石": ["命运石之门系列", "命运石之门(游戏)"],
+            }
+
+        async def search(self, keyword, *, limit=None):
+            self.search_calls.append(keyword)
+            titles = self.catalog.get(keyword, [])
+            return [
+                {
+                    "title": title,
+                    "description": f"{title} 简介",
+                    "url": f"https://zh.moegirl.org.cn/{title}",
+                }
+                for title in titles[: limit or 5]
+            ]
+
+        async def fetch_title_images(self, titles, *, width=400):
+            return {}
+
+        async def get_page_resolved(self, title, *, intro_only=False, section=""):
+            self.page_calls.append(title)
+            return {
+                "title": title,
+                "pageid": 90001,
+                "content": f"萌娘百科正文：{title}。",
+                "truncated": False,
+                "full_length": 20,
+                "sections": ["简介"],
+                "matched_section": "",
+                "url": f"https://zh.moegirl.org.cn/{title}",
+                "note": "",
+                "image": "",
+            }
+
+        async def get_wiki_facts(self, title):
+            return {"本名": "牧濑红莉栖"} if "牧濑红莉栖" in title else {}
+
+        async def suggest_titles(self, title, *, limit=5):
+            return []
 
     class EntityBgm(FakeBgm):
         def __init__(self):
@@ -2782,6 +2830,7 @@ def test_entity_name_search() -> None:
             self.character_works_calls = []
             self.person_works_calls = []
             self.subject_detail_calls = []
+            self.fail_search = False
 
         def _entity(self, kind, eid):
             src = self.characters[eid] if kind == "character" else self.persons[eid]
@@ -2798,6 +2847,8 @@ def test_entity_name_search() -> None:
 
         async def search(self, keyword, **kwargs):
             self.search_calls.append(keyword)
+            if self.fail_search:
+                raise RuntimeError("模拟 Bangumi 搜索故障")
             if keyword == "魂环":
                 return [
                     {**self._brief(60001), "id": 60001, "name_cn": "作品甲", "name": "Work A"},
@@ -2818,7 +2869,7 @@ def test_entity_name_search() -> None:
                         "name": "Harvest Moon 2",
                     },
                 ]
-            if keyword in ("命运石之门", "命运石"):
+            if keyword in ("命运石之门", "命运石", "命运"):
                 return [self._brief(12345)]
             return []
 
@@ -2835,11 +2886,10 @@ def test_entity_name_search() -> None:
         async def search_characters(self, keyword, *, limit=10):
             self.char_search_calls.append(keyword)
             table = {
-                "牧濑红莉栖": [12393, 32457],
-                "红莉栖": [12393],
-                "花泽香菜": [201, 202],
                 "花澤": [201, 202],
+                "牧濑红莉栖": [12393, 32457],
                 "牧濑": [12393, 32457],
+                "牧瀬紅莉栖": [12393, 32457],
             }
             return [self._entity("character", eid) for eid in table.get(keyword, [])][:limit]
 
@@ -2849,7 +2899,6 @@ def test_entity_name_search() -> None:
                 "牧濑红莉栖": [50703],
                 "花泽香菜": [4765, 48365],
                 "花澤": [4765, 48365],
-                "香菜": [4765],
             }
             return [self._entity("person", eid) for eid in table.get(keyword, [])][:limit]
 
@@ -2896,112 +2945,255 @@ def test_entity_name_search() -> None:
 
     plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
     bgm = EntityBgm()
+    moe = FakeMoegirl()
     plugin.bangumi = bgm
+    plugin.moegirl = moe
+
+    async def _empty_uri(url, **kwargs):
+        return ""
+
+    plugin.renderer.image_uri = _empty_uri
 
     def run_cmd(name, arg=""):
         ev = VEvent(private=True, sender="u1")
         run(_collect(getattr(plugin, name)(ev, arg)))
         return ev, "\n".join(ev.outputs)
 
-    # 1) 显式 /人物 角色 <角色名>：跨字形精确匹配，直接出角色档案
+    # 1) /人物 角色 <角色名>：只搜萌娘百科，精确标题直接出正文，不调 Bangumi 搜索/角色库
+    before_bgm_search = len(bgm.search_calls)
     ev, text = run_cmd("cmd_person", "角色 牧濑红莉栖")
     current = plugin.selection.get(plugin._scope(ev)).current
     check(
-        "/人物 角色 牧濑红莉栖 直接匹配到 12393 并出角色档案",
-        "牧瀬紅莉栖" in text
-        and "角色：" in text
+        "/人物 角色 牧濑红莉栖 走萌百并直接展示条目正文",
+        "牧濑红莉栖" in text
+        and "萌娘百科正文：牧濑红莉栖" in text
         and "用法：" not in text
-        and 12393 in bgm.character_detail_calls
-        and current is not None
-        and current.kind == selection_mod.KIND_BANGUMI_CHARACTER
-        and current.id == 12393,
-        f"{text[:260]} | current={current}",
+        and len(moe.search_calls) == 1
+        and moe.search_calls[-1] == "牧濑红莉栖"
+        and "牧濑红莉栖" in moe.page_calls
+        and len(bgm.search_calls) == before_bgm_search
+        and len(bgm.char_search_calls) == 0
+        and len(bgm.person_search_calls) == 0,
+        f"{text[:260]} | moe={moe.search_calls} bgm={bgm.search_calls}",
     )
-
-    # 2) /角色 <角色名>：不再被「牧场物语」模糊作品结果淹没，也不是获取作品角色表时报错
-    ev, text = run_cmd("cmd_characters", "牧濑红莉栖")
     check(
-        "/角色 牧濑红莉栖 回退到角色搜索并直接出角色档案（不沉默）",
-        bool(text.strip())
-        and "牧瀬紅莉栖" in text
-        and "角色：" in text
-        and "用法：" not in text
-        and "牧场物语" not in text
-        and 12393 in bgm.character_detail_calls,
-        text[:260],
+        "萌百直接展示后当前选择为 moegirl_page",
+        current is not None
+        and current.kind == selection_mod.KIND_MOEGIRL_PAGE
+        and current.title == "牧濑红莉栖",
+        str(current),
     )
 
-    # 3) /人物 <角色名>：人物库无相关结果时自动跨类型到角色，并说明已切换
-    ev, text = run_cmd("cmd_person", "牧濑红莉栖")
-    check(
-        "/人物 牧濑红莉栖 自动识别为角色并给出切换说明",
-        "匹配到 Bangumi 角色" in text
-        and "已切换" in text
-        and "牧瀬紅莉栖" in text
-        and 12393 in bgm.character_detail_calls
-        and "用法：" not in text,
-        text[:300],
-    )
-
-    # 4) /人物 <人物名>：声优 花泽香菜
+    # 2) /人物 <人物名>：同样走萌百（花泽香菜 → 萌百正文），不查 Bangumi
+    before_bgm_search = len(bgm.search_calls)
     ev, text = run_cmd("cmd_person", "花泽香菜")
     check(
-        "/人物 花泽香菜 精确匹配人物 4765 并出人物档案",
-        "花澤香菜" in text
-        and "人物：" in text
-        and "artist、seiyu" in text
-        and 4765 in bgm.person_detail_calls
-        and "用法：" not in text,
-        text[:260],
+        "/人物 花泽香菜 走萌百并直接展示条目正文",
+        "花泽香菜" in text
+        and "萌娘百科正文：花泽香菜" in text
+        and len(bgm.search_calls) == before_bgm_search
+        and len(bgm.person_search_calls) == 0
+        and len(bgm.char_search_calls) == 0,
+        f"{text[:240]} | moe={moe.page_calls[-1:]}",
     )
 
-    # 5) /角色 <人物名>：回退到人物库并说明
+    # 3) /人物 牧濑红莉栖（不带“角色”）：也走萌百，不再自动切 Bangumi 角色
+    before_bgm_search = len(bgm.search_calls)
+    ev, text = run_cmd("cmd_person", "牧濑红莉栖")
+    check(
+        "/人物 牧濑红莉栖 走萌百，不调 Bangumi 角色/人物搜索",
+        "萌娘百科正文：牧濑红莉栖" in text
+        and len(bgm.search_calls) == before_bgm_search
+        and len(bgm.char_search_calls) == 0
+        and len(bgm.person_search_calls) == 0
+        and "已切换" not in text,
+        text[:240],
+    )
+
+    # 4) /角色 <角色名>：无精确作品匹配时改搜萌百（不查 Bangumi 角色/人物库）
+    ev, text = run_cmd("cmd_characters", "牧濑红莉栖")
+    check(
+        "/角色 牧濑红莉栖 改搜萌百并直接出正文",
+        "萌娘百科正文：牧濑红莉栖" in text
+        and "用法：" not in text
+        and "牧场物语" not in text
+        and len(bgm.char_search_calls) == 0
+        and len(bgm.person_search_calls) == 0
+        and 12393 not in bgm.character_detail_calls,
+        f"{text[:240]} | moe={moe.search_calls[-3:]}",
+    )
+
+    # 5) /角色 <人物名>：同样走萌百
     ev, text = run_cmd("cmd_characters", "花泽香菜")
     check(
-        "/角色 花泽香菜 回退到人物搜索并说明",
-        "匹配到 Bangumi 人物" in text
-        and "已切换" in text
-        and "花澤香菜" in text
-        and 4765 in bgm.person_detail_calls,
-        text[:280],
+        "/角色 花泽香菜 改搜萌百并直接出正文",
+        "萌娘百科正文：花泽香菜" in text
+        and len(bgm.person_search_calls) == 0
+        and len(bgm.char_search_calls) == 0,
+        text[:240],
     )
 
-    # 6) /人物 角色 <短名>：多个强匹配 → 候选卡（角色 kind），/选择 展示角色档案，/作品 用当前选择
-    ev, text = run_cmd("cmd_person", "角色 花澤")
+    # 6) 多个萌百结果（非精确标题）→ 萌百候选卡 → /选择 1 展示萌百条目
+    ev, text = run_cmd("cmd_person", "角色 花泽")
     state = plugin.selection.get(plugin._scope(ev))
     check(
-        "多角色候选：列表含花澤カナ/花澤環且状态为 bangumi_character",
-        "花澤カナ" in text
-        and "花澤環" in text
-        and "匹配到 2 个条目" in text
+        "多萌百候选：列表含花泽香菜等且状态为 moegirl_page",
+        "花泽香菜" in text
+        and "花泽类" in text
+        and "匹配到 3 个条目" in text
+        and "萌娘百科" in text
         and state is not None
-        and [item.kind for item in state.items] == ["bangumi_character", "bangumi_character"],
-        text[:300],
+        and [item.kind for item in state.items] == ["moegirl_page"] * 3,
+        text[:280],
     )
     ev_sel, sel_text = run_cmd("cmd_select", "1")
     check(
-        "/选择 1 渲染候选角色档案（而非条目详情）",
-        "已选择 1. 花澤カナ" in sel_text
-        and "角色：花澤カナ" in sel_text
-        and 201 in bgm.character_detail_calls
-        and 201 not in bgm.subject_detail_calls,
+        "萌百候选 /选择 1 展示萌娘百科正文（不是 Bangumi 档案）",
+        "萌娘百科正文：花泽香菜" in sel_text
+        and 201 not in bgm.character_detail_calls
+        and 4765 not in bgm.person_detail_calls,
         sel_text[:240],
     )
-    ev_works, works_text = run_cmd("cmd_works", "")
+
+    # 7) /角色 <完整作品名> 仍保留 Bangumi 作品角色表；不调萌百/不调角色库
+    before_keywords = set(moe.search_calls)
+    ev, text = run_cmd("cmd_characters", "命运石之门")
     check(
-        "选中角色后 /作品（无参数）使用当前选择",
-        "角色登场作品：花澤カナ" in works_text and (201, 20) in bgm.character_works_calls,
-        works_text[:220],
+        "/角色 命运石之门 仍输出 Bangumi 作品角色与声优表",
+        "角色列表" in text
+        and "牧瀬紅莉栖" in text
+        and "CV：今井麻美" in text
+        and set(moe.search_calls) == before_keywords
+        and "命运石之门" not in moe.search_calls,
+        f"{text[:240]} | moe={moe.search_calls[-3:]}",
     )
 
-    # 7) /作品 角色 <角色名> [数量] 与 /作品 <角色名> 跨类型
+    # 8) /角色 <作品名简写>：有萌百结果时先给萌百候选；萌百无结果才回退模糊作品
+    ev, text = run_cmd("cmd_characters", "命运石")
+    check(
+        "/角色 命运石 有萌百结果时返回萌百候选",
+        "命运石之门系列" in text and "萌娘百科" in text,
+        text[:240],
+    )
+    ev, text = run_cmd("cmd_characters", "命运")
+    check(
+        "/角色 命运 萌百无结果时回退到 Bangumi 模糊作品候选/角色表",
+        "角色列表" in text and "牧瀬紅莉栖" in text,
+        text[:240],
+    )
+
+    # 9) 数字 ID 仍走 Bangumi：/人物 4765、/人物 角色 12393
+    ev, text = run_cmd("cmd_person", "4765")
+    check(
+        "/人物 4765 数字 ID 仍查 Bangumi 人物",
+        "花澤香菜" in text and 4765 in bgm.person_detail_calls and "用法：" not in text,
+        text[:220],
+    )
+    ev, text = run_cmd("cmd_person", "角色 12393")
+    check(
+        "/人物 角色 12393 数字 ID 仍查 Bangumi 角色",
+        "牧瀬紅莉栖" in text and 12393 in bgm.character_detail_calls,
+        text[:220],
+    )
+
+    # 10) 萌百关闭时按名称查询给出明确提示、不偷偷搜 Bangumi；数字 ID 仍可用
+    plugin.moegirl = None
+    before_chars = len(bgm.char_search_calls)
+    before_persons = len(bgm.person_search_calls)
+    before_bgm_search = len(bgm.search_calls)
+    ev, text = run_cmd("cmd_person", "角色 牧濑红莉栖")
+    check(
+        "萌百关闭：/人物 角色 <名称> 提示启用萌百且不搜 Bangumi",
+        "萌娘百科查询已在插件配置中关闭" in text
+        and len(bgm.char_search_calls) == before_chars
+        and len(bgm.person_search_calls) == before_persons
+        and len(bgm.search_calls) == before_bgm_search,
+        text[:240],
+    )
+    ev, text = run_cmd("cmd_characters", "牧濑红莉栖")
+    check(
+        "萌百关闭：/角色 <人名> 不静默、不搜 Bangumi 角色/人物库",
+        "萌娘百科查询已在插件配置中关闭" in text
+        and "用法：" not in text
+        and len(bgm.char_search_calls) == before_chars
+        and len(bgm.person_search_calls) == before_persons,
+        text[:240],
+    )
+    ev, text = run_cmd("cmd_person", "角色 12393")
+    check("萌百关闭：数字 ID 仍可查 Bangumi", "牧瀬紅莉栖" in text)
+    plugin.moegirl = moe
+
+    # 10b) Bangumi 故障/关闭时，按人名查询仍走萌百，不被 Bangumi 阻断
+    bgm.fail_search = True
+    ev, text = run_cmd("cmd_characters", "牧濑红莉栖")
+    check(
+        "Bangumi 作品名识别失败时 /角色 <人名> 仍走萌百",
+        "萌娘百科正文：牧濑红莉栖" in text and "Bangumi 查询失败" not in text,
+        text[:240],
+    )
+    bgm.fail_search = False
+    saved_bgm = plugin.bangumi
+    plugin.bangumi = None
+    ev, text = run_cmd("cmd_person", "角色 牧濑红莉栖")
+    check(
+        "Bangumi 关闭时 /人物 角色 <名称> 仍走萌百",
+        "萌娘百科正文：牧濑红莉栖" in text,
+        text[:240],
+    )
+    ev, text = run_cmd("cmd_characters", "牧濑红莉栖")
+    check(
+        "Bangumi 关闭时 /角色 <人名> 仍走萌百",
+        "萌娘百科正文：牧濑红莉栖" in text,
+        text[:240],
+    )
+    ev, text = run_cmd("cmd_person", "角色 12393")
+    check(
+        "Bangumi 关闭时数字 ID 给出明确关闭提示",
+        "Bangumi 查询已在插件配置中关闭" in text,
+        text[:200],
+    )
+    ev, text = run_cmd("cmd_characters", "命运石之门")
+    check(
+        "Bangumi 关闭时 /角色 <作品名> 明确提示无法查作品角色表",
+        "萌娘百科没有找到" in text and "Bangumi 查询已关闭" in text,
+        text[:260],
+    )
+    plugin.bangumi = saved_bgm
+
+    # 11) /作品 名称搜索仍走 Bangumi（萌百没有结构化作品表）
+    before_chars, before_persons = len(bgm.char_search_calls), len(bgm.person_search_calls)
     ev, text = run_cmd("cmd_works", "角色 牧濑红莉栖 5")
     check(
-        "/作品 角色 牧濑红莉栖 5 按名称查询并按数量限制",
+        "/作品 角色 牧濑红莉栖 5 仍用 Bangumi 名称查询",
         "角色登场作品：牧瀬紅莉栖" in text
         and "命运石之门" in text
-        and (12393, 5) in bgm.character_works_calls,
-        f"{text[:240]} | calls={bgm.character_works_calls[-2:]}",
+        and (12393, 5) in bgm.character_works_calls
+        and len(bgm.char_search_calls) > before_chars,
+        f"{text[:220]} | calls={bgm.character_works_calls[-2:]}",
+    )
+    before_chars = len(bgm.char_search_calls)
+    ev, text = run_cmd("cmd_works", "角色 花澤")
+    state = plugin.selection.get(plugin._scope(ev))
+    check(
+        "/作品 角色 花澤 多候选仍输出 Bangumi 角色候选卡",
+        "花澤カナ" in text
+        and "花澤環" in text
+        and state is not None
+        and [item.kind for item in state.items] == ["bangumi_character"] * 2
+        and len(bgm.char_search_calls) > before_chars,
+        text[:260],
+    )
+    ev_sel, sel_text = run_cmd("cmd_select", "1")
+    check(
+        "/作品 候选 /选择 1 仍展示 Bangumi 角色档案",
+        "角色：花澤カナ" in sel_text and 201 in bgm.character_detail_calls,
+        sel_text[:220],
+    )
+    ev, text = run_cmd("cmd_works", "")
+    check(
+        "选中 Bangumi 角色后 /作品 使用当前选择",
+        "角色登场作品：花澤カナ" in text and (201, 20) in bgm.character_works_calls,
+        text[:220],
     )
     ev, text = run_cmd("cmd_works", "牧濑红莉栖")
     check(
@@ -3016,23 +3208,17 @@ def test_entity_name_search() -> None:
         f"{text[:220]} | calls={bgm.person_works_calls[-2:]}",
     )
 
-    # 8) 数字 ID 兼容：/人物 4765、/人物 角色 12393
-    ev, text = run_cmd("cmd_person", "4765")
-    check("/人物 4765 数字 ID 仍可用", "人物：花澤香菜" in text)
-    ev, text = run_cmd("cmd_person", "角色 12393")
-    check("/人物 角色 12393 数字 ID 仍可用", "角色：牧瀬紅莉栖" in text)
-
-    # 9) /条目 多候选：修复 _resolve_subject_arg 丢弃候选卡导致完全无回复的 bug
+    # 12) 多候选条目静默修复与无匹配提示
     ev, text = run_cmd("cmd_subject", "魂环")
     state = plugin.selection.get(plugin._scope(ev))
     check(
-        "/条目 魂环 多候选现在真的输出候选卡（不再静默）",
+        "/条目 魂环 多候选正常输出候选卡（不再静默）",
         "匹配到 2 个条目" in text
         and "作品甲" in text
         and "作品乙" in text
         and state is not None
         and len(state.items) == 2,
-        repr(text[:260]),
+        repr(text[:240]),
     )
     ev_sel, sel_text = run_cmd("cmd_select", "2")
     check(
@@ -3040,29 +3226,10 @@ def test_entity_name_search() -> None:
         "已选择 2. 作品乙" in sel_text and 60002 in bgm.subject_detail_calls,
         sel_text[:220],
     )
-
-    # 9b) /角色 <作品名> 仍保持「查看该作品角色与声优」的原有语义
-    ev, text = run_cmd("cmd_characters", "命运石之门")
-    check(
-        "/角色 命运石之门 仍输出作品角色与声优表",
-        "角色列表" in text
-        and "牧瀬紅莉栖" in text
-        and "CV：今井麻美" in text
-        and "用法：" not in text,
-        text[:260],
-    )
-    ev, text = run_cmd("cmd_characters", "命运石")
-    check(
-        "/角色 命运石 模糊匹配也输出作品角色表",
-        "角色列表" in text and "牧瀬紅莉栖" in text,
-        text[:260],
-    )
-
-    # 10) 名称完全无匹配：给出明确提示，而不是只甩用法
     ev, text = run_cmd("cmd_person", "不存在的人")
     check(
-        "无匹配名称给出明确提示",
-        "没有找到" in text and "用法：" in text and "提示：" in text,
+        "萌百无匹配名称给出明确提示",
+        "萌娘百科没有找到" in text and "标题开头匹配" in text,
         text[:260],
     )
 

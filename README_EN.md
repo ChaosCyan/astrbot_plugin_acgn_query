@@ -5,7 +5,7 @@
 **An ACGN companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.11-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.12-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -61,8 +61,8 @@ Dependencies: `aiohttp` and `Pillow` ship with AstrBot (missing Pillow falls bac
 /冻鳗 选择 1               # pick one → subject detail card
 /冻鳗 剧集                 # reuse the selection → list card
 /冻鳗 角色
-/冻鳗 人物 角色 牧濑红莉栖  # character profile by name
-/冻鳗 人物 花泽香菜        # CV/staff profile by name
+/冻鳗 人物 角色 牧濑红莉栖  # character name search on Moegirlpedia
+/冻鳗 人物 花泽香菜        # person name search on Moegirlpedia
 /冻鳗 状态                 # sources/tools/status; /冻鳗 指南 shows help
 `
 
@@ -76,8 +76,8 @@ Natural language examples (the model must support function calling): "Steins;Gat
 | Area | Common commands | Notes |
 | --- | --- | --- |
 | Search & select | `/冻鳗 搜索 <keyword>`, `/冻鳗 萌娘`, `/冻鳗 番组`, `/冻鳗 动画\|书籍\|游戏\|音乐\|三次元`, `/冻鳗 选择 N`, `/冻鳗 列表` | Numbered candidates; `--排序` / `--数量` optional |
-| Details | `/冻鳗 条目`, `/冻鳗 剧集`, `/冻鳗 角色`, `/冻鳗 相关`, `/冻鳗 放送` | Episodes/characters/related accept an ID or title; `/角色 <work>` lists a work's cast, `/角色 <character>` shows the character profile; schedule accepts a weekday |
-| Moegirlpedia & people | `/冻鳗 萌百`, `/冻鳗 人物`, `/冻鳗 人物 角色`, `/冻鳗 作品`, `/冻鳗 作品 角色` | People/characters accept IDs or names (e.g. `/人物 角色 牧濑红莉栖`, `/人物 花泽香菜`); pick candidates with `/选择 N`, then `/作品` uses the selection; Moegirlpedia includes infobox/data-panel fields; works default 20, max 50 |
+| Details | `/冻鳗 条目`, `/冻鳗 剧集`, `/冻鳗 角色`, `/冻鳗 相关`, `/冻鳗 放送` | Episodes/characters/related accept an ID or title; `/角色 <full work name>` lists the Bangumi cast, `/角色 <character>` searches Moegirlpedia; schedule accepts a weekday |
+| Moegirlpedia & people | `/冻鳗 萌百`, `/冻鳗 人物`, `/冻鳗 人物 角色`, `/冻鳗 作品`, `/冻鳗 作品 角色` | People/characters **search Moegirlpedia by name** (e.g. `/人物 角色 牧濑红莉栖`, `/人物 花泽香菜`; an exact title opens the page, multiple matches use `/选择 N`); numeric IDs and `/作品` name queries still use Bangumi; Moegirlpedia includes infobox/data-panel fields; works default 20, max 50 |
 | Discover | `/冻鳗 对比`, `/冻鳗 本季`, `/冻鳗 推荐`, `/冻鳗 随机` | Compare/season/recommend from AniList; random picks from Bangumi's top pool |
 | Screenshot search | `/冻鳗 以图搜番` | Image in the same message or quoted; trace.moe free quota ≈100/24h per IP |
 | Quiz | `/冻鳗 猜番`, `/冻鳗 猜 A-D` or `/冻鳗 猜A-D`, `/冻鳗 猜 提示\|跳过\|结束` | Four cover options; per-session scoring |
@@ -156,7 +156,7 @@ Full tool list, routing table and examples: **[docs/COMMANDS.md](docs/COMMANDS.m
 | Login / token invalid or expired | Regenerate on the official token page; send `/登录` by DM; never paste tokens in groups |
 | Collections not updated / cap | Remote-first, fresh fetch; 3000-entry cap with a note; `/同步` force-refreshes; no uncollect endpoint; group chats show public entries only |
 | WebUI won't open / save error | Needs AstrBot 4.30+; old hosts use chat commands + native config page; upgrade and reload, then check `[冻鳗]` logs |
-| `/角色`/`/人物` name search does nothing or only shows usage | Since v1.4.11 names work: `/人物 角色 牧濑红莉栖`, `/人物 牧濑红莉栖`, `/角色 牧濑红莉栖` show the character profile; `/人物 花泽香菜` and `/角色 花泽香菜` auto-detect the person; multiple matches use `/选择 N`, then `/作品`; `/角色 命运石之门` still lists the work's cast |
+| `/角色`/`/人物` name search does nothing / should use Moegirlpedia | Since v1.4.12 character/person name queries search Moegirlpedia: `/人物 角色 牧濑红莉栖`, `/人物 花泽香菜`, `/角色 牧濑红莉栖` open the exact page or list candidates for `/选择 N`; numeric IDs still use Bangumi; `/角色 <full work name>` still lists the Bangumi cast; `/作品` name queries still use Bangumi |
 | `/选择 N` shows only the detail card / quiz answer misses the detail card | v1.4.10 fixes early `event.stop_event()` truncating multi-yield/post-yield work in AstrBot; after upgrading, `/选择` auto-continue, `/今日新番` last_date and quiz-answer details work again |
 | Later candidates have no cover / `/想看 2` gives 404 | Since v1.4.9 candidate covers default to 10 (legacy default 4 migrated once, max 20); after a candidate list use `/选择 2` or directly `/想看 2`, `/评分 2 9`, `/进度 2 2` by candidate index |
 | Screenshot search empty / quota | Attach a clear screenshot or quote an image message; ≈100/24h per IP; non-anime images may return nothing |
@@ -166,7 +166,7 @@ Full FAQ (accounts, collections, subscriptions, WebUI, cards, gateway, upgrade/m
 ## Development, tests & contributing
 
 - CI: `ruff` + Python 3.10/3.12 offline tests + market compliance + Dashboard E2E + real AstrBot 4.30.5 host.
-- v1.4.11 snapshot: **1278** offline checks; **168** Dashboard E2E checks; **71** real AstrBot 4.30.5 host checks; `ruff` clean.
+- v1.4.12 snapshot: **1290** offline checks; **168** Dashboard E2E checks; **71** real AstrBot 4.30.5 host checks; `ruff` clean.
 - Dev setup, test commands, architecture and the full directory tree: **[CONTRIBUTING.md](CONTRIBUTING.md)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Credits & data sources

@@ -30,11 +30,11 @@ HELP_TEXT = f"""🎀 我是冻鳗糕手 {PLUGIN_VERSION}
 Bangumi（结构化数据）
 /冻鳗 条目 [ID|名称]         作品详情：简介/评分/集数/角色/制作人员
 /冻鳗 剧集 [ID|名称] [集数]  完整分集列表
-/冻鳗 角色 [ID|名称]         作品的角色与声优（CV）；输入角色名则查角色档案
+/冻鳗 角色 [ID|名称]         完整作品名→Bangumi 作品角色/声优表；角色/人物名→萌娘百科搜索
 /冻鳗 相关 [ID|名称]         关联作品（前作/续作/同系列）
 /冻鳗 放送 [星期]            每日放送（如：星期三 / 3）
-/冻鳗 人物 <人物ID|名称>      Bangumi 人物资料（声优/制作人员；如 /冻鳗 人物 花泽香菜）
-/冻鳗 人物 角色 <角色ID|名称> Bangumi 角色资料（如 /冻鳗 人物 角色 牧濑红莉栖）
+/冻鳗 人物 <人物ID|名称>      数字ID→Bangumi人物资料；名称→萌娘百科搜索（如 /冻鳗 人物 花泽香菜）
+/冻鳗 人物 角色 <角色ID|名称> 数字ID→Bangumi角色资料；名称→萌娘百科搜索（如 /冻鳗 人物 角色 牧濑红莉栖）
 /冻鳗 作品 <人物ID|名称> [数量] 人物参与作品（默认 20 部，最多 50）
 /冻鳗 作品 角色 <角色ID|名称> [数量] 角色登场作品
 
@@ -79,7 +79,7 @@ Bangumi 个人账号 / 收藏（远端为准；指令直接管理 Bangumi，每�
 【小技巧】
 · 条目 / 剧集 / 角色 / 相关 / 萌百 不带参数时，默认使用你上次搜索或"选择"的条目；
 · 同名角色很多，搜索时建议把作品名一起写上（如「贝阿朵莉切 海猫」）；
-· /角色 后接作品名查作品角色表（如 /冻鳗 角色 命运石之门），后接角色名则查角色档案；/人物 若名称其实是角色会自动切换；多候选 /选择 N 后可发 /作品 查看作品。
+· /角色 后接完整作品名查 Bangumi 作品角色表（如 /冻鳗 角色 命运石之门）；角色/人物名则到萌娘百科搜索（精确标题直接出条目，多候选 /选择 N）；/人物 按名称同样走萌娘百科；数字 ID 与 /作品 名称查询仍用 Bangumi。
 · 标题写错时插件会自动尝试全角/半角括号等变体，并返回可用候选供再次查询。
 
 【自然语言】
@@ -112,11 +112,11 @@ Multiple matches show a numbered list; Bangumi candidates include cover thumbnai
 Bangumi (structured data)
 /acgn subject [ID|name]       Subject overview: synopsis, rating, episodes, characters, staff
 /acgn episodes [ID|name] [N]  Full episode list
-/acgn characters [ID|name]    Characters and CV for a work; a character name shows its profile
+/acgn characters [ID|name]    Full work name → Bangumi cast/CV; character/person name → Moegirlpedia search
 /acgn related [ID|name]       Related works (prequels, sequels, same series)
 /acgn calendar [weekday]      On-air schedule (e.g. 星期三 or 3)
-/acgn person <personID|name>   Bangumi person profile (CV/staff; e.g. /acgn person 花泽香菜)
-/acgn person character <ID|name> Bangumi character profile (e.g. /acgn person character 牧濑红莉栖)
+/acgn person <personID|name>   Numeric ID → Bangumi; a name searches Moegirlpedia (e.g. /acgn person 花泽香菜)
+/acgn person character <ID|name> Numeric ID → Bangumi; a name searches Moegirlpedia (e.g. /acgn person character 牧濑红莉栖)
 /acgn works <personID|name> [N] Works the person participated in (default 20, max 50)
 /acgn works character <ID|name> [N] Works the character appeared in
 
@@ -158,7 +158,7 @@ Use `/acgn pref 纯文本` to force text for this session (persisted across relo
 【Tips】
 · Omit the argument in subject / episodes / characters / related / article to reuse the last selection.
 · Include the work title when a character name is ambiguous, e.g. 「贝阿朵莉切 海猫」.
-· /acgn characters <work name> lists a work's cast; a character name shows the character profile; /acgn person auto-switches to characters when needed. Multiple matches: pick with /acgn 选择 N, then /acgn works uses the current selection.
+· /acgn characters <full work name> lists the Bangumi cast; a character/person name searches Moegirlpedia (exact title opens the page; multiple matches use /acgn 选择 N). /acgn person also searches Moegirlpedia by name. Numeric IDs and /acgn works name queries still use Bangumi.
 · Wrong titles fall back to bracket variants / root titles and return suggestions.
 
 【Natural language】

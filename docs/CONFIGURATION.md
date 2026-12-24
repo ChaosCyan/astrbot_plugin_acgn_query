@@ -1,6 +1,6 @@
 ﻿# 配置参考
 
-> 适用于 **v1.4.11**。配置文件：[config.schema.json](../config.schema.json)；AstrBot 4.30.5 读取的 [_conf_schema.json](../_conf_schema.json) 与其保持逐字节一致。
+> 适用于 **v1.4.12**。配置文件：[config.schema.json](../config.schema.json)；AstrBot 4.30.5 读取的 [_conf_schema.json](../_conf_schema.json) 与其保持逐字节一致。
 > 共 **29 项**（含总开关）：在 AstrBot 面板 → 插件 → 我是冻鳗糕手 → 配置，或 WebUI 控制台「配置」页编辑；**保存后热生效**（重建客户端/工具/摘要）。
 
 ## 说明与约定
