@@ -89,12 +89,13 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 - **隐私与安全（v1.4.7）**：`normalize_remote_collection` 保留 `private`，`collection_payload` 回传 `private`；群聊 `/书架`、`/我的` 通过 `_without_private_entries` 隐藏私密条目并提示，群聊 `/账号` 不显示书架数量。真实错误文本/代理密码脱敏（`/代理` 回复用 `_mask_proxy`）；`/对比` 不再把 AniList 条目 ID 当排名。
 - **工具归属**：9 个工具用 `tools/acgn.py::ContextFunctionTool`（pydantic `FunctionTool` 子类，`call(context, **kwargs)` 调 handler），不要退回 `FunctionTool(handler=partial(...))`——否则 `tool.__module__` 归属 astrbot，WebUI origin/权限/按插件过滤失效；`test_real_host.py` 用真实 `_resolve_tool_handler_module_path` 与 `.call()` 锁定。
 - **多候选续写（v1.4.8）**：`SessionState.pending_action` 随候选状态持久化（`export_state/restore_state`），绑定 `candidate_ids`、`owner`、`TTL`；`_resolve_bangumi_target(..., pending_action=...)` 在多候选时挂起，`_impl_cmd_select` 取出并消费后调用 `_continue_pending_collection_action`；新搜索（`_send_search_result`）、新目标解析、直接 ID/当前选择、其他详情命令都会清旧意图；群聊仅 owner 可续写。不要把它改成“无条件按当前登录用户写入”，否则会跨用户误写。
+- **候选序号快捷写（v1.4.9）**：`_select_candidate_by_index_for_write` 在任何有效的 SelectionStore 候选清单存在时把写指令数字目标按候选序号处理（`/想看 2`、`/评分 2 9`、`/进度 2 2`、`/短评 2 文本`），否则按 ID。`reply.search_cover_limit` 默认 10、上限 20；`initialize()` 的 `_migrate_legacy_cover_limit` 会把旧默认 4 一次性迁到 10（KV marker `migration:v1.4.9:cover_limit_10`），之后尊重手动值。改候选卡/封面逻辑同步 v14 回归。
 - **文档**：`README.md`/`README_EN.md` 只留概览与核心入口；完整 50 指令、配置、WebUI、FAQ 分别在 `docs/COMMANDS.md`、`CONFIGURATION.md`、`WEBUI.md`、`FAQ.md`，更新功能时同步这些文件与 README 链接。
 - **新增配置项**：只要写进 `config.schema.json`（并同步 `_conf_schema.json` / i18n），WebUI 配置页就会自动生成对应控件；带 `slider` 的 int 自动 clamp，带 `options` 的 string 自动下拉。新增 Web API 时记得在 `WebUIMixin._register_web_views` 注册并补 `test_webui_console.py` / `test_dashboard_e2e.py`。
 
 ## 提交与发布
 
 1. 修改后运行上面全部离线测试、ruff 与 `test_market_compliance.py`。
-2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`PUBLISH.md`、i18n、`README*.md` 的版本徽标与测试计数（当前 v1.4.8：离线 1238 / E2E 168 / 真实宿主 71）。
+2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`PUBLISH.md`、i18n、`README*.md` 的版本徽标与测试计数（当前 v1.4.9：离线 1251 / E2E 168 / 真实宿主 71）。
 3. 提交 PR 前请确认 CI（Ruff / Python 3.10+3.12 离线测试含 v1.4 / 合规 / Dashboard E2E / Real AstrBot host）全绿。
 4. 版本号遵循 SemVer：修复 → patch，新功能 → minor，破坏性变更 → major。

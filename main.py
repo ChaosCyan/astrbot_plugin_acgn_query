@@ -122,7 +122,7 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
         cache_ttl = clamp(reply_cfg.get("cache_ttl", 600), 0, 3600, 600)
         user_agent = to_text(network.get("user_agent")).strip()
         option_limit = clamp(reply_cfg.get("search_option_limit", 10), 1, 20, 10)
-        cover_limit = clamp(reply_cfg.get("search_cover_limit", 4), 0, 10, 4)
+        cover_limit = clamp(reply_cfg.get("search_cover_limit", 10), 0, 20, 10)
         session_ttl = clamp(reply_cfg.get("session_ttl", 900), 60, 7200, 900)
         render_mode = to_text(reply_cfg.get("render_mode")) or "图片卡片"
         card_quality = clamp(reply_cfg.get("card_quality", 92), 40, 100, 92)
@@ -256,8 +256,37 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
         else:
             logger.warning(f"{LOG_PREFIX} 没有启用任何数据源，未注册 LLM 工具")
 
+    async def _migrate_legacy_cover_limit(self) -> None:
+        """v1.4.9：旧默认 4 张封面会让 10 条候选后 6 条空白，一次性升级为 10 张。
+
+        使用插件存储里的迁移标记保证只执行一次；之后用户仍可手动调回较小值。
+        """
+        storage = getattr(self, "storage", None)
+        marker = "migration:v1.4.9:cover_limit_10"
+        try:
+            if storage is not None and await storage.get(marker, None):
+                return
+            reply = self._cfg_group("reply")
+            raw = reply.get("search_cover_limit")
+            try:
+                current = int(raw) if raw is not None else None
+            except (TypeError, ValueError):
+                current = None
+            if current == 4 and isinstance(self.config, dict):
+                reply["search_cover_limit"] = 10
+                saver = getattr(self.config, "save_config", None)
+                if callable(saver):
+                    saver()
+                self._apply_config()
+                logger.info(f"{LOG_PREFIX} 旧版候选封面默认 4 张已自动升级为 10 张")
+            if storage is not None:
+                await storage.set(marker, True)
+        except Exception as exc:  # noqa: BLE001 - 迁移失败不能阻断启动
+            logger.debug(f"{LOG_PREFIX} 候选封面默认值迁移跳过: {exc}")
+
     async def initialize(self) -> None:
         """插件加载完成后的钩子。"""
+        await self._migrate_legacy_cover_limit()
         await self._load_prefs()
         await self._restore_selection()
         try:

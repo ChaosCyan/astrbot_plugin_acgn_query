@@ -2400,6 +2400,197 @@ def test_collection_continue_after_select() -> None:
     )
 
 
+def test_write_candidate_index_and_cover_defaults() -> None:
+    print("\n[2l] 写指令数字目标按候选序号（/想看 2）+ 候选卡全部封面/旧默认迁移")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    bgm_mod = importlib.import_module(f"{PACKAGE}.core.bangumi")
+    http_mod = importlib.import_module(f"{PACKAGE}.core.http")
+
+    # 1) 404 错误文案：不再直接抛原始 JSON，给出可操作提示
+    err = bgm_mod.BangumiClient._friendly(
+        http_mod.HttpError('HTTP 404 ({"title":"Not Found"})', status=404)
+    )
+    check(
+        "404 友好提示不暴露原始 JSON、提示候选序号用法",
+        "404" in err and "Not Found" not in err and "/冻鳗 选择 <序号>" in err,
+        err,
+    )
+
+    class ManyBgm(FakeBgm):
+        async def search(self, keyword, **kwargs):
+            self.search_calls.append(keyword)
+            return [
+                copy.deepcopy(self._brief(sid))
+                for sid in (50001, 60001, 60002, 60003, 60004, 60005, 12345, 70001)
+            ]
+
+    # 2) 封面默认 10：候选卡展示的所有候选都应有封面（旧默认 4 只取前 4 张）
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm = ManyBgm()
+    plugin.bangumi = bgm
+    run(
+        plugin.userdata.save_account(
+            "aiocqhttp:u1",
+            {
+                "access_token": "valid-token",
+                "username": "tester",
+                "nickname": "测试员",
+                "user_id": 200,
+            },
+        )
+    )
+    plugin._summary["render_mode"] = "图片卡片"
+    cover_uris: list[str] = []
+
+    async def fake_uri(url, **kwargs):
+        cover_uris.append(str(url))
+        return "data:image/jpeg;base64,COVER" if url else ""
+
+    async def fake_render(*args, **kwargs):
+        return None
+
+    plugin.renderer.image_uri = fake_uri
+    plugin.renderer.render = fake_render
+    check(
+        "候选封面默认上限升为 10",
+        plugin._summary.get("cover_limit") == 10,
+        str(plugin._summary.get("cover_limit")),
+    )
+    ev_cov = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_want(ev_cov, "魂环")))
+    check(
+        "候选卡为所有展示候选加载封面（8 条候选 → 8 次封面下载，而非仅 4 次）",
+        len(cover_uris) == 8 and all(url.endswith(".jpg") for url in cover_uris),
+        str(cover_uris),
+    )
+    # 候选卡 hint 同时提示 /想看 <序号> 快捷写法
+    cov_text = "\n".join(ev_cov.outputs)
+    check(
+        "候选提示同时给出 /选择 与直接 /想看 <序号>",
+        "自动继续「想看」" in cov_text and "/冻鳗 想看 <序号>" in cov_text,
+        cov_text[:340],
+    )
+
+    # 3) 关键修复：/想看 魂环 → /想看 2（不是 /选择 2）应写入选中的第 2 条，而非 ID 2
+    ev_idx = VEvent(private=True, sender="u1")
+    posts_before = len(bgm.post_calls)
+    run(_collect(plugin.cmd_want(ev_idx, "2")))
+    idx_text = "\n".join(ev_idx.outputs)
+    check(
+        "/想看 2 按候选序号选中第 2 条并写入（不请求 collection/2）",
+        "已将《作品甲》标记为「想看」并写入 Bangumi" in idx_text
+        and bgm.collections.get(60001, {}).get("type") == 1
+        and any(
+            call[0] == 60001 and call[1].get("type") == 1 for call in bgm.post_calls[posts_before:]
+        )
+        and not any(call[0] == 2 for call in bgm.post_calls)
+        and plugin.selection.get_pending(plugin._scope(ev_idx)) is None,
+        f"{idx_text[:240]} | posts={[c[0] for c in bgm.post_calls[posts_before:]]}",
+    )
+    check(
+        "候选序号写入后当前选择更新为第 2 条",
+        (plugin.selection.get(plugin._scope(ev_idx)).current or None) is not None
+        and str(plugin.selection.get(plugin._scope(ev_idx)).current.id) == "60001",
+    )
+
+    # 4) /评分 魂环 8 → /评分 2 8 快捷写法
+    ev_rate = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_rate(ev_rate, "魂环 8")))
+    ev_rate2 = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_rate(ev_rate2, "2 8")))
+    rate_text = "\n".join(ev_rate2.outputs)
+    check(
+        "/评分 2 8 按候选序号写入第 2 条（保留原状态）",
+        "8/10" in rate_text
+        and "并写入 Bangumi" in rate_text
+        and bgm.collections.get(60001, {}).get("rate") == 8
+        and bgm.collections.get(60001, {}).get("type") == 1,
+        f"{rate_text[:200]} | {bgm.collections.get(60001)}",
+    )
+
+    # 5) /进度 魂环 2 → /进度 2 2 快捷写法
+    ev_prog = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_progress(ev_prog, "魂环 2")))
+    ev_prog2 = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_progress(ev_prog2, "2 2")))
+    prog_text = "\n".join(ev_prog2.outputs)
+    check(
+        "/进度 2 2 按候选序号写入第 2 条并自动转在看",
+        "进度更新为 2/12 集" in prog_text
+        and bgm.collections.get(60001, {}).get("type") == 3
+        and run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]
+        .get("60001", {})
+        .get("ep_status")
+        == 2
+        and any(call[0] == 60001 for call in bgm.patch_calls),
+        prog_text[:240],
+    )
+
+    # 6) 普通 /番组 候选清单（无 pending）后直接 /想看 2 也按候选序号
+    plugin2 = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm2 = ManyBgm()
+    plugin2.bangumi = bgm2
+    run(
+        plugin2.userdata.save_account(
+            "aiocqhttp:u2",
+            {
+                "access_token": "valid-token",
+                "username": "tester2",
+                "nickname": "测试员2",
+                "user_id": 202,
+            },
+        )
+    )
+    plugin2.renderer.image_uri = fake_uri
+    plugin2.renderer.render = fake_render
+    ev_search = VEvent(private=True, sender="u2")
+    run(_collect(plugin2.cmd_bgm_search(ev_search, "魂环")))
+    ev_want = VEvent(private=True, sender="u2")
+    run(_collect(plugin2.cmd_want(ev_want, "2")))
+    check(
+        "普通搜索候选后 /想看 2 也按候选序号写入",
+        "已将《作品甲》标记为「想看」并写入 Bangumi" in "\n".join(ev_want.outputs)
+        and bgm2.collections.get(60001, {}).get("type") == 1
+        and not any(call[0] == 2 for call in bgm2.post_calls),
+        "\n".join(ev_want.outputs)[:220],
+    )
+
+    # 7) 旧默认 search_cover_limit=4 一次性迁移到 10；之后用户手动 4 会被尊重
+    class SaveConfig(dict):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.saved = 0
+
+        def save_config(self):
+            self.saved += 1
+
+    cfg = SaveConfig(copy.deepcopy(CONFIG))
+    cfg["reply"]["search_cover_limit"] = 4
+    plugin3 = main_mod.AcgnQueryPlugin(FakeContext(), cfg)
+    check("迁移前旧配置 cover_limit=4", plugin3._summary.get("cover_limit") == 4)
+    run(plugin3._migrate_legacy_cover_limit())
+    marker = run(plugin3.context.storage.get("migration:v1.4.9:cover_limit_10", None))
+    check(
+        "旧默认 4 自动迁移为 10（保存配置 + 热应用 + 写迁移标记）",
+        cfg["reply"]["search_cover_limit"] == 10
+        and plugin3._summary.get("cover_limit") == 10
+        and cfg.saved >= 1
+        and marker is True,
+        f"cfg={cfg['reply']['search_cover_limit']} summary={plugin3._summary.get('cover_limit')} saved={cfg.saved} marker={marker}",
+    )
+    cfg["reply"]["search_cover_limit"] = 4
+    plugin3._apply_config()
+    run(plugin3._migrate_legacy_cover_limit())
+    check(
+        "迁移标记生效后尊重用户手动设置 4",
+        cfg["reply"]["search_cover_limit"] == 4 and plugin3._summary.get("cover_limit") == 4,
+        str(cfg["reply"]["search_cover_limit"]),
+    )
+    # 新配置（未设置该键）默认 10
+    plugin4 = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    check("未显式配置时 cover_limit 默认 10", plugin4._summary.get("cover_limit") == 10)
+
+
 def test_profile_unit() -> None:
     print("\n[2b] Bangumi 个人主页：统计（高分 12 / 最近 10 / 上限 3000）+ 文本 + 卡片数据")
     profile_mod = importlib.import_module(f"{PACKAGE}.core.profile")
@@ -3435,6 +3626,7 @@ def main() -> int:
     test_storage_failure_semantics()
     test_digest_content_failure_and_close_race()
     test_collection_continue_after_select()
+    test_write_candidate_index_and_cover_defaults()
     test_webapi_lifecycle_guard()
     test_profile_unit()
     test_commands()

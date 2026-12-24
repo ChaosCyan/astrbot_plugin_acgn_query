@@ -25,7 +25,7 @@ python tests/test_market_compliance.py --strict
 cd astrbot_plugin_acgn_query
 git init
 git add .
-git commit -m "feat: astrbot_plugin_acgn_query v1.4.8"
+git commit -m "feat: astrbot_plugin_acgn_query v1.4.9"
 git branch -M main
 git remote add origin https://github.com/ChaosCyan/astrbot_plugin_acgn_query.git
 git push -u origin main
@@ -38,8 +38,8 @@ git push -u origin main
 市场按 `metadata.yaml` 的 `version` 识别版本，打 tag 便于回溯：
 
 ```bash
-git tag v1.4.8
-git push origin v1.4.8
+git tag v1.4.9
+git push origin v1.4.9
 ```
 
 ## 3. 在 AstrBot Cloud 提交

@@ -42,6 +42,7 @@ from .core.digest import (
 from .core.logging_utils import log_failure as _log_failure
 from .core.profile import build_profile_stats, compose_profile_text
 from .core.quiz import build_quiz, parse_choice
+from .core.selection import KIND_BANGUMI_SUBJECT
 from .core.shelf import (
     SHELF_VERSION,
     STATUS_NAMES,
@@ -115,6 +116,30 @@ class FeatureCommandsMixin:
         except Exception:  # noqa: BLE001
             pass
 
+    async def _select_candidate_by_index_for_write(
+        self, event: AstrMessageEvent, raw_target: str
+    ) -> bool:
+        """收藏写指令的数字目标：若当前有候选清单且序号有效，按候选序号选中。
+
+        用于 ``/想看 2``、``/评分 2 9``、``/进度 2 5`` 这类紧跟候选卡后的便捷写法，
+        避免把候选序号误当成 Bangumi 条目 ID（如 ID 2 → collection 404）。
+        """
+        number = parse_ascii_int(to_text(raw_target).strip())
+        if number is None or number <= 0:
+            return False
+        scope = self._scope(event)
+        state = self.selection.get(scope)
+        if state is None or not (1 <= number <= len(state.items)):
+            return False
+        item = state.items[number - 1]
+        if item.kind != KIND_BANGUMI_SUBJECT or not item.id:
+            return False
+        if self.selection.select(scope, number) is None:
+            return False
+        self.selection.clear_pending(scope)
+        await self._persist_selection(scope)
+        return True
+
     async def _resolve_bangumi_target(
         self,
         event: AstrMessageEvent,
@@ -157,11 +182,19 @@ class FeatureCommandsMixin:
                     )
                     candidate_hint = ""
                     if pending_action:
-                        candidate_hint = (
-                            f"回复 /冻鳗 选择 <序号> 后自动继续「{action_label}」"
-                            if action_label
-                            else "回复 /冻鳗 选择 <序号> 后自动继续本次操作"
-                        )
+                        if action_label:
+                            shortcut = {
+                                "rate": "或直接 /冻鳗 评分 <序号> <0-10>",
+                                "progress": "或直接 /冻鳗 进度 <序号> <集数>",
+                            }.get(
+                                to_text(pending_action.get("action")),
+                                f"或直接 /冻鳗 {action_label} <序号>",
+                            )
+                            candidate_hint = (
+                                f"回复 /冻鳗 选择 <序号> 后自动继续「{action_label}」；{shortcut}"
+                            )
+                        else:
+                            candidate_hint = "回复 /冻鳗 选择 <序号> 后自动继续本次操作"
                     pending = [
                         result
                         async for result in self._send_search_result(
@@ -1137,6 +1170,8 @@ class FeatureCommandsMixin:
             yield event.plain_result(self._need_login_text())
             return
         raw = "" if args is GreedyStr else to_text(args).strip()
+        if await self._select_candidate_by_index_for_write(event, raw):
+            raw = ""
         subject, pending, error = await self._resolve_bangumi_target(
             event,
             raw,
@@ -1184,6 +1219,8 @@ class FeatureCommandsMixin:
         if not account:
             yield event.plain_result(self._need_login_text())
             return
+        if await self._select_candidate_by_index_for_write(event, raw_subject):
+            raw_subject = ""
         subject, pending, error = await self._resolve_bangumi_target(
             event,
             raw_subject,
@@ -1233,6 +1270,8 @@ class FeatureCommandsMixin:
         if not account:
             yield event.plain_result(self._need_login_text())
             return
+        if await self._select_candidate_by_index_for_write(event, raw_subject):
+            raw_subject = ""
         subject, pending, error = await self._resolve_bangumi_target(
             event,
             raw_subject,
@@ -1274,6 +1313,8 @@ class FeatureCommandsMixin:
         if not account:
             yield event.plain_result(self._need_login_text())
             return
+        if await self._select_candidate_by_index_for_write(event, raw_subject):
+            raw_subject = ""
         subject, pending, error = await self._resolve_bangumi_target(
             event,
             raw_subject,

@@ -206,6 +206,16 @@ class BangumiClient:
             )
         if status == 429:
             return "Bangumi 提示请求过于频繁（HTTP 429），请稍后再试。"
+        if status == 404:
+            return (
+                "Bangumi 没有找到对应条目或资源（HTTP 404）。"
+                "请确认条目 ID / 用户名是否正确；若刚看到候选清单，"
+                "可发送 /冻鳗 选择 <序号> 或 /冻鳗 想看 <序号> 按候选序号操作。"
+            )
+        if status == 401:
+            return "Bangumi 登录状态无效或已过期（HTTP 401），请重新私聊 /冻鳗 登录 <个人令牌>。"
+        if status == 403:
+            return "Bangumi 拒绝了本次请求（HTTP 403）；请确认令牌权限，或稍后重试。"
         if status is None:
             return f"Bangumi 请求超时或网络异常，可稍后重试或切换代理节点。（{exc}）"
         return str(exc)
