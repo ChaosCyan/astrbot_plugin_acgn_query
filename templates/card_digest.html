@@ -78,14 +78,14 @@
     <div class="inner">
       <div class="topbar">
         <span class="badge">{{ card.badge }}</span>
-        <span class="tagline">Bangumi 每日放送 · 今天更新的动画</span>
+        <span class="tagline">Bangumi 每日放送 · 仅日漫</span>
       </div>
 
       <div class="head">
         <h1>{{ card.title }}</h1>
         <div class="head-right">
           <span class="date-line">📅 {{ card.date_label }} · {{ card.weekday_label }}</span>
-          <span class="count-line">今日共 {{ card.total }} 部</span>
+          <span class="count-line">今日共 {{ card.total }} 部日漫</span>
         </div>
       </div>
 
@@ -108,18 +108,18 @@
       </div>
 
       {% if card.more %}
-      <div class="more">今日共 {{ card.total }} 部，本图展示前 {{ card.shown }} 部；完整放送表可发送 /冻鳗 放送 查看。</div>
+      <div class="more">今日共 {{ card.total }} 部日漫，本图展示前 {{ card.shown }} 部；完整放送表可发送 /冻鳗 放送 查看。</div>
       {% endif %}
       {% else %}
       <div class="empty">
         <div class="icon">🍿</div>
-        <h2>今天暂时没有可展示的新番</h2>
-        <p>{{ card.error if card.error else "Bangumi 今日放送表暂无条目，明天再来看看吧。" }}</p>
+        <h2>今天暂时没有可展示的日漫新番</h2>
+        <p>{{ card.error if card.error else "Bangumi 今日放送表暂无日漫条目，明天再来看看吧。" }}</p>
       </div>
       {% endif %}
 
       <div class="foot">
-        <span>回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 手动查看</span>
+        <span>仅日漫 · 回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 手动查看</span>
         <span class="wm">我是冻鳗糕手</span>
       </div>
     </div>

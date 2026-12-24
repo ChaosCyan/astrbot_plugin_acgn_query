@@ -1696,6 +1696,194 @@ html[data-theme="dark"] .dirty-pill {
   color: var(--muted);
 }
 
+/* ------------------------------------------------------------ subscriptions */
+.optional {
+  color: var(--muted) !important;
+  font-weight: 500 !important;
+}
+
+.checkbox-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.checkbox-line input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.banner.warn {
+  border-color: rgba(243, 165, 47, 0.35);
+  background: var(--amber-soft);
+  color: #9a640c;
+}
+
+html[data-theme="dark"] .banner.warn {
+  color: var(--amber);
+}
+
+.subscriptions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.subscription-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px 12px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition:
+    transform 0.16s ease,
+    box-shadow 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.subscription-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
+.subscription-card.is-off {
+  background: var(--surface-soft);
+}
+
+.subscription-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sub-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  background: linear-gradient(140deg, var(--sky-soft), var(--accent-soft));
+  box-shadow: var(--shadow-sm);
+  font-size: 18px;
+}
+
+.subscription-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.subscription-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 780;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subscription-session {
+  margin-top: 1px;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subscription-status {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.subscription-status.on {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.subscription-status.off {
+  background: var(--surface-tint);
+  color: var(--muted);
+}
+
+.subscription-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px 16px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.subscription-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.subscription-time input[type="time"] {
+  width: 96px;
+  min-height: 31px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  outline: none;
+  background: var(--surface-solid);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.subscription-time input[type="time"]:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(122, 90, 248, 0.12);
+}
+
+.subscription-meta {
+  flex: 1;
+  min-width: 180px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.subscription-meta b {
+  color: var(--text-soft);
+  font-weight: 650;
+}
+
+.subscription-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
 /* ------------------------------------------------------------ responsive */
 @media (max-width: 1180px) {
   .stats-grid {
@@ -1794,6 +1982,20 @@ html[data-theme="dark"] .dirty-pill {
     bottom: 12px;
     width: calc(100% - 24px);
     justify-content: space-between;
+  }
+
+  .subscription-body {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .subscription-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .subscription-actions .btn {
+    flex: 1 1 auto;
   }
 }
 

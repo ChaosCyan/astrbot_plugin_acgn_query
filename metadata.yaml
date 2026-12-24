@@ -1,15 +1,15 @@
 name: astrbot_plugin_acgn_query
 display_name: 我是冻鳗糕手
-short_desc: ACGN 综合助手：萌娘百科 × Bangumi × AniList × trace.moe，个人书架/以图搜番/猜番
+short_desc: ACGN 综合助手：萌娘百科 × Bangumi × AniList × trace.moe，书架/日漫新番/猜番
 desc: |
   ACGN 综合助手。支持自然语言（LLM 工具调用）与全中文指令：
   - 查询萌娘百科、Bangumi、AniList；多站评分对比、本季新番、相似推荐、人物/角色作品、制作人员、信息框字段；
   - 用 Bangumi 个人令牌（私聊）登录后可维护个人 ACGN 书架：想看/在看/看过/搁置/抛弃、评分、短评、观看进度、统计，
     并与你的 Bangumi 账号双向同步；多用户账号与书架相互隔离；
-  - 以图搜番（trace.moe）、随机盲盒、猜番互动、逐会话每日新番推送（当日新番名称+封面一张图，`/冻鳗 今日新番` 可手动触发）；
-  - 6 套图文卡片模板、代理与限速退避；WebUI 控制台支持全部 29 个配置项在线编辑热生效、多用户 Bangumi 登录信息管理（令牌永不回显）与四数据源状态/连通性检测。
+  - 以图搜番（trace.moe）、随机盲盒、猜番互动、逐会话每日日漫新番推送（仅日漫；当日新番名称+封面一张图，`/冻鳗 今日新番` 可手动触发）；
+  - 6 套图文卡片模板、代理与限速退避；WebUI 控制台支持全部 29 个配置项在线编辑热生效、多用户 Bangumi 登录信息管理（令牌永不回显）、逐会话订阅管理（开关/时间）与四数据源状态/连通性检测。
   Bangumi / 萌娘百科 / AniList 均匿名可读；个人令牌仅用于你自己的 Bangumi 收藏同步，不写入日志或面板。
-version: "1.4.2"
+version: "1.4.3"
 author: ChaosCyan
 repo: https://github.com/ChaosCyan/astrbot_plugin_acgn_query
 social_link: https://github.com/ChaosCyan
@@ -42,4 +42,4 @@ views:
   - name: dashboard
     target: plugin_page
     title: 我是冻鳗糕手
-    description: 全量配置编辑 / Bangumi 用户登录管理 / 四数据源状态与连通性检测 / 今日新番
+    description: 全量配置编辑 / Bangumi 用户登录管理 / 逐会话日漫订阅管理 / 四数据源状态 / 今日日漫新番

@@ -160,6 +160,68 @@ MOCK_ACCOUNTS = {
     "dirty_total": 1,
 }
 
+MOCK_SUBSCRIPTIONS = {
+    "subscriptions": [
+        {
+            "scope": "group:aiocqhttp:10001",
+            "session": "aiocqhttp:GroupMessage:10001",
+            "platform": "aiocqhttp",
+            "session_type": "group",
+            "session_id": "10001",
+            "session_label": "群聊 · 10001",
+            "enabled": True,
+            "time": "08:30",
+            "last_date": "2026-12-24",
+            "owner": "aiocqhttp:10001",
+            "updated_at": 1798001000,
+        },
+        {
+            "scope": "aiocqhttp:FriendMessage:20002",
+            "session": "aiocqhttp:FriendMessage:20002",
+            "platform": "aiocqhttp",
+            "session_type": "private",
+            "session_id": "20002",
+            "session_label": "私聊 · 20002",
+            "enabled": True,
+            "time": "09:15",
+            "last_date": "",
+            "owner": "aiocqhttp:20002",
+            "updated_at": 1798000500,
+        },
+        {
+            "scope": "group:telegram:30003",
+            "session": "telegram:GroupMessage:30003",
+            "platform": "telegram",
+            "session_type": "group",
+            "session_id": "30003",
+            "session_label": "群聊 · 30003",
+            "enabled": True,
+            "time": "10:30",
+            "last_date": "2026-12-23",
+            "owner": "telegram:30003",
+            "updated_at": 1798000200,
+        },
+        {
+            "scope": "group:aiocqhttp:40004",
+            "session": "aiocqhttp:GroupMessage:40004",
+            "platform": "aiocqhttp",
+            "session_type": "group",
+            "session_id": "40004",
+            "session_label": "群聊 · 40004",
+            "enabled": False,
+            "time": "21:00",
+            "last_date": "2026-12-20",
+            "owner": "aiocqhttp:40004",
+            "updated_at": 1798000100,
+        },
+    ],
+    "total": 4,
+    "enabled": 3,
+    "disabled": 1,
+    "default_time": "08:30",
+    "global_enabled": True,
+}
+
 GROUP_ICONS = {
     "general": "🎛️",
     "network": "🌐",
@@ -255,11 +317,13 @@ def mock_bridge_script() -> str:
         "window.__lastConfigPost = null;\n"
         "window.__configSaves = 0;\n"
         "window.__lastAccountAction = null;\n"
+        "window.__lastSubscriptionAction = null;\n"
         "window.__dialogs = [];\n"
         f"window.__mockStatus = {json.dumps(MOCK_STATUS, ensure_ascii=False)};\n"
         f"window.__mockCheck = {json.dumps(MOCK_CHECK, ensure_ascii=False)};\n"
         f"window.__mockConfig = {json.dumps(MOCK_CONFIG, ensure_ascii=False)};\n"
         f"window.__mockAccounts = {json.dumps(MOCK_ACCOUNTS, ensure_ascii=False)};\n"
+        f"window.__mockSubscriptions = {json.dumps(MOCK_SUBSCRIPTIONS, ensure_ascii=False)};\n"
         "window.AstrBotPluginView = {\n"
         "  ready: async () => true,\n"
         "  apiGet: async (path) => {\n"
@@ -267,6 +331,7 @@ def mock_bridge_script() -> str:
         "    if (path === 'status') return window.__mockStatus;\n"
         "    if (path === 'config') return window.__mockConfig;\n"
         "    if (path === 'accounts') return window.__mockAccounts;\n"
+        "    if (path === 'subscriptions') return window.__mockSubscriptions;\n"
         "    throw new Error('unknown GET ' + path);\n"
         "  },\n"
         "  apiPost: async (path, body) => {\n"
@@ -281,6 +346,52 @@ def mock_bridge_script() -> str:
         "      window.__lastAccountAction = body;\n"
         "      const labels = { bind: '已绑定 Bangumi 账号', sync: '同步完成', logout: '已退出 Bangumi 登录（书架保留）', clear_shelf: '已清空本地书架' };\n"
         "      return { ok: true, message: labels[body.action] || '操作完成' };\n"
+        "    }\n"
+        "    if (path === 'subscriptions/action') {\n"
+        "      window.__lastSubscriptionAction = body;\n"
+        "      const store = window.__mockSubscriptions;\n"
+        "      if (body.action === 'delete') {\n"
+        "        store.subscriptions = store.subscriptions.filter((s) => s.scope !== body.scope);\n"
+        "        store.total = store.subscriptions.length;\n"
+        "        store.enabled = store.subscriptions.filter((s) => s.enabled).length;\n"
+        "        store.disabled = store.total - store.enabled;\n"
+        "        return { ok: true, message: '已移除该会话的订阅记录' };\n"
+        "      }\n"
+        "      if (body.action === 'save') {\n"
+        "        let rec = store.subscriptions.find((s) => s.scope === body.scope);\n"
+        "        if (rec) {\n"
+        "          rec.enabled = Boolean(body.enabled);\n"
+        "          rec.time = body.time;\n"
+        "          rec.updated_at = Math.floor(Date.now() / 1000);\n"
+        "        } else {\n"
+        "          const session = body.session || '';\n"
+        "          const parts = session.split(':');\n"
+        "          const isGroup = parts.some((p) => /group/i.test(p));\n"
+        "          const isPrivate = parts.some((p) => /friend|private/i.test(p));\n"
+        "          const kind = isGroup ? 'group' : isPrivate ? 'private' : 'unknown';\n"
+        "          const sid = parts.length > 2 ? parts.slice(2).join(':') : session;\n"
+        "          const scope = body.scope || (kind === 'group' ? 'group:' + parts[0] + ':' + sid : session);\n"
+        "          rec = {\n"
+        "            scope,\n"
+        "            session,\n"
+        "            platform: parts[0] || '—',\n"
+        "            session_type: kind,\n"
+        "            session_id: sid || '—',\n"
+        "            session_label: (kind === 'group' ? '群聊 · ' : kind === 'private' ? '私聊 · ' : '会话 · ') + sid,\n"
+        "            enabled: Boolean(body.enabled),\n"
+        "            time: body.time,\n"
+        "            last_date: '',\n"
+        "            owner: '',\n"
+        "            updated_at: Math.floor(Date.now() / 1000),\n"
+        "          };\n"
+        "          store.subscriptions.push(rec);\n"
+        "        }\n"
+        "        store.total = store.subscriptions.length;\n"
+        "        store.enabled = store.subscriptions.filter((s) => s.enabled).length;\n"
+        "        store.disabled = store.total - store.enabled;\n"
+        "        return { ok: true, message: body.session ? '已新增会话订阅' : '已保存会话订阅' };\n"
+        "      }\n"
+        "      return { ok: true, message: '操作完成' };\n"
         "    }\n"
         "    throw new Error('unknown POST ' + path);\n"
         "  },\n"
@@ -335,7 +446,13 @@ def main() -> int:
                 "新品牌标识存在",
                 page.is_visible(".brand-mark") and "冻" in page.text_content(".brand-mark"),
             )
-            check("三标签导航", page.locator(".nav-item").count() == 3)
+            check("四标签导航", page.locator(".nav-item").count() == 4)
+            check(
+                "四标签名称",
+                page.locator(".nav-item .nav-copy strong").all_text_contents()
+                == ["总览", "配置", "订阅", "用户账号"],
+                str(page.locator(".nav-item .nav-copy strong").all_text_contents()),
+            )
             check("统计卡片 6 个", page.locator(".stat-card").count() == 6)
             check("统计：数据源 4/4", page.text_content("#stat-sources") == "4 / 4")
             check("统计：登录用户 2", page.text_content("#stat-accounts") == "2")
@@ -382,7 +499,7 @@ def main() -> int:
             )
             check("初始无错误横幅", page.locator("#banner.hidden").count() == 1)
             calls = page.evaluate("window.__calls")
-            for path in ("status", "config", "accounts"):
+            for path in ("status", "config", "accounts", "subscriptions"):
                 check(
                     f"初始化调用 GET {path}",
                     any(c[0] == "GET" and c[1] == path for c in calls),
@@ -569,6 +686,128 @@ def main() -> int:
                 == "15",
             )
             check("重置隐藏 dirty 提示", page.locator("#config-dirty.hidden").count() == 1)
+
+            # ---------------------------------------------------------- 订阅
+            page.click('.nav-item[data-tab="subscriptions"]')
+            page.wait_for_function(
+                "document.querySelectorAll('#subscriptions-list .subscription-card').length === 4"
+            )
+            check("切到订阅页", page.text_content("#page-title") == "订阅")
+            check(
+                "订阅统计 3 开 / 1 关 / 共 4",
+                page.text_content("#subs-enabled") == "3"
+                and page.text_content("#subs-disabled") == "1"
+                and page.text_content("#subs-total") == "4",
+            )
+            check("订阅默认时间展示", page.text_content("#subs-default-time") == "08:30")
+            check(
+                "全局开启无警告", page.locator("#subscriptions-global-warning.hidden").count() == 1
+            )
+            subs_text = page.text_content("#subscriptions-list") or ""
+            check(
+                "订阅会话标签",
+                all(
+                    x in subs_text
+                    for x in ("群聊 · 10001", "私聊 · 20002", "群聊 · 30003", "群聊 · 40004")
+                ),
+            )
+            check(
+                "订阅原始会话标识",
+                "aiocqhttp:GroupMessage:10001" in subs_text
+                and "aiocqhttp:FriendMessage:20002" in subs_text,
+            )
+            check(
+                "逐会话开关 3 开 1 关",
+                page.locator('#subscriptions-list [data-role="enabled"]:checked').count() == 3
+                and page.locator('#subscriptions-list [data-role="enabled"]:not(:checked)').count()
+                == 1,
+            )
+            first_card = page.locator("#subscriptions-list .subscription-card").first
+            check(
+                "第一条会话时间 08:30",
+                first_card.locator('[data-role="time"]').input_value() == "08:30",
+            )
+
+            # 改时间并保存
+            first_card.locator('[data-role="time"]').fill("07:45")
+            first_card.locator('[data-sub-action="save"]').click()
+            page.wait_for_function(
+                "window.__lastSubscriptionAction && window.__lastSubscriptionAction.action === 'save'"
+            )
+            action = page.evaluate("window.__lastSubscriptionAction")
+            check(
+                "保存订阅提交 scope/enabled/time",
+                action.get("scope") == "group:aiocqhttp:10001"
+                and action.get("enabled") is True
+                and action.get("time") == "07:45",
+                str(action),
+            )
+            page.wait_for_function(
+                "document.getElementById('banner').textContent.includes('已保存会话订阅')"
+            )
+            check("保存订阅成功提示", "已保存会话订阅" in (page.text_content("#banner") or ""))
+
+            # 关闭第一条会话并保存
+            first_card = page.locator("#subscriptions-list .subscription-card").first
+            first_card.locator(".switch-track").click()
+            check("关闭开关状态即时变化", "已关闭" in (first_card.text_content() or ""))
+            first_card.locator('[data-sub-action="save"]').click()
+            page.wait_for_function(
+                "window.__lastSubscriptionAction && window.__lastSubscriptionAction.action === 'save' && window.__lastSubscriptionAction.enabled === false"
+            )
+            action = page.evaluate("window.__lastSubscriptionAction")
+            check(
+                "关闭会话提交 enabled=false",
+                action.get("enabled") is False and action.get("time") == "07:45",
+                str(action),
+            )
+
+            # 新增会话订阅
+            page.click("#subscription-form-toggle")
+            check("新增订阅表单展开", page.is_visible("#subscription-form-wrap"))
+            page.fill("#subscription-session", "aiocqhttp:GroupMessage:88888")
+            page.fill("#subscription-time", "23:30")
+            page.click("#subscription-create")
+            page.wait_for_function(
+                "window.__lastSubscriptionAction && window.__lastSubscriptionAction.session === 'aiocqhttp:GroupMessage:88888'"
+            )
+            action = page.evaluate("window.__lastSubscriptionAction")
+            check(
+                "新增订阅提交 session/time/enabled",
+                action.get("action") == "save"
+                and action.get("time") == "23:30"
+                and action.get("enabled") is True
+                and action.get("session") == "aiocqhttp:GroupMessage:88888",
+                str(action),
+            )
+            page.wait_for_function(
+                "document.getElementById('banner').textContent.includes('已新增会话订阅')"
+            )
+            check("新增成功后清空会话输入", page.input_value("#subscription-session") == "")
+            page.wait_for_timeout(1000)
+            check("新增表单自动收起", page.locator("#subscription-form-wrap.hidden").count() == 1)
+
+            # 移除订阅（带确认）
+            before_dialogs = len(dialogs)
+            first_card = page.locator("#subscriptions-list .subscription-card").first
+            first_card.locator('[data-sub-action="delete"]').click()
+            page.wait_for_function(
+                "window.__lastSubscriptionAction && window.__lastSubscriptionAction.action === 'delete'"
+            )
+            action = page.evaluate("window.__lastSubscriptionAction")
+            check(
+                "移除订阅提交 scope",
+                action.get("scope") == "group:aiocqhttp:10001",
+                str(action),
+            )
+            check(
+                "移除订阅弹出确认",
+                len(dialogs) == before_dialogs + 1 and "移除该会话的订阅记录" in dialogs[-1],
+                str(dialogs[-1:]),
+            )
+            page.wait_for_function(
+                "document.getElementById('banner').textContent.includes('已移除该会话的订阅记录')"
+            )
 
             # ---------------------------------------------------------- 用户账号
             page.click('.nav-item[data-tab="accounts"]')

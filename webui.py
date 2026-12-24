@@ -129,6 +129,18 @@ class WebUIMixin:
                 ["POST"],
                 "管理用户登录信息（绑定/退出/清空书架/同步）",
             )
+            register(
+                f"/{PLUGIN_NAME}/subscriptions",
+                self.web_api_subscriptions,
+                ["GET"],
+                "逐会话每日新番订阅列表（含已关闭记录）",
+            )
+            register(
+                f"/{PLUGIN_NAME}/subscriptions/action",
+                self.web_api_subscription_action,
+                ["POST"],
+                "保存/新增/移除逐会话订阅（开关与推送时间）",
+            )
         except Exception as exc:  # noqa: BLE001
             logger.debug(f"{LOG_PREFIX} 注册插件 Web API 失败（旧版 AstrBot？）: {exc}")
             return
@@ -268,4 +280,37 @@ class WebUIMixin:
                 f"操作失败：{str(exc)[:240] or type(exc).__name__}",
                 502 if action == "bind" else 400,
             )
+        return _json_response({"ok": True, **result})
+
+    async def web_api_subscriptions(self, **_kwargs: Any) -> Any:
+        """GET subscriptions：逐会话订阅列表（含关闭记录、全局开关与默认时间）。"""
+        from .core import console
+
+        try:
+            data = await console.list_subscriptions(self)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_PREFIX} 读取订阅列表失败：{type(exc).__name__}: {exc}")
+            return _error_response("读取订阅列表失败", 500)
+        return _json_response(data)
+
+    async def web_api_subscription_action(self, **_kwargs: Any) -> Any:
+        """POST subscriptions/action：save（更新/新增）、delete（移除整条记录）。"""
+        from .core import console
+
+        payload = await self._web_json_payload()
+        action = to_text(payload.get("action")).strip()
+        try:
+            if action == "save":
+                result = await console.save_subscription(self, payload)
+            elif action == "delete":
+                result = await console.delete_subscription(self, payload.get("scope"))
+            else:
+                return _error_response("不支持的操作", 400)
+        except ValueError as exc:
+            return _error_response(str(exc) or "请求参数错误", 400)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                f"{LOG_PREFIX} 订阅操作失败（{action}）：{type(exc).__name__}: {str(exc)[:160]}"
+            )
+            return _error_response(f"操作失败：{str(exc)[:240] or type(exc).__name__}", 500)
         return _json_response({"ok": True, **result})

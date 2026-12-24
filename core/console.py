@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .digest import parse_digest_time
+from .digest import SubscriptionStore, parse_digest_time
 from .shelf import UserDataStore, shelf_stats, sync_shelf
 from .utils import to_text
 
@@ -491,15 +491,212 @@ async def sync_account(plugin: Any, user_key: Any) -> dict[str, Any]:
     return {"message": "同步完成", "account": summary, "sync": outcome}
 
 
+# ---------------------------------------------------------------- 逐会话订阅
+def _digest_storage(plugin: Any) -> Any:
+    return getattr(getattr(plugin, "userdata", None), "storage", None)
+
+
+def _default_digest_time(plugin: Any) -> str:
+    summary = getattr(plugin, "_summary", {}) or {}
+    return parse_digest_time(summary.get("digest_time") or "08:30") or "08:30"
+
+
+def derive_scope_from_session(session: Any) -> str:
+    """从 unified_msg_origin 推导订阅 scope（群聊 → group:平台:群号；私聊 → 原会话串）。"""
+    raw = to_text(session).strip()
+    if not raw:
+        return ""
+    if raw.startswith(("group:", "private:", "friend:")):
+        return raw
+    parts = raw.split(":")
+    if len(parts) >= 3 and "group" in parts[1].lower():
+        return f"group:{parts[0]}:{':'.join(parts[2:])}"
+    return raw
+
+
+def _session_meta(scope: Any, record: dict[str, Any]) -> dict[str, str]:
+    """把 session/scope 解析成面板展示用的平台、类型、会话 ID 与友好标签。"""
+    session = to_text(record.get("session")).strip()
+    raw = session or to_text(scope).strip()
+    platform = ""
+    kind = "unknown"
+    sid = ""
+    if raw.startswith(("group:", "private:", "friend:")):
+        parts = raw.split(":", 2)
+        kind = "group" if parts[0] == "group" else "private"
+        platform = parts[1] if len(parts) > 1 else ""
+        sid = parts[2] if len(parts) > 2 else ""
+    else:
+        parts = raw.split(":")
+        platform = parts[0] if parts else ""
+        token = parts[1] if len(parts) > 1 else ""
+        rest = ":".join(parts[2:]) if len(parts) > 2 else ""
+        low = token.lower()
+        if "group" in low or "channel" in low or "guild" in low:
+            kind = "group"
+            sid = rest or token
+        elif any(key in low for key in ("friend", "private", "direct", "c2c", "user", "peer")):
+            kind = "private"
+            sid = rest or token
+        else:
+            sid = raw
+    kind_label = {"group": "群聊", "private": "私聊", "unknown": "会话"}[kind]
+    return {
+        "platform": platform or "—",
+        "session_type": kind,
+        "session_id": sid or "—",
+        "session_label": f"{kind_label} · {sid}" if sid else raw or "未知会话",
+    }
+
+
+def subscription_summary(
+    scope: str, record: dict[str, Any], *, default_time: str = "08:30"
+) -> dict[str, Any]:
+    """订阅记录对外摘要（供 WebUI 逐会话配置开关与时间）。"""
+    time_value = parse_digest_time(record.get("time"), default=default_time) or default_time
+    return {
+        "scope": to_text(scope),
+        "session": to_text(record.get("session")),
+        "enabled": bool(record.get("enabled", True)),
+        "time": time_value,
+        "last_date": to_text(record.get("last_date")),
+        "owner": to_text(record.get("owner")),
+        "updated_at": int(record.get("updated_at") or 0),
+        **_session_meta(scope, record),
+    }
+
+
+async def list_subscriptions(plugin: Any) -> dict[str, Any]:
+    """列出全部逐会话订阅（含已关闭记录），供 WebUI 管理。"""
+    store = SubscriptionStore(_digest_storage(plugin))
+    default_time = _default_digest_time(plugin)
+    rows: list[dict[str, Any]] = []
+    for scope, record in await store.list_all(include_disabled=True):
+        if isinstance(record, dict):
+            rows.append(subscription_summary(scope, record, default_time=default_time))
+    rows.sort(key=lambda row: (not row["enabled"], row["time"], row["session_label"]))
+    enabled_count = sum(1 for row in rows if row["enabled"])
+    summary = getattr(plugin, "_summary", {}) or {}
+    return {
+        "subscriptions": rows,
+        "total": len(rows),
+        "enabled": enabled_count,
+        "disabled": len(rows) - enabled_count,
+        "default_time": default_time,
+        "global_enabled": bool(summary.get("subscriptions_enabled", True)),
+    }
+
+
+async def save_subscription(plugin: Any, payload: Any) -> dict[str, Any]:
+    """WebUI 保存单个会话的订阅开关与时间；也支持按 unified_msg_origin 新增订阅。"""
+    if not isinstance(payload, dict):
+        raise ValueError("请求参数错误")
+    storage = _digest_storage(plugin)
+    if storage is None:
+        raise ValueError("当前宿主没有 context.storage，无法保存订阅")
+    store = SubscriptionStore(storage)
+    default_time = _default_digest_time(plugin)
+    scope = to_text(payload.get("scope")).strip()
+    session = to_text(payload.get("session")).strip()
+    existing: dict[str, Any] | None = None
+    if scope:
+        existing = await store.get(scope)
+    if existing is None and session:
+        candidate = scope or derive_scope_from_session(session)
+        found = await store.get(candidate)
+        if found is not None:
+            scope = candidate
+            existing = found
+    is_new = existing is None
+    if is_new:
+        if not session:
+            raise ValueError("未找到该订阅记录；新增订阅请填写会话标识（unified_msg_origin）")
+        if ":" not in session:
+            raise ValueError(
+                "会话标识格式应为 unified_msg_origin，例如 aiocqhttp:GroupMessage:123456789"
+            )
+        scope = scope or derive_scope_from_session(session)
+        record: dict[str, Any] = {
+            "session": session,
+            "time": default_time,
+            "enabled": True,
+            "last_date": "",
+            "owner": to_text(payload.get("owner")).strip(),
+            "updated_at": int(time.time()),
+        }
+    else:
+        record = dict(existing)
+        if session:
+            record["session"] = session
+        if scope == "":
+            scope = derive_scope_from_session(record.get("session"))
+
+    if "enabled" in payload:
+        parsed_enabled = _parse_bool(payload.get("enabled"))
+        if parsed_enabled is None:
+            raise ValueError("enabled 必须是布尔值")
+        record["enabled"] = parsed_enabled
+    else:
+        record.setdefault("enabled", True)
+
+    raw_time = payload.get("time", record.get("time") or default_time)
+    normalized = parse_digest_time(raw_time)
+    if normalized is None:
+        raise ValueError("推送时间格式应为 HH:MM（例如 08:30）")
+    record["time"] = normalized
+    if not record.get("session"):
+        raise ValueError("订阅缺少会话标识（unified_msg_origin），无法推送")
+    if not to_text(record.get("last_date")):
+        record["last_date"] = ""
+    if not to_text(record.get("owner")) and payload.get("owner"):
+        record["owner"] = to_text(payload.get("owner")).strip()
+    record["updated_at"] = int(time.time())
+    if not scope:
+        scope = derive_scope_from_session(record["session"])
+    if not await store.save(scope, record):
+        raise ValueError("保存订阅失败")
+    refresh = getattr(plugin, "_refresh_feature_counts", None)
+    if callable(refresh):
+        await refresh()
+    starter = getattr(plugin, "_start_digest_scheduler", None)
+    if callable(starter):
+        starter()
+    return {
+        "message": "已新增会话订阅" if is_new else "已保存会话订阅",
+        "subscription": subscription_summary(scope, record, default_time=default_time),
+    }
+
+
+async def delete_subscription(plugin: Any, scope: Any) -> dict[str, Any]:
+    """移除某会话的整条订阅记录（与「仅关闭」不同，会丢失时间设置）。"""
+    key = to_text(scope).strip()
+    if not key:
+        raise ValueError("缺少订阅 scope")
+    store = SubscriptionStore(_digest_storage(plugin))
+    existing = await store.get(key)
+    if existing is None:
+        raise ValueError("未找到该订阅记录")
+    await store.delete(key)
+    refresh = getattr(plugin, "_refresh_feature_counts", None)
+    if callable(refresh):
+        await refresh()
+    return {"message": "已移除该会话的订阅记录", "scope": key}
+
+
 __all__ = [
     "account_summary",
     "apply_config_updates",
     "bind_account",
     "build_config_payload",
     "clear_user_shelf",
+    "delete_subscription",
+    "derive_scope_from_session",
     "list_accounts",
+    "list_subscriptions",
     "load_schema",
     "logout_account",
+    "save_subscription",
+    "subscription_summary",
     "sync_account",
     "validate_config_updates",
 ]

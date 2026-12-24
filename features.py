@@ -1090,6 +1090,7 @@ class FeatureCommandsMixin:
             payload.get("calendar_days"),
             now=payload.get("now"),
             calendar_error=to_text(payload.get("calendar_error")),
+            items=payload.get("items") or [],
         )
         return card, text, payload
 
@@ -1205,7 +1206,7 @@ class FeatureCommandsMixin:
         await self._refresh_feature_counts()
         yield event.plain_result(
             f"✅ 已订阅每日新番推送：每天 {target_time}（服务器本地时间，仅本会话）。\n"
-            "内容：当日更新的新番名称与封面（渲染为一张图）；"
+            "内容：当日更新的日漫名称与封面（渲染为一张图，仅日漫）；"
             "发送 /冻鳗 订阅 关闭 可关闭；/冻鳗 今日新番 可立即查看。"
         )
 
@@ -1228,8 +1229,8 @@ class FeatureCommandsMixin:
                 yield event.plain_result(f"获取今日新番失败：{error[:160]}")
             else:
                 yield event.plain_result(
-                    f"📺 今日新番 · {payload.get('date_label')}（{payload.get('weekday_label')}）\n"
-                    "今日 Bangumi 放送表暂无可展示的新番。"
+                    f"📺 今日新番（日漫） · {payload.get('date_label')}（{payload.get('weekday_label')}）\n"
+                    "今日 Bangumi 放送表暂无可展示的日漫新番。"
                 )
             return
         async for result in self._send_card(event, "digest", card, fallback):

@@ -341,6 +341,279 @@ def test_accounts() -> None:
     check("账号总数回到 1", run(console.list_accounts(plugin))["total"] == 1)
 
 
+def test_subscriptions_console() -> None:
+    print("\n[4b] WebUI 逐会话订阅管理")
+    console = importlib.import_module(f"{PACKAGE}.core.console")
+    digest_mod = importlib.import_module(f"{PACKAGE}.core.digest")
+    plugin, ctx, config, _ = make_plugin()
+    storage = ctx.storage
+    store = digest_mod.SubscriptionStore(storage)
+
+    check(
+        "群聊 unified_msg_origin 推导 scope",
+        console.derive_scope_from_session("aiocqhttp:GroupMessage:555") == "group:aiocqhttp:555",
+    )
+    check(
+        "私聊 unified_msg_origin 保持 scope",
+        console.derive_scope_from_session("aiocqhttp:FriendMessage:u1")
+        == "aiocqhttp:FriendMessage:u1",
+    )
+    check("已是 scope 原样保留", console.derive_scope_from_session("group:x:y") == "group:x:y")
+    check("空 session 返回空", console.derive_scope_from_session("  ") == "")
+
+    run(
+        store.save(
+            "group:aiocqhttp:555",
+            {
+                "session": "aiocqhttp:GroupMessage:555",
+                "time": "09:15",
+                "enabled": True,
+                "last_date": "2026-12-24",
+                "owner": "aiocqhttp:u1",
+                "updated_at": 1700000000,
+            },
+        )
+    )
+    run(
+        store.save(
+            "aiocqhttp:FriendMessage:u2",
+            {
+                "session": "aiocqhttp:FriendMessage:u2",
+                "time": "21:00",
+                "enabled": False,
+                "last_date": "",
+                "owner": "aiocqhttp:u2",
+                "updated_at": 1700000100,
+            },
+        )
+    )
+    listed = run(console.list_subscriptions(plugin))
+    check(
+        "订阅列表包含关闭记录",
+        listed["total"] == 2 and listed["enabled"] == 1 and listed["disabled"] == 1,
+        str(listed),
+    )
+    check(
+        "订阅默认时间/全局状态",
+        listed["default_time"] == "08:30" and listed["global_enabled"] is True,
+    )
+    by_scope = {row["scope"]: row for row in listed["subscriptions"]}
+    group_row = by_scope.get("group:aiocqhttp:555") or {}
+    private_row = by_scope.get("aiocqhttp:FriendMessage:u2") or {}
+    check(
+        "群聊标签/平台",
+        group_row.get("session_label") == "群聊 · 555"
+        and group_row.get("session_type") == "group"
+        and group_row.get("platform") == "aiocqhttp",
+    )
+    check(
+        "私聊标签/平台",
+        private_row.get("session_label") == "私聊 · u2"
+        and private_row.get("session_type") == "private",
+    )
+    check(
+        "订阅列表含时间/上次推送/owner",
+        group_row.get("time") == "09:15"
+        and group_row.get("last_date") == "2026-12-24"
+        and group_row.get("owner") == "aiocqhttp:u1",
+    )
+    check("订阅列表无令牌字段", "access_token" not in json.dumps(listed, ensure_ascii=False))
+
+    # 更新已有会话：改时间 + 关闭；last_date 保留
+    res = run(
+        console.save_subscription(
+            plugin,
+            {"scope": "group:aiocqhttp:555", "enabled": False, "time": "7:05"},
+        )
+    )
+    check(
+        "保存已有订阅成功",
+        "已保存会话订阅" in res["message"]
+        and res["subscription"]["time"] == "07:05"
+        and res["subscription"]["enabled"] is False,
+        str(res),
+    )
+    rec = run(store.get("group:aiocqhttp:555"))
+    check(
+        "关闭保留 time/last_date/session",
+        rec["enabled"] is False
+        and rec["time"] == "07:05"
+        and rec["last_date"] == "2026-12-24"
+        and rec["session"] == "aiocqhttp:GroupMessage:555",
+    )
+    check(
+        "关闭后订阅计数减 1",
+        plugin._summary.get("subscription_count") == 0,
+        str(plugin._summary.get("subscription_count")),
+    )
+    res = run(
+        console.save_subscription(
+            plugin, {"scope": "group:aiocqhttp:555", "enabled": True, "time": "8:5"}
+        )
+    )
+    check(
+        "重新开启并规范时间",
+        res["subscription"]["enabled"] is True and res["subscription"]["time"] == "08:05",
+    )
+    check("重新开启后订阅计数 1", plugin._summary.get("subscription_count") == 1)
+
+    # 新增：按 unified_msg_origin 自动推导 scope
+    res = run(
+        console.save_subscription(
+            plugin,
+            {"session": "telegram:GroupMessage:999", "time": "10:30", "enabled": True},
+        )
+    )
+    check(
+        "新增订阅成功",
+        "已新增会话订阅" in res["message"] and res["subscription"]["scope"] == "group:telegram:999",
+        str(res),
+    )
+    rec_new = run(store.get("group:telegram:999"))
+    check(
+        "新增记录字段完整",
+        rec_new
+        and rec_new["session"] == "telegram:GroupMessage:999"
+        and rec_new["time"] == "10:30"
+        and rec_new["enabled"] is True
+        and rec_new["last_date"] == "",
+    )
+    listed2 = run(console.list_subscriptions(plugin))
+    check(
+        "新增后订阅总数 3",
+        listed2["total"] == 3 and listed2["enabled"] == 2 and listed2["disabled"] == 1,
+        str(listed2),
+    )
+
+    # 显式 scope（高级）
+    res = run(
+        console.save_subscription(
+            plugin,
+            {
+                "session": "aiocqhttp:GroupMessage:777_uid1",
+                "scope": "group:aiocqhttp:777",
+                "time": "11:00",
+                "enabled": True,
+            },
+        )
+    )
+    check(
+        "显式 scope 生效",
+        res["subscription"]["scope"] == "group:aiocqhttp:777"
+        and run(store.get("group:aiocqhttp:777")) is not None,
+    )
+
+    # 校验错误
+    try:
+        run(console.save_subscription(plugin, {"scope": "group:aiocqhttp:555", "time": "25:00"}))
+        check("非法时间拒绝", False)
+    except ValueError as exc:
+        check("非法时间拒绝", "HH:MM" in str(exc), str(exc))
+    try:
+        run(console.save_subscription(plugin, {"session": "bad-format", "time": "09:00"}))
+        check("非法会话标识拒绝", False)
+    except ValueError as exc:
+        check("非法会话标识拒绝", "unified_msg_origin" in str(exc), str(exc))
+    try:
+        run(
+            console.save_subscription(
+                plugin, {"scope": "group:none:000", "enabled": True, "time": "09:00"}
+            )
+        )
+        check("未知 scope 无 session 拒绝", False)
+    except ValueError as exc:
+        check("未知 scope 无 session 拒绝", "未找到该订阅记录" in str(exc), str(exc))
+    try:
+        run(console.delete_subscription(plugin, "group:none:000"))
+        check("删除未知订阅拒绝", False)
+    except ValueError as exc:
+        check("删除未知订阅拒绝", "未找到该订阅记录" in str(exc))
+
+    # 移除记录
+    before_count = plugin._summary.get("subscription_count")
+    out = run(console.delete_subscription(plugin, "group:telegram:999"))
+    check("移除订阅提示", "已移除该会话的订阅记录" in out["message"])
+    check("移除后 storage 记录消失", run(store.get("group:telegram:999")) is None)
+    check(
+        "移除后订阅计数减少", plugin._summary.get("subscription_count") == (before_count or 0) - 1
+    )
+
+    # 全局开关关闭时的提示数据
+    plugin._summary["subscriptions_enabled"] = False
+    listed3 = run(console.list_subscriptions(plugin))
+    check("全局关闭状态返回 global_enabled=False", listed3["global_enabled"] is False)
+    plugin._summary["subscriptions_enabled"] = True
+
+    # Web API handler
+    webui = importlib.import_module(f"{PACKAGE}.webui")
+    original_request = webui._web_request
+    try:
+        webui._web_request = FakeWebRequest(method="GET")
+        data = run(plugin.web_api_subscriptions())
+        check(
+            "web_api_subscriptions 返回列表",
+            isinstance(data, dict) and "subscriptions" in data and data["total"] >= 2,
+        )
+        webui._web_request = FakeWebRequest(
+            method="POST",
+            payload={
+                "action": "save",
+                "scope": "group:aiocqhttp:555",
+                "enabled": False,
+                "time": "06:45",
+            },
+        )
+        res = run(plugin.web_api_subscription_action())
+        check(
+            "web_api_subscription_action save",
+            res.get("ok") is True and res.get("subscription", {}).get("time") == "06:45",
+            str(res)[:160],
+        )
+        webui._web_request = FakeWebRequest(
+            method="POST",
+            payload={
+                "action": "save",
+                "session": "aiocqhttp:GroupMessage:321",
+                "time": "12:00",
+                "enabled": True,
+            },
+        )
+        res = run(plugin.web_api_subscription_action())
+        check(
+            "web_api_subscription_action create",
+            res.get("ok") is True and run(store.get("group:aiocqhttp:321")) is not None,
+        )
+        webui._web_request = FakeWebRequest(
+            method="POST", payload={"action": "delete", "scope": "group:aiocqhttp:321"}
+        )
+        res = run(plugin.web_api_subscription_action())
+        check(
+            "web_api_subscription_action delete",
+            res.get("ok") is True and run(store.get("group:aiocqhttp:321")) is None,
+        )
+        webui._web_request = FakeWebRequest(
+            method="POST", payload={"action": "explode", "scope": "x"}
+        )
+        res = run(plugin.web_api_subscription_action())
+        check(
+            "未知订阅操作返回 error",
+            res.get("status") == "error" and "不支持" in res.get("message", ""),
+            str(res),
+        )
+        webui._web_request = FakeWebRequest(
+            method="POST",
+            payload={"action": "save", "scope": "group:aiocqhttp:555", "time": "99:99"},
+        )
+        res = run(plugin.web_api_subscription_action())
+        check(
+            "订阅时间错误返回 400 结构",
+            res.get("status") == "error" and "HH:MM" in res.get("message", ""),
+            str(res),
+        )
+    finally:
+        webui._web_request = original_request
+
+
 def test_web_api_routes() -> None:
     print("\n[5] Web API 路由与 handler")
     webui = importlib.import_module(f"{PACKAGE}.webui")
@@ -360,6 +633,16 @@ def test_web_api_routes() -> None:
         "注册 accounts/action 路由",
         prefix + "/accounts/action" in ctx.routes
         and ctx.routes[prefix + "/accounts/action"]["methods"] == ["POST"],
+    )
+    check(
+        "注册 subscriptions 路由",
+        prefix + "/subscriptions" in ctx.routes
+        and ctx.routes[prefix + "/subscriptions"]["methods"] == ["GET"],
+    )
+    check(
+        "注册 subscriptions/action 路由",
+        prefix + "/subscriptions/action" in ctx.routes
+        and ctx.routes[prefix + "/subscriptions/action"]["methods"] == ["POST"],
     )
     check(
         "注册 status/check 路由仍保留",
@@ -485,8 +768,18 @@ def test_frontend_static() -> None:
         and 'id="account-form"' in html,
     )
     check(
-        "存在三标签导航",
-        all(f'data-tab="{tab}"' in html for tab in ("overview", "config", "accounts")),
+        "存在四标签导航",
+        all(
+            f'data-tab="{tab}"' in html
+            for tab in ("overview", "config", "subscriptions", "accounts")
+        ),
+    )
+    check(
+        "存在逐会话订阅管理容器",
+        'id="subscriptions-list"' in html
+        and 'id="subscription-form"' in html
+        and 'id="subscription-session"' in html
+        and 'id="subscriptions-empty"' in html,
     )
     metadata_text = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
     view_block = metadata_text.split("views:", 1)[-1]
@@ -516,11 +809,21 @@ def test_frontend_static() -> None:
         ),
     )
     check(
-        "JS 调用 config/accounts API",
+        "JS 调用 config/accounts/subscriptions API",
         'apiGet("config")' in js
         and 'apiGet("accounts")' in js
+        and 'apiGet("subscriptions")' in js
         and 'apiPost("config"' in js
-        and 'apiPost("accounts/action"' in js,
+        and 'apiPost("accounts/action"' in js
+        and 'apiPost("subscriptions/action"' in js,
+    )
+    check(
+        "JS 渲染逐会话订阅开关/时间/保存/移除",
+        "subscription-card" in js
+        and 'dataset.role = "enabled"' in js
+        and 'dataset.role = "time"' in js
+        and "data-sub-action" in js
+        and "subscriptions/action" in js,
     )
     check(
         "JS 渲染全部动态字段",
@@ -562,6 +865,9 @@ def test_frontend_static() -> None:
                 ".account-card",
                 ".secret-row",
                 ".range-row",
+                ".subscription-card",
+                ".subscription-body",
+                ".subscription-time",
             )
         ),
     )
@@ -586,6 +892,7 @@ def main() -> int:
     test_validation()
     test_apply_config()
     test_accounts()
+    test_subscriptions_console()
     test_web_api_routes()
     test_frontend_static()
     print("\n" + "=" * 60)

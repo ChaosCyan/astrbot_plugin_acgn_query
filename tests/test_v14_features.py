@@ -194,6 +194,7 @@ class FakeBgm:
             (60003, "作品丙", "Work C", 12),
             (60004, "作品丁", "Work D", 12),
             (60005, "作品戊", "Work E", 12),
+            (70001, "国产新番", "Chinese Anime", 12),
         ]:
             self.subjects[sid] = {
                 "name_cn": name_cn,
@@ -202,7 +203,9 @@ class FakeBgm:
                 "eps_count": eps,
                 "image": f"https://example.invalid/{sid}.jpg",
                 "summary": "测试简介",
+                "meta_tags": ["日本", "TV"],
             }
+        self.subjects[70001]["meta_tags"] = ["中国", "TV"]
         self.collections = {
             50001: self._raw(50001, status=3, rate=7, comment="已在追", ep_status=2)
         }
@@ -225,6 +228,7 @@ class FakeBgm:
             "rating": "8.8 分 / 1000 人评分",
             "rank": "排名 #8",
             "tags": "科幻、剧情",
+            "meta_tags": list(s.get("meta_tags") or []),
             "summary": s["summary"],
             "image": s["image"],
             "eps_count": s["eps_count"],
@@ -348,6 +352,14 @@ class FakeBgm:
                 "air_date": "2020-01-01",
                 "rating": "9.0 分",
                 "image": "https://example.invalid/50001.jpg",
+            },
+            {
+                "id": 70001,
+                "name": "国产新番",
+                "name_original": "Chinese Anime",
+                "air_date": "2024-01-01",
+                "rating": "7.0 分",
+                "image": "https://example.invalid/70001.jpg",
             },
         ]
         return [
@@ -701,6 +713,73 @@ def test_anilist_unit() -> None:
     check("未到点不发", digest_mod.is_due(rec, dt.datetime(2026, 12, 24, 8, 29)) is False)
     check("关闭后不发", digest_mod.is_due({**rec, "enabled": False}, now) is False)
 
+    # 日漫筛选（meta_tags → tags → 国家/地区 → 日文假名/官网等证据）
+    check(
+        "日漫：meta_tags 日本",
+        digest_mod.is_japanese_anime({"meta_tags": ["TV", "日本", "漫画改"]}) is True,
+    )
+    check(
+        "日漫：meta_tags 中国排除",
+        digest_mod.is_japanese_anime({"meta_tags": ["TV", "中国"]}) is False,
+    )
+    check(
+        "日漫：meta_tags 美国排除",
+        digest_mod.is_japanese_anime({"meta_tags": ["TV", "美国"]}) is False,
+    )
+    check(
+        "日漫：meta_tags 欧美排除",
+        digest_mod.is_japanese_anime({"meta_tags": ["原创", "欧美", "WEB"]}) is False,
+    )
+    check(
+        "日漫：tags 日本回退",
+        digest_mod.is_japanese_anime({"tags": [{"name": "日本"}, {"name": "TV"}]}) is True,
+    )
+    check(
+        "日漫：tags 国产排除",
+        digest_mod.is_japanese_anime({"tags": [{"name": "国产"}, {"name": "国漫"}]}) is False,
+    )
+    check(
+        "日漫：国家/地区字段日本",
+        digest_mod.is_japanese_anime({"infobox": [{"key": "国家/地区", "value": "日本"}]}) is True,
+    )
+    check(
+        "日漫：国家/地区字段中国排除",
+        digest_mod.is_japanese_anime({"infobox": [{"key": "国家/地区", "value": "中国大陆"}]})
+        is False,
+    )
+    check(
+        "日漫：日文假名回退",
+        digest_mod.is_japanese_anime({"name": "おしりたんてい", "meta_tags": ["TV"]}) is True,
+    )
+    check(
+        "日漫：日本官网回退",
+        digest_mod.is_japanese_anime(
+            {"name": "Foo", "infobox": [{"key": "官方网站", "value": "https://foo.jp"}]}
+        )
+        is True,
+    )
+    check(
+        "日漫：无证据默认排除",
+        digest_mod.is_japanese_anime({"name": "Some Show", "meta_tags": ["TV"]}) is False,
+    )
+    check(
+        "日漫：中日合拍按非日漫",
+        digest_mod.is_japanese_anime({"meta_tags": ["日本", "中国"]}) is False,
+    )
+    check("日漫：None 安全", digest_mod.is_japanese_anime(None) is False)
+    filtered = run(
+        digest_mod.filter_japanese_items(
+            None,
+            [
+                {"id": 1, "meta_tags": ["日本", "TV"]},
+                {"id": 2, "meta_tags": ["中国", "TV"]},
+                {"id": 3, "meta_tags": ["TV"], "name": "Some Show"},
+            ],
+        )
+    )
+    check("filter_japanese_items 仅保留日漫", [i["id"] for i in filtered] == [1], str(filtered))
+    check("filter_japanese_items 空输入", run(digest_mod.filter_japanese_items(None, [])) == [])
+
     shelf = {
         "items": {
             str(12345): {"subject_id": 12345, "title": "命运石之门", "status": 3, "ep_status": 2}
@@ -740,13 +819,23 @@ def test_anilist_unit() -> None:
         "文本不再包含个人追番",
         "你的追番" not in text and "测试员" not in text and "今日更新（你的追番）" not in text,
     )
-    check("文本使用今日新番文案", "今日新番" in text and "今日共 2 部新番" in text)
+    check(
+        "文本使用今日日漫文案",
+        "今日新番（日漫）" in text and "今日共 2 部日漫" in text and "仅统计日漫" in text,
+    )
     check(
         "放送表获取失败降级",
         "获取失败"
         in digest_mod.compose_digest([], shelf, "测试员", now=now, calendar_error="timeout"),
     )
-    check("无放送时降级", "暂无可展示的新番" in digest_mod.compose_digest([], None, now=now))
+    check("无放送时降级", "暂无可展示的日漫新番" in digest_mod.compose_digest([], None, now=now))
+    # 传入已筛选的日漫列表时，文本只含筛选结果
+    filtered_text = digest_mod.compose_digest(
+        calendar, now=now, items=[{"id": 12345, "name": "命运石之门", "rating": "8.8 分"}]
+    )
+    check(
+        "文本优先使用已筛选列表", "命运石之门" in filtered_text and "其他新番" not in filtered_text
+    )
     many = [
         {"id": i, "name": f"新番{i}", "air_date": "2020-01-01", "rating": "8.0 分"}
         for i in range(1, 31)
@@ -1167,6 +1256,7 @@ def test_commands() -> None:
         and "你的追番" not in manual_text,
         manual_text[:220],
     )
+    check("日报文本已过滤国产新番", "国产新番" not in manual_text, manual_text[:300])
     manual_img_ev = VEvent(private=True, sender="u5")
     plugin._prefs[plugin._scope(manual_img_ev)] = "图片卡片"
     before_calls = len(rendered["calls"])
@@ -1182,6 +1272,7 @@ def test_commands() -> None:
         "手动图卡含名称/封面/日期",
         [i["title"] for i in manual_card["items"]] == ["命运石之门", "追番动画"]
         and all(i["cover"].startswith("data:image") for i in manual_card["items"])
+        and "国产新番" not in str(manual_card)
         and manual_card["date_label"] == dt.datetime.now().strftime("%Y-%m-%d")
         and manual_card["total"] == 2,
     )

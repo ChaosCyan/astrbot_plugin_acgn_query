@@ -34,6 +34,10 @@
             <span class="nav-icon" aria-hidden="true">⚙️</span>
             <span class="nav-copy"><strong>配置</strong><small>全部配置项 · 热生效</small></span>
           </button>
+          <button type="button" class="nav-item" data-tab="subscriptions">
+            <span class="nav-icon" aria-hidden="true">📬</span>
+            <span class="nav-copy"><strong>订阅</strong><small>逐会话日漫推送</small></span>
+          </button>
           <button type="button" class="nav-item" data-tab="accounts">
             <span class="nav-icon" aria-hidden="true">👥</span>
             <span class="nav-copy"><strong>用户账号</strong><small>Bangumi 登录管理</small></span>
@@ -104,7 +108,7 @@
             <article class="stat-card">
               <div class="stat-icon tint-sky" aria-hidden="true">📬</div>
               <div class="stat-body">
-                <div class="stat-label">简报订阅</div>
+                <div class="stat-label">新番订阅</div>
                 <div class="stat-value" id="stat-subs">—</div>
                 <div class="stat-sub" id="stat-subs-sub">—</div>
               </div>
@@ -205,6 +209,86 @@
             <span aria-hidden="true">ⓘ</span>
             敏感字段（如 Bangumi Access Token）只会在你填入新值时更新；留空表示保持原值。若需清除已保存的令牌，
             勾选对应字段的「清除已保存值」后保存即可。配置保存在 AstrBot 的插件配置文件中。
+          </div>
+        </section>
+
+        <!-- ============================================================ 订阅 -->
+        <section id="tab-subscriptions" class="tab-panel" aria-label="订阅">
+          <div class="section-head">
+            <div>
+              <h3>逐会话每日新番推送</h3>
+              <p>
+                每个群 / 私聊<b>独立</b>设置是否开启与推送时间，保存后立即生效。仅推送<b>当日更新的日漫</b>
+                （名称 + 封面一张图，最多 24 部）；全局开关与默认时间在「配置 → 订阅与每日简报」。
+              </p>
+            </div>
+            <div class="accounts-actions">
+              <button type="button" id="subscriptions-refresh" class="btn ghost">↻ 刷新</button>
+              <button type="button" id="subscription-form-toggle" class="btn primary">＋ 添加会话订阅</button>
+            </div>
+          </div>
+
+          <div id="subscriptions-global-warning" class="banner hidden" role="status"></div>
+
+          <div id="subscription-form-wrap" class="card account-form-card hidden">
+            <div class="card-head">
+              <div>
+                <h3>新增会话订阅</h3>
+                <p class="card-note">
+                  用户也可在聊天中发送 <code>/冻鳗 订阅 开启 08:30</code> 自动创建；这里可直接为指定会话添加并配置。
+                </p>
+              </div>
+              <button type="button" id="subscription-form-close" class="icon-btn" aria-label="关闭">✕</button>
+            </div>
+            <form id="subscription-form" class="account-form" autocomplete="off">
+              <label class="form-field">
+                <span class="form-label">会话标识 unified_msg_origin <em>必填</em></span>
+                <input id="subscription-session" type="text" placeholder="aiocqhttp:GroupMessage:123456789" required />
+                <span class="form-hint">
+                  常见格式：群聊 <code>平台:GroupMessage:群号</code>；私聊 <code>平台:FriendMessage:用户ID</code>。
+                </span>
+              </label>
+              <label class="form-field">
+                <span class="form-label">推送时间 <em>必填</em></span>
+                <input id="subscription-time" type="time" value="08:30" required />
+                <span class="form-hint">服务器本地时间 HH:MM；到点后若当天未推送会自动补发。</span>
+              </label>
+              <label class="form-field">
+                <span class="form-label">作用域 scope <em class="optional">可选</em></span>
+                <input id="subscription-scope" type="text" placeholder="留空自动推导（群聊 → group:平台:群号）" />
+                <span class="form-hint">
+                  若 AstrBot 开启会话隔离导致群聊 scope 与默认推导不同，可在此手动填写。
+                </span>
+              </label>
+              <div class="form-field">
+                <span class="form-label">初始状态</span>
+                <label class="checkbox-line"><input id="subscription-enabled" type="checkbox" checked /> 开启本会话推送</label>
+                <span class="form-hint">保存后由插件后台按时间推送；全局开关需在「配置」中开启。</span>
+              </div>
+              <div class="account-form-actions">
+                <button type="submit" id="subscription-create" class="btn primary">保存并添加</button>
+                <span id="subscription-form-msg" class="inline-msg" role="status"></span>
+              </div>
+            </form>
+          </div>
+
+          <div id="subscriptions-stats" class="accounts-stats">
+            <div class="mini-stat"><span>已开启</span><strong id="subs-enabled">—</strong></div>
+            <div class="mini-stat"><span>已关闭</span><strong id="subs-disabled">—</strong></div>
+            <div class="mini-stat"><span>全部记录</span><strong id="subs-total">—</strong></div>
+            <div class="mini-stat"><span>默认时间</span><strong id="subs-default-time">—</strong></div>
+          </div>
+
+          <div id="subscriptions-loading" class="loading">正在读取订阅配置…</div>
+          <div id="subscriptions-list" class="subscriptions-list"></div>
+          <div id="subscriptions-empty" class="empty hidden">
+            <div class="empty-icon" aria-hidden="true">📭</div>
+            <h4>还没有会话订阅</h4>
+            <p>
+              点击右上角「添加会话订阅」，或让用户在聊天中发送 <code>/冻鳗 订阅 开启 08:30</code> 创建；
+              创建后可在此统一调整开关与推送时间。
+            </p>
+            <button type="button" class="btn primary" data-open-sub-form>＋ 添加第一个订阅</button>
           </div>
         </section>
 

@@ -416,7 +416,7 @@ def digest_card(
     return {
         "kind": "digest",
         "badge": "📺 今日新番",
-        "title": "今日更新的新番",
+        "title": "今日更新的日漫",
         "date_label": esc(date_label),
         "weekday_label": esc(weekday_label),
         "items": rows,

@@ -304,7 +304,7 @@ def main() -> int:
         )
         check("工具管理器收到 9 个工具", sorted(host_ctx.tool_manager.funcs) == names)
         check(
-            "Web API 路由注册 5 条",
+            "Web API 路由注册 7 条",
             set(host_ctx.routes)
             == {
                 "/astrbot_plugin_acgn_query/status",
@@ -312,14 +312,18 @@ def main() -> int:
                 "/astrbot_plugin_acgn_query/config",
                 "/astrbot_plugin_acgn_query/accounts",
                 "/astrbot_plugin_acgn_query/accounts/action",
+                "/astrbot_plugin_acgn_query/subscriptions",
+                "/astrbot_plugin_acgn_query/subscriptions/action",
             },
             str(host_ctx.routes),
         )
         check(
-            "Web API 新路由方法正确（config GET+POST / accounts GET / action POST）",
+            "Web API 新路由方法正确（config GET+POST / accounts GET / action POST / subscriptions GET / action POST）",
             host_ctx.routes.get("/astrbot_plugin_acgn_query/config") == ["GET", "POST"]
             and host_ctx.routes.get("/astrbot_plugin_acgn_query/accounts") == ["GET"]
-            and host_ctx.routes.get("/astrbot_plugin_acgn_query/accounts/action") == ["POST"],
+            and host_ctx.routes.get("/astrbot_plugin_acgn_query/accounts/action") == ["POST"]
+            and host_ctx.routes.get("/astrbot_plugin_acgn_query/subscriptions") == ["GET"]
+            and host_ctx.routes.get("/astrbot_plugin_acgn_query/subscriptions/action") == ["POST"],
             str(host_ctx.routes),
         )
         asyncio.run(host_plugin.terminate())

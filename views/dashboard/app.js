@@ -14,6 +14,10 @@ const TAB_META = {
     title: "配置",
     sub: "插件全部配置项都在这里，保存后立即热生效。",
   },
+  subscriptions: {
+    title: "订阅",
+    sub: "为每个会话单独开启 / 关闭每日新番推送并设置推送时间。",
+  },
   accounts: {
     title: "用户账号",
     sub: "管理已登录用户的 Bangumi 账号、书架与同步；令牌始终不显示。",
@@ -24,11 +28,13 @@ const state = {
   status: null,
   config: null,
   accounts: null,
+  subscriptions: null,
   checkResult: null,
   activeTab: "overview",
   configDirty: false,
   configSaving: false,
   accountsBusy: false,
+  subscriptionsBusy: false,
   initialised: false,
 };
 
@@ -124,6 +130,7 @@ function switchTab(tab) {
   $("page-title").textContent = TAB_META[tab].title;
   $("page-sub").textContent = TAB_META[tab].sub;
   if (tab === "config" && !state.config) loadConfig();
+  if (tab === "subscriptions" && !state.subscriptions) loadSubscriptions();
   if (tab === "accounts" && !state.accounts) loadAccounts();
   if (typeof updateConfigDirtyFlag === "function") updateConfigDirtyFlag();
   try {
@@ -255,7 +262,7 @@ function renderStatus(data) {
         : "已关闭",
     ],
     [
-      "每日简报订阅",
+      "每日新番推送（仅日漫）",
       subs.enabled
         ? Number(subs.count || 0) + " 个会话 · 默认 " + (subs.default_time || "08:30")
         : "已关闭",
@@ -585,7 +592,7 @@ async function saveConfig() {
     updateConfigDirtyFlag();
     showBanner((res && res.message) || "配置已保存并生效");
     toast((res && res.message) || "配置已保存并生效");
-    await Promise.all([loadStatus(), loadConfig(true), loadAccounts(true)]);
+    await Promise.all([loadStatus(), loadConfig(true), loadAccounts(true), loadSubscriptions(true)]);
   } catch (err) {
     showBanner("保存配置失败：" + errorText(err), true);
     toast("保存配置失败", "error");
@@ -801,6 +808,245 @@ function bindAccountsEvents() {
   });
 }
 
+/* ------------------------------------------------------------ 逐会话订阅 */
+function buildSubscriptionCard(item) {
+  const enabled = Boolean(item.enabled);
+  const card = el("article", "subscription-card" + (enabled ? "" : " is-off"));
+  card.dataset.scope = item.scope;
+
+  const top = el("div", "subscription-top");
+  const icon = item.session_type === "group" ? "👥" : item.session_type === "private" ? "💬" : "📬";
+  top.append(el("div", "sub-icon", icon));
+  const title = el("div", "subscription-title");
+  title.append(
+    el("div", "subscription-name", item.session_label || item.session || item.scope),
+    el("div", "subscription-session", item.session || item.scope)
+  );
+  const status = el(
+    "span",
+    "subscription-status " + (enabled ? "on" : "off"),
+    enabled ? "已开启" : "已关闭"
+  );
+  const switchLabel = el("label", "switch");
+  switchLabel.title = "开启 / 关闭本会话推送";
+  const toggle = el("input");
+  toggle.type = "checkbox";
+  toggle.checked = enabled;
+  toggle.dataset.role = "enabled";
+  toggle.setAttribute("aria-label", "开启本会话推送");
+  const track = el("span", "switch-track");
+  switchLabel.append(toggle, track);
+  toggle.addEventListener("change", () => {
+    const on = toggle.checked;
+    status.textContent = on ? "已开启" : "已关闭";
+    status.className = "subscription-status " + (on ? "on" : "off");
+    card.classList.toggle("is-off", !on);
+  });
+  top.append(title, status, switchLabel);
+  card.append(top);
+
+  const body = el("div", "subscription-body");
+  const timeLabel = el("label", "subscription-time");
+  const timeInput = el("input");
+  timeInput.type = "time";
+  timeInput.value = item.time || "08:30";
+  timeInput.dataset.role = "time";
+  timeInput.setAttribute("aria-label", "推送时间");
+  timeLabel.append(document.createTextNode("推送时间"), timeInput);
+
+  const meta = el("div", "subscription-meta");
+  meta.append(
+    document.createTextNode("上次推送："),
+    el("b", "", item.last_date || "尚未推送"),
+    document.createTextNode(" ｜ 关联用户："),
+    el("b", "", item.owner || "—"),
+    document.createTextNode(" ｜ 更新："),
+    el("b", "", formatTime(item.updated_at))
+  );
+
+  const actions = el("div", "subscription-actions");
+  const saveButton = el("button", "btn small primary", "保存");
+  saveButton.type = "button";
+  saveButton.dataset.subAction = "save";
+  saveButton.dataset.scope = item.scope;
+  const removeButton = el("button", "btn small danger", "移除");
+  removeButton.type = "button";
+  removeButton.dataset.subAction = "delete";
+  removeButton.dataset.scope = item.scope;
+  actions.append(saveButton, removeButton);
+
+  body.append(timeLabel, meta, actions);
+  card.append(body);
+  return card;
+}
+
+function renderSubscriptions(data) {
+  state.subscriptions = data;
+  const rows = data.subscriptions || [];
+  const enabledCount = data.enabled ?? rows.filter((row) => row.enabled).length;
+  $("subs-enabled").textContent = String(enabledCount);
+  $("subs-disabled").textContent = String(data.disabled ?? rows.length - enabledCount);
+  $("subs-total").textContent = String(data.total ?? rows.length);
+  $("subs-default-time").textContent = data.default_time || "08:30";
+
+  const warning = $("subscriptions-global-warning");
+  if (data.global_enabled === false) {
+    warning.textContent =
+      "全局每日新番推送开关已关闭（配置 → 订阅与每日简报 → enable）。逐会话配置会保存，但不会推送，直到全局开启。";
+    warning.className = "banner warn";
+  } else {
+    warning.textContent = "";
+    warning.className = "banner hidden";
+  }
+
+  const list = $("subscriptions-list");
+  list.replaceChildren();
+  $("subscriptions-loading").classList.add("hidden");
+  $("subscriptions-empty").classList.toggle("hidden", rows.length > 0);
+  for (const item of rows) list.append(buildSubscriptionCard(item));
+}
+
+async function loadSubscriptions(quiet = false) {
+  try {
+    const data = await bridge.apiGet("subscriptions");
+    renderSubscriptions(data);
+    return true;
+  } catch (err) {
+    const loading = $("subscriptions-loading");
+    if (loading) {
+      loading.textContent = "读取订阅配置失败：" + errorText(err);
+      loading.classList.remove("hidden");
+    }
+    if (!quiet) showBanner("加载订阅配置失败：" + errorText(err), true);
+    return false;
+  }
+}
+
+function setSubscriptionFormVisible(visible) {
+  const wrap = $("subscription-form-wrap");
+  wrap.classList.toggle("hidden", !visible);
+  if (visible) {
+    const msg = $("subscription-form-msg");
+    msg.textContent = "";
+    msg.className = "inline-msg";
+    if ($("subscription-time").value === "08:30" && state.subscriptions?.default_time) {
+      $("subscription-time").value = state.subscriptions.default_time;
+    }
+    window.setTimeout(() => $("subscription-session").focus(), 30);
+  }
+}
+
+async function submitSubscriptionCreate(event) {
+  event.preventDefault();
+  if (state.subscriptionsBusy) return;
+  const session = $("subscription-session").value.trim();
+  const time = $("subscription-time").value;
+  const scope = $("subscription-scope").value.trim();
+  const enabled = $("subscription-enabled").checked;
+  const msg = $("subscription-form-msg");
+  if (!session || !time) {
+    msg.textContent = "请填写会话标识与推送时间";
+    msg.className = "inline-msg error";
+    return;
+  }
+  state.subscriptionsBusy = true;
+  const button = $("subscription-create");
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "保存中…";
+  msg.textContent = "正在保存会话订阅…";
+  msg.className = "inline-msg";
+  try {
+    const res = await bridge.apiPost("subscriptions/action", {
+      action: "save",
+      session,
+      scope,
+      time,
+      enabled,
+    });
+    const message = (res && res.message) || "已新增会话订阅";
+    $("subscription-session").value = "";
+    $("subscription-scope").value = "";
+    msg.textContent = message;
+    msg.className = "inline-msg ok";
+    showBanner(message);
+    toast(message);
+    await Promise.all([loadSubscriptions(true), loadStatus()]);
+    window.setTimeout(() => setSubscriptionFormVisible(false), 850);
+  } catch (err) {
+    msg.textContent = "新增订阅失败：" + errorText(err);
+    msg.className = "inline-msg error";
+    showBanner("新增订阅失败：" + errorText(err), true);
+    toast("新增订阅失败", "error");
+  } finally {
+    state.subscriptionsBusy = false;
+    button.disabled = false;
+    button.textContent = original;
+    if (state.subscriptions) renderSubscriptions(state.subscriptions);
+  }
+}
+
+async function handleSubscriptionAction(action, scope, values = {}) {
+  if (state.subscriptionsBusy) return;
+  if (
+    action === "delete" &&
+    !window.confirm(
+      "确定移除该会话的订阅记录吗？\n\n移除后将丢失该会话的推送时间设置；只想暂停请关闭开关后点「保存」。"
+    )
+  ) {
+    return;
+  }
+  if (action === "save" && !values.time) {
+    showBanner("推送时间格式应为 HH:MM", true);
+    return;
+  }
+  state.subscriptionsBusy = true;
+  try {
+    const body =
+      action === "delete"
+        ? { action: "delete", scope }
+        : { action: "save", scope, enabled: Boolean(values.enabled), time: values.time };
+    const res = await bridge.apiPost("subscriptions/action", body);
+    const message = (res && res.message) || "操作完成";
+    showBanner(message);
+    toast(message);
+    await Promise.all([loadSubscriptions(true), loadStatus()]);
+  } catch (err) {
+    showBanner("订阅操作失败：" + errorText(err), true);
+    toast("订阅操作失败", "error");
+    await loadSubscriptions(true);
+  } finally {
+    state.subscriptionsBusy = false;
+    if (state.subscriptions) renderSubscriptions(state.subscriptions);
+  }
+}
+
+function bindSubscriptionEvents() {
+  $("subscriptions-refresh").addEventListener("click", async () => {
+    await Promise.all([loadSubscriptions(false), loadStatus()]);
+    toast("订阅配置已刷新");
+  });
+  $("subscription-form-toggle").addEventListener("click", () => {
+    setSubscriptionFormVisible($("subscription-form-wrap").classList.contains("hidden"));
+  });
+  $("subscription-form-close").addEventListener("click", () => setSubscriptionFormVisible(false));
+  document.querySelectorAll("[data-open-sub-form]").forEach((button) => {
+    button.addEventListener("click", () => setSubscriptionFormVisible(true));
+  });
+  $("subscription-form").addEventListener("submit", submitSubscriptionCreate);
+  $("subscriptions-list").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-sub-action]");
+    const card = button ? button.closest(".subscription-card") : null;
+    if (!button || !card) return;
+    const action = button.dataset.subAction;
+    const values = {
+      enabled: Boolean(card.querySelector('[data-role="enabled"]')?.checked),
+      time: card.querySelector('[data-role="time"]')?.value || "",
+    };
+    handleSubscriptionAction(action, card.dataset.scope, values);
+  });
+}
+
 /* ------------------------------------------------------------ 连通性 */
 async function runCheck() {
   const button = $("check");
@@ -828,7 +1074,7 @@ async function refreshAll(showMessage = false) {
   hideBanner();
   const ok = await loadStatus();
   if (ok) {
-    await Promise.allSettled([loadConfig(true), loadAccounts(true)]);
+    await Promise.allSettled([loadConfig(true), loadAccounts(true), loadSubscriptions(true)]);
   }
   if (showMessage && ok) toast("已刷新状态、配置与用户信息");
 }
@@ -836,6 +1082,7 @@ async function refreshAll(showMessage = false) {
 function bindGlobalEvents() {
   bindNavigation();
   bindAccountsEvents();
+  bindSubscriptionEvents();
   $("refresh").addEventListener("click", () => refreshAll(true));
   $("check").addEventListener("click", runCheck);
   $("config-save").addEventListener("click", saveConfig);

@@ -1,7 +1,7 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.2-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.3-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
@@ -17,11 +17,13 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 
 ### WebUI console (v1.4.1+)
 
-| Overview: sources / extensions / runtime | User accounts: login management (tokens never echoed) |
+| Overview: sources / extensions / runtime | Subscriptions: per-session switch & push time |
 | :---: | :---: |
-| ![Console overview](docs/screenshots/console-overview.jpg) | ![Account management](docs/screenshots/console-accounts.jpg) |
-| **Config: all 29 fields editable, hot-applied on save** | **Admin binding / updating a Bangumi login** |
-| ![Console config](docs/screenshots/console-config.jpg) | ![Bind login form](docs/screenshots/console-account-bind.jpg) |
+| ![Console overview](docs/screenshots/console-overview.jpg) | ![Per-session subscription management](docs/screenshots/console-subscriptions.jpg) |
+| **Config: all 29 fields editable, hot-applied on save** | **User accounts: login management (tokens never echoed)** |
+| ![Console config](docs/screenshots/console-config.jpg) | ![Account management](docs/screenshots/console-accounts.jpg) |
+| **Add a session subscription: unified_msg_origin + time + initial switch** | **Admin binding / updating a Bangumi login** |
+| ![Add session subscription](docs/screenshots/console-subscription-add.jpg) | ![Bind login form](docs/screenshots/console-account-bind.jpg) |
 
 
 ## Features
@@ -30,7 +32,7 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 - **Personal ACGN shelf + Bangumi sync**: sign in with your own Bangumi personal access token (DM only); `/冻鳗 想看/在看/看过/搁置/抛弃`, `/冻鳗 评分`, `/冻鳗 短评`, `/冻鳗 进度`, `/冻鳗 书架`, `/冻鳗 统计`; two-way sync with `/冻鳗 同步`. Multiple AstrBot users each keep separate tokens/shelves.
 - **Discovery**: `/冻鳗 对比` (Bangumi × AniList scores), `/冻鳗 本季` (AniList seasonal chart), `/冻鳗 推荐` (AniList recommendations), `/冻鳗 随机` (random pick from Bangumi top pool).
 - **Screenshot search**: `/冻鳗 以图搜番` with a screenshot in the same message (trace.moe; free quota ≈100/24h per IP).
-- **Per-session daily new-anime push**: each chat independently configures `/冻鳗 订阅 开启 [HH:MM]` / `关闭` / `HH:MM`; at the scheduled time the bot sends **today's Bangumi airing anime** as **one image** (covers + titles, up to 24; no personal shelf data); `/冻鳗 今日新番` triggers it manually right now. `context.send_message` is required (not supported on `qq_official`).
+- **Per-session daily Japanese-anime push**: each chat independently configures switch & time via `/冻鳗 订阅 ...` or the **WebUI Subscriptions tab**; at the scheduled time the bot sends **today's Japanese anime only** (filtered) as **one image** (covers + titles, up to 24; no personal shelf data); `/冻鳗 今日新番` triggers it manually right now. `context.send_message` is required (not supported on `qq_official`).
 - **Guess-the-anime quiz**: `/冻鳗 猜番` → cover + 4 options; answer with `/冻鳗 猜 A-D`, use `提示 / 跳过 / 结束`.
 - **Provider registry**: unified capability/status registry for all four sources + separate `anilist`, `trace_moe`, `subscriptions` config groups.
 - **Bangumi category shortcuts**: `/冻鳗 动画 <kw>` (anime), `/冻鳗 书籍 <kw>` (books), `/冻鳗 游戏 <kw>` (games),
@@ -40,7 +42,7 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 - **Commands**: `/冻鳗` (alias `/acgn`) with search, candidate selection, subject details, episodes,
   characters, related works, daily calendar, person profiles, and person/character works.
 - **Image cards**: 6 dedicated HTML templates — subject detail, Moegirlpedia article, candidate options,
-  list card, quiz card, today's-new-anime grid — with covers/images, grades, tags, episodes, cast, **staff credits**, and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
+  list card, quiz card, today's-Japanese-anime grid — with covers/images, grades, tags, episodes, cast, **staff credits**, and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
 - **Works lists**: `/冻鳗 作品 <personID> [N]` for a person's works (with staff roles such as 补间动画/OP・ED 分镜);
   `/冻鳗 作品 角色 <characterID> [N]` for a character's appearances (主角/配角). The `bangumi_person` LLM tool includes top 12 works.
 - **Facts in text & LLM**: Moegirlpedia text replies and the `moegirl_article` tool now include `【基本信息】` and data-panel fields
@@ -53,7 +55,7 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
   automatic title fallback (full/half-width brackets, base title) and candidate suggestions.
 - **Per-session preferences**: `/冻鳗 偏好 [图片卡片|自动|纯文本|默认]` persists the output format via
   AstrBot `context.storage`.
-- **WebUI console**: a full plugin-page console — **all 29 config fields editable online with hot-apply**, **multi-user Bangumi login management** (bind/update, logout, clear shelf, sync; tokens are never returned), four-source overview, extension stats and a 4-source connectivity test; redesigned glass UI with dark theme and responsive layout.
+- **WebUI console**: a full plugin-page console — **all 29 config fields editable online with hot-apply**, **per-session subscription management** (switch / push time / add / remove), **multi-user Bangumi login management** (bind/update, logout, clear shelf, sync; tokens are never returned), four-source overview, extension stats and a 4-source connectivity test; redesigned glass UI with dark theme and responsive layout.
 - **i18n**: English metadata/config text and English help/status replies; Chinese by default.
 
 ## Installation
@@ -136,10 +138,10 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃 [ID\|name]` | Add to shelf with status |
 | `/冻鳗 评分 …` / `/冻鳗 短评 …` / `/冻鳗 进度 …` | Rate / comment / episode progress (syncs to Bangumi) |
 | `/冻鳗 书架 [status]` / `/冻鳗 统计` / `/冻鳗 同步` | Shelf list / stats / two-way sync |
-| `/冻鳗 订阅` | Show this session's daily new-anime push status (enabled / time / last sent) |
+| `/冻鳗 订阅` | Show this session's daily Japanese-anime push status (also configurable in the WebUI Subscriptions tab) |
 | `/冻鳗 订阅 开启 [HH:MM]` / `/冻鳗 订阅 HH:MM` / `/冻鳗 订阅 时间 HH:MM` | Enable / set time **for this session only** |
 | `/冻鳗 订阅 关闭` | Disable this session's push (time is kept; `开启` reuses it) |
-| `/冻鳗 今日新番` | **Manually trigger today's new-anime image now** (no subscription needed; in an enabled subscribed session it marks today as delivered to avoid a duplicate scheduled push) |
+| `/冻鳗 今日新番` | **Manually trigger today's Japanese-anime image now** (Japanese only; no subscription needed; in an enabled subscribed session it marks today as delivered to avoid a duplicate scheduled push) |
 | `/冻鳗 指南` | Guide (aliases 用法 / 说明书 / `guide`) |
 
 ## Personal shelf & Bangumi account
@@ -150,30 +152,41 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 4. Local shelf edits push immediately to Bangumi; `/冻鳗 同步` pulls remote updates first, then pushes local dirty entries (local wins on conflict). Remote collection deletions are only mirrored when the remote list is complete (up to 500 entries are fetched; above that deletion detection is skipped). Progress for anime/live-action is pushed through Bangumi's episode-collection API; books use `ep_status`. Bangumi v0 has no uncollect endpoint, so removal is done on the website then `/冻鳗 同步`.
 5. Tokens are stored only in plugin `context.storage`; they are never logged, shown by `/冻鳗 账号`, or returned by the dashboard (only aggregate counts are shown).
 
-> Subscriptions are per session and independent; see the next section for the v1.4.2 daily new-anime push details.
+> Subscriptions are per session and independent; see the next sections for the daily Japanese-anime push details and WebUI Subscriptions tab.
 
-## Daily new-anime push (v1.4.2)
+## Daily new-anime push (v1.4.2; Japanese only since v1.4.3)
 
-![Today's new-anime card (real Bangumi calendar, 12 titles)](docs/screenshots/digest-card.jpg)
+![Today's Japanese-anime card (real Bangumi calendar, 7 Japanese titles)](docs/screenshots/digest-card.jpg)
 
 - **Per-session settings**: each conversation (group / private chat) stores its own `enabled` flag and `time`:
   - `/冻鳗 订阅` → show whether this session is enabled, its time and last delivery;
   - `/冻鳗 订阅 HH:MM` → set time & enable; `/冻鳗 订阅 开启 [HH:MM]` → enable (optionally change time);
   - `/冻鳗 订阅 时间 HH:MM` → change time & enable; `/冻鳗 订阅 关闭` → disable **this session only** and keep the time;
   - re-enabling after a close reuses the stored time; other sessions are never affected.
-- **Content = today's new anime only**: selects today's entries from Bangumi's on-air calendar and renders **titles + covers into a single image** (`card_digest.html`: 4-column cover grid, up to 24 titles, rating + start date, overflow note). Personal "watching" entries and nicknames are no longer mixed in.
-- **`/冻鳗 今日新番`** works in any session: it immediately sends the same today's-new-anime image (falls back to text under `纯文本` preference or when rendering fails). It does not require a subscription; in a non-subscribed session it is a pure on-demand view, while in an enabled subscribed session it marks today as delivered so the scheduled push will not repeat (enabled/time are unchanged).
+- **Content = today's Japanese anime only** (filter added in v1.4.3): selects today's entries from Bangumi's on-air calendar, filters out non-Japanese titles, and renders **titles + covers into a single image** (`card_digest.html`: 4-column cover grid, up to 24 titles, rating + start date, overflow note). Personal "watching" entries and nicknames are no longer mixed in.
+- **`/冻鳗 今日新番`** works in any session: it immediately sends the same today's-new-anime image (falls back to text under `纯文本` preference or when rendering fails). It does not require a subscription and only contains Japanese anime; in a non-subscribed session it is a pure on-demand view, while in an enabled subscribed session it marks today as delivered so the scheduled push will not repeat (enabled/time are unchanged).
 - **Background push**: on a real AstrBot host with `cron_manager`, due subscriptions are checked every 30 s; all due sessions in the same tick share one calendar fetch + one render. The image is sent via `context.send_message` (text fallback on failure). `qq_official` does not support proactive messages; missed pushes are caught up after restart. Server-local time.
 - **Global config** `subscriptions.enable` / `subscriptions.default_time` still exists (editable in the WebUI config tab); `default_time` is only the default for newly enabled sessions.
 
+## Japanese-only filter & WebUI subscription management (v1.4.3)
+
+- **Japanese anime only**: for every entry in today's Bangumi on-air calendar the plugin reads the subject detail and classifies origin by `meta_tags` → `tags` → infobox country/region fields → Japanese kana / Japanese TV stations / `.jp` official site evidence. Chinese/domestic, US/EU, Korean, French etc. titles are excluded; co-productions carrying a non-Japanese country tag are treated as non-Japanese; entries with no evidence are conservatively excluded (kana in the title is only a fallback when detail fetch fails).
+- Verified on 2026-12-24 (Thursday): **12 on-air titles → 7 Japanese anime kept**; 4 Chinese + 1 US title filtered. Detail requests reuse the HTTP cache; each tick filters, downloads covers and renders once for all due sessions.
+- The digest card title/tagline now say 「今日更新的日漫 / 仅日漫」; the text fallback and `/冻鳗 今日新番` also contain Japanese anime only. Other commands such as `/冻鳗 放送` still show the full calendar.
+- **WebUI → Subscriptions tab (4th tab)**: lists **all** per-session subscriptions including disabled ones — group/private label, raw `unified_msg_origin`, owner, last delivery, updated time, switch and push time. Toggle the **switch** and edit **time** (`HH:MM`) per row, then **Save**; only that session changes and counts refresh immediately.
+- **Add session subscription**: provide `unified_msg_origin` (e.g. `aiocqhttp:GroupMessage:123456789`), push time and initial switch; optional `scope` (auto-derived for groups as `group:platform:group_id`, keep private origin as-is; fill manually if AstrBot session isolation changes the scope). **Remove** deletes the whole record with confirmation; to pause only, switch off and Save (time is kept).
+- If the global `subscriptions.enable` is off, the tab shows a warning: per-session settings still save but nothing is pushed until the global switch is enabled in Config.
+- Two-way consistent with chat commands: changes in the WebUI are immediately visible to `/冻鳗 订阅`, and subscriptions created in chat appear in the Subscriptions tab.
+
 ## WebUI console
 
-AstrBot's plugin page hosts a three-tab console (`views/dashboard/`): **Overview**, **Config**, **User accounts**.
+AstrBot's plugin page hosts a four-tab console (`views/dashboard/`): **Overview**, **Config**, **Subscriptions**, **User accounts**.
 
-- **Overview**: six stat cards, four data sources with capability chips and inline probe results, extension features, runtime config summary, session info and the 9 LLM tools.
+- **Overview**: six stat cards (sources / signed-in users / shelf entries / new-anime subscriptions / sessions / LLM tools), four data sources with capability chips and inline probe results, extension features, runtime config summary, session info and the 9 LLM tools.
 - **Config**: the form is generated dynamically from `config.schema.json` and covers **all 29 fields** (master switch + `network` / `bangumi` / `moegirl` / `anilist` / `trace_moe` / `subscriptions` / `reply`). Bool → switch, int → slider + number, options → select with subtitles, secret → password + configured state. Unsaved changes are highlighted; reset restores loaded values; save validates server-side (types, options, clamps), applies immediately and rolls back on failure. The secret `bangumi.access_token` is never echoed: leave blank to keep it, type a new value to replace, or tick "clear saved value" to clear it.
 - **User accounts**: lists every signed-in AstrBot user with nickname / @username / UID / user key (`platform:sender_id`) / login time / last sync / shelf & dirty counts — never the access token. Admins can bind or update a user's Bangumi personal token (validated via `/v0/me` and synced immediately), trigger a sync, log the user out (keeps local shelf) or clear the local shelf (does not touch Bangumi's website). Token inputs are cleared after submit and never appear in responses or logs.
-- **Routes**: `/{plugin}/status` (GET), `/check` (POST), `/config` (GET/POST), `/accounts` (GET), `/accounts/action` (POST: `bind` / `logout` / `clear_shelf` / `sync`). All are behind AstrBot Dashboard authentication; older AstrBot without plugin web APIs skips registration silently.
+- **Subscriptions**: per-session daily Japanese-anime push management — list all records (including disabled), switch on/off, edit push time and save, add by `unified_msg_origin` (+ optional `scope`), remove with confirmation; stats show enabled / disabled / total / default time and a warning appears when the global switch is off.
+- **Routes**: `/{plugin}/status` (GET), `/check` (POST), `/config` (GET/POST), `/accounts` (GET), `/accounts/action` (POST: `bind` / `logout` / `clear_shelf` / `sync`), `/subscriptions` (GET), `/subscriptions/action` (POST: `save` / `delete`). All are behind AstrBot Dashboard authentication; older AstrBot without plugin web APIs skips registration silently.
 
 ## LLM tools
 
@@ -196,9 +209,12 @@ AstrBot's plugin page hosts a three-tab console (`views/dashboard/`): **Overview
 - **Login token invalid / expired** → create a fresh token at https://next.bgm.tv/demo/access-token and send it in DM again.
 - **WebUI config / account management** → open the plugin page console. Only AstrBot 4.30+ supports plugin web APIs; older hosts fall back to chat commands + AstrBot's native plugin config page. Secrets are write-only in the console; blank means keep.
 - **Token field shows blank in WebUI** → intended: secrets are never echoed. It shows 已配置/未设置; tick “清除已保存值” to clear, or type a new token to replace.
-- **Daily new-anime push not received** → run `/冻鳗 订阅` in that exact chat to confirm it is enabled and the time has passed (server-local); subscriptions are per session; check platform support for proactive messages (`qq_official` is unsupported) and the `[冻鳗] 发送今日新番失败` log; use `/冻鳗 今日新番` to verify data/rendering immediately.
+- **Daily new-anime push not received** → check `/冻鳗 订阅` in that exact chat or the **WebUI → Subscriptions** tab (enabled? time reached? server-local); subscriptions are per session; check platform support for proactive messages (`qq_official` is unsupported) and the `[冻鳗] 发送今日新番失败` log; use `/冻鳗 今日新番` to verify data/rendering immediately.
 - **Want to stop pushes for one group only** → `/冻鳗 订阅 关闭` in that group keeps its time and affects only that group; `/冻鳗 订阅 开启` re-enables it later.
-- **Today's image has no personal watching list** → intended since v1.4.2: the push contains today's Bangumi on-air anime only (covers + names, max 24); use `/冻鳗 书架` or `/冻鳗 放送` for personal lists.
+- **Today's image has no personal watching list** → intended since v1.4.2: the push contains today's Bangumi on-air Japanese anime only (covers + names, max 24); use `/冻鳗 书架` or `/冻鳗 放送` for personal lists.
+- **Why only Japanese anime in the daily push / where did Chinese or Western titles go?** → since v1.4.3 the digest keeps Japanese anime only via Bangumi `meta_tags` / `tags` / country metadata plus kana / Japanese-station / `.jp` evidence; domestic, US/EU, Korean, French titles and co-productions tagged with other countries are filtered, and entries without evidence are conservatively excluded. Use `/冻鳗 放送` for the full calendar.
+- **How to enable/change a group's subscription in the WebUI** → open Console → Subscriptions: toggle the switch and edit time per row, then Save; or use “Add session subscription” with `unified_msg_origin` (`platform:GroupMessage:<group_id>` for groups, `platform:FriendMessage:<user_id>` for private chats) and time; scope can be left blank to auto-derive. “Remove” deletes the whole record (confirm); use the switch to pause only.
+- **Where do I get a session's unified_msg_origin?** → have the user send `/冻鳗 订阅 开启 08:30` in that chat; it then appears in the WebUI Subscriptions tab with its raw origin, ready to edit or copy.
 - **Today's new-anime arrives as text only** → check `render_mode`, AstrBot T2I remote strategy and `templates/card_digest.html`; text fallback still lists all titles/ratings/dates.
 - **trace.moe no match / quota** → use a clear cropped screenshot in the same message; free anonymous quota ≈100/24h per IP; no match also happens for non-anime images.
 - **AniList comparison unmatched** → AniList search is weak for Chinese titles; try the original/romaji title or specify a Bangumi ID.
@@ -220,11 +236,11 @@ python tests/test_market_compliance.py
 python tests/verify_live.py --proxy http://127.0.0.1:7890
 
 # CI-only checks
-python tests/test_dashboard_e2e.py   # Playwright console E2E: overview/config/accounts/errors (83 checks)
+python tests/test_dashboard_e2e.py   # Playwright console E2E: overview/config/subscriptions/accounts/errors (103 checks)
 python tests/test_real_host.py       # real AstrBot 4.30.5 host smoke (44 commands, 9 tools)
 ```
 
-Current offline suite: **960 checks**; plus 35 live checks, 83 dashboard browser checks and 56 real-host checks.
+Current offline suite: **1014 checks**; plus 35 live checks, 103 dashboard browser checks and 56 real-host checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guidelines.
 
 - The plugin follows the [AstrBot plugin docs](https://docs.astrbot.app/dev/star/plugin-new.html) and

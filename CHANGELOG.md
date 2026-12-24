@@ -2,6 +2,27 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.3] - 2026-12-24
+
+### 新增 / 优化
+
+- **新番日报仅保留日漫**：
+  - `core/digest.py` 新增 `classify_anime_origin` / `is_japanese_anime` / `filter_japanese_items`：按 Bangumi 详情 `meta_tags`（最可靠）→ `tags` → infobox 国家/地区 → 日文假名 / 日本电视台 / `.jp` 官网证据判定日漫；
+  - 国产/国漫/中国、欧美/美漫/美国、韩国、法国等非日漫排除；带外国国家标签的中外合拍条目按「仅日漫」排除；无证据条目保守排除（仅标题假名作为详情缺失回退）；
+  - `get_calendar` 条目新增 `name_original`；`build_digest_payload` 在挑选当日条目后、下载封面前完成日漫筛选；同一轮多个到期会话只筛选/渲染一次；
+  - 卡片标题改为「今日更新的日漫」+「仅日漫」标签；文本降级、定时推送、`/冻鳗 今日新番` 均只含日漫；`/冻鳗 放送` 等其他命令保持完整放送表；
+  - 真实数据实测（2026-12-24 周四）：当日 12 部 → **仅保留 7 部日漫**（国产 4 部 + 美国 1 部被过滤）。
+- **WebUI 新增「订阅」标签页：逐会话配置开关与推送时间**：
+  - 列出全部订阅（含已关闭记录）：群聊/私聊标签、原始 `unified_msg_origin`、关联用户、上次推送、更新时间、状态开关、推送时间；
+  - 每行可切换开关、修改 `HH:MM` 后「保存」；只影响该会话并立即刷新订阅计数；「添加会话订阅」支持填写 `unified_msg_origin` + 时间 + 初始开关 + 可选 `scope`（自动推导 `group:平台:群号`）；「移除」带确认（仅暂停请用开关）；
+  - 顶部统计：已开启 / 已关闭 / 全部记录 / 默认时间；全局 `subscriptions.enable` 关闭时显示警告；与 `/冻鳗 订阅` 指令双向一致；
+  - `core/console.py` 新增 `derive_scope_from_session` / `subscription_summary` / `list_subscriptions` / `save_subscription` / `delete_subscription`；`webui.py` 新增 `GET /{插件名}/subscriptions` 与 `POST /{插件名}/subscriptions/action`（`save` / `delete`）；WebUI 由三标签页升级为四标签页（总览 / 配置 / 订阅 / 用户账号）。
+- 帮助文本、README/README_EN、CONTRIBUTING、metadata、i18n 更新；重拍 WebUI 截图并新增 `console-subscriptions.jpg` / `console-subscription-add.jpg`；`digest-card.jpg` 换为仅日漫 7 部真实预览；新增 `test_webui_console.py` 37 项订阅测试、E2E +20 项、v14 +17 项。
+
+### 验证
+
+- 离线测试 **1014 项**全过（v14 184、cards 155、smoke 199、console 130 等）；Dashboard E2E **103 项**；真实 AstrBot 4.30.5 宿主测试 **56 项**（45 个指令、7 条 Web API 路由）；ruff / 严格合规 78 项通过。
+
 ## [1.4.2] - 2026-12-24
 
 ### 新增 / 优化

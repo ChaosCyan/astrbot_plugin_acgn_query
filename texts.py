@@ -61,12 +61,12 @@ Bangumi 个人账号 / 书架（与 Bangumi 双向同步）：
 /冻鳗 书架 [状态]            查看书架（想看/在看/看过/搁置/抛弃）
 /冻鳗 统计                   收藏统计
 /冻鳗 同步                   与 Bangumi 账号双向同步
-/冻鳗 订阅 开启|关闭|HH:MM   本会话每日新番推送（逐会话独立开关与时间）
-/冻鳗 今日新番                 手动立即查看今日新番（名称+封面，一张图）
+/冻鳗 订阅 开启|关闭|HH:MM   本会话每日日漫推送（逐会话独立开关与时间）
+/冻鳗 今日新番                 手动立即查看今日日漫新番（仅日漫，名称+封面一张图）
 
 ────── 其他 ──────
 /冻鳗 状态                   运行状态、数据源与工具注册情况
-（WebUI 控制台：AstrBot 插件页 →「控制台」可编辑全部配置、管理用户登录信息）
+（WebUI 控制台：AstrBot 插件页 →「控制台」可编辑全部配置、管理用户登录信息与逐会话订阅）
 /冻鳗 偏好 [图片卡片|自动|纯文本|默认]  设置当前会话的输出形式（持久化）
 /冻鳗 重载                   重新读取配置（仅管理员）
 /冻鳗 指南                   显示本说明（别名 用法 / 说明书 / guide）
@@ -137,12 +137,12 @@ Moegirlpedia (narrative content)
 /acgn shelf [status]         View personal shelf
 /acgn stats                  Shelf stats
 /acgn sync                   Two-way sync with your Bangumi account
-/acgn subscribe 开启|关闭|HH:MM  Per-session daily new-anime push (own on/off & time)
-/acgn 今日新番                Manually get today's new anime (covers + titles, one image)
+/acgn subscribe 开启|关闭|HH:MM  Per-session daily Japanese-anime push (own on/off & time)
+/acgn 今日新番                Manually get today's Japanese anime (covers + titles, one image)
 
 ────── Other ──────
 /acgn status                  Runtime status, data sources, registered tools
-(WebUI console: AstrBot plugin page → Console edits all config and manages user logins)
+(WebUI console: AstrBot plugin page → Console edits all config, manages user logins and per-session subscriptions)
 /acgn pref [mode]             Per-session output format: 图片卡片 / 自动 / 纯文本 / 默认
 /acgn reload                  Reload config (admin only)
 /acgn guide                   Show this guide

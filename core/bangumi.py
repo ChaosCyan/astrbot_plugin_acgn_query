@@ -666,6 +666,7 @@ class BangumiClient:
                     {
                         "id": item.get("id"),
                         "name": pick(item, "name_cn", "name", default=""),
+                        "name_original": to_text(item.get("name")),
                         "air_date": to_text(item.get("air_date")),
                         "rating": format_rating(item.get("rating")),
                         "image": pick(
