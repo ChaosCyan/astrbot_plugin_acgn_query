@@ -532,7 +532,6 @@ class CommandsMixin:
 
     async def _impl_cmd_select(self, event: AstrMessageEvent, index: str = ""):
         """从候选清单中选择条目并查看详情，如 /冻鳗 选择 1"""
-        event.stop_event()
         state = self._state(event)
         if state is None or not state.items:
             yield event.plain_result("还没有候选清单。请先搜索，例如  /冻鳗 搜索 命运石之门")

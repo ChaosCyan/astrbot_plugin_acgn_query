@@ -5,7 +5,7 @@
 **An ACGN companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.9-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.10-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -154,6 +154,7 @@ Full tool list, routing table and examples: **[docs/COMMANDS.md](docs/COMMANDS.m
 | Login / token invalid or expired | Regenerate on the official token page; send `/登录` by DM; never paste tokens in groups |
 | Collections not updated / cap | Remote-first, fresh fetch; 3000-entry cap with a note; `/同步` force-refreshes; no uncollect endpoint; group chats show public entries only |
 | WebUI won't open / save error | Needs AstrBot 4.30+; old hosts use chat commands + native config page; upgrade and reload, then check `[冻鳗]` logs |
+| `/选择 N` shows only the detail card / quiz answer misses the detail card | v1.4.10 fixes early `event.stop_event()` truncating multi-yield/post-yield work in AstrBot; after upgrading, `/选择` auto-continue, `/今日新番` last_date and quiz-answer details work again |
 | Later candidates have no cover / `/想看 2` gives 404 | Since v1.4.9 candidate covers default to 10 (legacy default 4 migrated once, max 20); after a candidate list use `/选择 2` or directly `/想看 2`, `/评分 2 9`, `/进度 2 2` by candidate index |
 | Screenshot search empty / quota | Attach a clear screenshot or quote an image message; ≈100/24h per IP; non-anime images may return nothing |
 
@@ -162,7 +163,7 @@ Full FAQ (accounts, collections, subscriptions, WebUI, cards, gateway, upgrade/m
 ## Development, tests & contributing
 
 - CI: `ruff` + Python 3.10/3.12 offline tests + market compliance + Dashboard E2E + real AstrBot 4.30.5 host.
-- v1.4.9 snapshot: **1251** offline checks; **168** Dashboard E2E checks; **71** real AstrBot 4.30.5 host checks; `ruff` clean.
+- v1.4.10 snapshot: **1258** offline checks; **168** Dashboard E2E checks; **71** real AstrBot 4.30.5 host checks; `ruff` clean.
 - Dev setup, test commands, architecture and the full directory tree: **[CONTRIBUTING.md](CONTRIBUTING.md)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Credits & data sources

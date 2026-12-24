@@ -1,6 +1,6 @@
 # WebUI 控制台
 
-> 适用于 **v1.4.9** · 需要 **AstrBot ≥4.30** 的插件 Web API / Plugin Page；旧版 AstrBot 仍可用聊天指令 + 原生插件配置页。
+> 适用于 **v1.4.10** · 需要 **AstrBot ≥4.30** 的插件 Web API / Plugin Page；旧版 AstrBot 仍可用聊天指令 + 原生插件配置页。
 > 入口：AstrBot 插件页 →「我是冻鳗糕手」。外观：侧栏 + 四页签、暗色主题、响应式（320/390 宽可用）。
 
 ## 四个页签

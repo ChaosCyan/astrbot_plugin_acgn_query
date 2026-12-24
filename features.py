@@ -396,7 +396,6 @@ class FeatureCommandsMixin:
 
     async def _impl_cmd_compare(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """多站评分对比：Bangumi × AniList。"""
-        event.stop_event()
         if self.anilist is None:
             yield event.plain_result("AniList 扩展已在插件配置中关闭。")
             return
@@ -567,7 +566,6 @@ class FeatureCommandsMixin:
 
     async def _impl_cmd_recommend(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """基于 AniList 的相似作品推荐。"""
-        event.stop_event()
         if self.anilist is None:
             yield event.plain_result("AniList 扩展已在插件配置中关闭。")
             return
@@ -1160,7 +1158,6 @@ class FeatureCommandsMixin:
         status: int = 1,
     ):
         """直接写入 Bangumi 收藏状态（想看/在看/看过/搁置/抛弃）。"""
-        event.stop_event()
         label = STATUS_NAMES.get(status, "想看")
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
@@ -1199,7 +1196,6 @@ class FeatureCommandsMixin:
 
     async def _impl_cmd_rate(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """直接写入 Bangumi 评分：/冻鳗 评分 9 或 /冻鳗 评分 <ID|名称> 9。"""
-        event.stop_event()
         usage = "用法：/冻鳗 评分 <0-10>（使用当前选择）或 /冻鳗 评分 <ID|名称> <0-10>"
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
@@ -1249,7 +1245,6 @@ class FeatureCommandsMixin:
 
     async def _impl_cmd_comment(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """直接写入 Bangumi 短评：/冻鳗 短评 <文本> 或 /冻鳗 短评 <ID> <文本>。"""
-        event.stop_event()
         usage = "用法：/冻鳗 短评 <短评内容>（使用当前选择）或 /冻鳗 短评 <ID> <短评内容>"
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
@@ -1297,7 +1292,6 @@ class FeatureCommandsMixin:
 
     async def _impl_cmd_progress(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """直接写入 Bangumi 观看进度：/冻鳗 进度 <集数> 或 /冻鳗 进度 <ID|名称> <集数>。"""
-        event.stop_event()
         usage = "用法：/冻鳗 进度 <集数>（使用当前选择）或 /冻鳗 进度 <ID|名称> <集数>"
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
@@ -1680,7 +1674,6 @@ class FeatureCommandsMixin:
 
     async def _impl_cmd_today_locked(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """手动立即查看/推送今日新番（名称 + 封面，一张图片）。"""
-        event.stop_event()
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
@@ -1862,7 +1855,6 @@ class FeatureCommandsMixin:
     # ================================================================ 猜番
     async def _impl_cmd_quiz(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """群聊猜番：/冻鳗 猜番 开始，/冻鳗 猜 A-D 或 猜A-D 作答，/冻鳗 猜 提示/跳过/结束。"""
-        event.stop_event()
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return

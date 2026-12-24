@@ -5,7 +5,7 @@
 **AstrBot 的 ACGN 综合助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.9-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.10-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -155,6 +155,7 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 | 登录 / 令牌无效或过期 | 到官方令牌页重新生成，**私聊** `/登录`；不要贴群；令牌不回显 |
 | 收藏没更新 / 上限 | 远端为准，每次实时拉取；上限 3000 并提示；`/同步` 强制刷新；无取消收藏接口；群聊只显示公开收藏 |
 | WebUI 打不开 / 保存报错 | 需 AstrBot 4.30+；旧版用聊天指令 + 原生配置页；确认已升级并重载，仍失败看 `[冻鳗]` 日志 |
+| `/选择 N` 只出详情、没写入 / 猜番答对没详情图 | v1.4.10 修复 AstrBot 调度器提前 stop_event 截断多结果/后置处理；升级重载后 `/选择` 自动续写、`/今日新番` 记已推送、猜番答对详情恢复正常 |
 | 候选卡后几项没封面 / `/想看 2` 报 404 | v1.4.9 起候选封面默认 10 张（旧默认 4 自动迁移一次，最多 20）；候选列表后可用 `/选择 2` 或直接 `/想看 2`、`/评分 2 9`、`/进度 2 2` 按序号操作 |
 | 以图搜番无结果 / 配额 | 同条消息附图或引用含图消息；截图清晰；约 100 次/24h/IP；真人/非动画截图可能无结果 |
 
@@ -163,7 +164,7 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 ## 开发、测试与贡献
 
 - CI：`ruff` + Python 3.10/3.12 离线测试 + 合规自检 + Dashboard E2E + 真实 AstrBot 4.30.5 宿主。
-- v1.4.9 快照：离线 **1251** 项；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **71** 项；`ruff` 检查通过。
+- v1.4.10 快照：离线 **1258** 项；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **71** 项；`ruff` 检查通过。
 - 开发环境、测试命令、架构与完整目录树 → **[CONTRIBUTING.md](CONTRIBUTING.md)**；历史设计审计 → [docs/OPTIMIZATION_AUDIT.md](docs/OPTIMIZATION_AUDIT.md)；版本记录 → [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与数据来源

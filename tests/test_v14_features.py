@@ -69,6 +69,20 @@ async def _collect(agen):
     return [item async for item in agen]
 
 
+async def _collect_pipeline(agen, event):
+    """模拟 AstrBot 调度器：handler yield 后若 event 已 stop，就不再继续消费生成器。
+
+    真实 4.30.5 的 PipelineScheduler 在 ``event.is_stopped()`` 时会 break/return，
+    提前 stop_event 的“多次 yield / yield 后置处理”会被截断；离线 _collect 不会暴露该问题。
+    """
+    delivered = []
+    async for item in agen:
+        delivered.append(item)
+        if event.is_stopped():
+            break
+    return delivered
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -145,6 +159,7 @@ class VEvent:
         )
         self.outputs: list[str] = []
         self.images: list[str] = []
+        self.stopped = False
 
     def get_platform_name(self):
         return "aiocqhttp"
@@ -173,7 +188,10 @@ class VEvent:
         return str(path)
 
     def stop_event(self):
-        pass
+        self.stopped = True
+
+    def is_stopped(self):
+        return self.stopped
 
     def get_messages(self):
         return self.messages
@@ -2591,6 +2609,130 @@ def test_write_candidate_index_and_cover_defaults() -> None:
     check("未显式配置时 cover_limit 默认 10", plugin4._summary.get("cover_limit") == 10)
 
 
+def test_real_pipeline_multi_yield() -> None:
+    print("\n[2m] AstrBot 调度器 stop_event 语义：多 yield / yield 后置写入不被截断")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    digest_mod = importlib.import_module(f"{PACKAGE}.core.digest")
+
+    class MultiBgm(FakeBgm):
+        async def search(self, keyword, **kwargs):
+            self.search_calls.append(keyword)
+            return [
+                copy.deepcopy(self._brief(50001)),
+                copy.deepcopy(self._brief(60001)),
+                copy.deepcopy(self._brief(60002)),
+            ]
+
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm = MultiBgm()
+    plugin.bangumi = bgm
+    plugin._summary["render_mode"] = "图片卡片"
+    run(
+        plugin.userdata.save_account(
+            "aiocqhttp:u1",
+            {
+                "access_token": "valid-token",
+                "username": "tester",
+                "nickname": "测试员",
+                "user_id": 200,
+            },
+        )
+    )
+
+    async def fake_render(kind, card, **kwargs):
+        return f"E:/fake/{kind}.jpg"
+
+    async def fake_uri(url, **kwargs):
+        return "data:image/jpeg;base64,COVER" if url else ""
+
+    plugin.renderer.render = fake_render
+    plugin.renderer.image_uri = fake_uri
+
+    # 1) 候选卡 + 引导文本 是两个 yield；真实调度器下两者都应送达
+    ev = VEvent(private=True, sender="u1")
+    run(_collect_pipeline(plugin.cmd_want(ev, "魂环"), ev))
+    check(
+        "真实调度器：多候选 /想看 的候选图 + 引导文案都送达",
+        ev.images == ["E:/fake/options.jpg"]
+        and any("自动继续「想看」" in out for out in ev.outputs)
+        and any("已列出候选" in out for out in ev.outputs),
+        f"images={ev.images} outputs={ev.outputs}",
+    )
+    check(
+        "真实调度器：/想看 多候选仍挂起待续操作",
+        (plugin.selection.get_pending(plugin._scope(ev)) or {}).get("action") == "status",
+    )
+
+    # 2) /选择 2：先 yield 详情图，再自动写入并 yield 回执——不能因提前 stop_event 截断
+    sel = VEvent(private=True, sender="u1")
+    run(_collect_pipeline(plugin.cmd_select(sel, "2"), sel))
+    check(
+        "真实调度器：/选择 2 发送详情图后仍继续写入 Bangumi 并回执",
+        sel.images == ["E:/fake/subject.jpg"]
+        and bgm.collections.get(60001, {}).get("type") == 1
+        and any("已自动继续选择前的操作" in out for out in sel.outputs),
+        f"images={sel.images} outputs={sel.outputs} bgm={bgm.collections.get(60001)}",
+    )
+
+    # 3) /今日新番：yield 图卡后还需写 last_date（放在 yield 之后）；不能被截断
+    scope = plugin._scope(sel)
+    store = digest_mod.SubscriptionStore(plugin.context.storage)
+    run(
+        store.save(
+            scope,
+            {
+                "session": sel.unified_msg_origin,
+                "time": "08:30",
+                "enabled": True,
+                "last_date": "",
+                "owner": "aiocqhttp:u1",
+                "updated_at": 100,
+            },
+        )
+    )
+    before_posts = len(bgm.post_calls)
+    today_ev = VEvent(private=True, sender="u1")
+    run(_collect_pipeline(plugin.cmd_today(today_ev, ""), today_ev))
+    rec = run(store.get(scope)) or {}
+    check(
+        "真实调度器：/今日新番 发送图卡后仍写入 last_date",
+        today_ev.images == ["E:/fake/digest.jpg"]
+        and rec.get("last_date") == dt.datetime.now().date().isoformat()
+        and len(bgm.post_calls) == before_posts,
+        f"images={today_ev.images} last_date={rec.get('last_date')}",
+    )
+
+    # 4) 猜番答对：答案文本 + 条目详情图 两个 yield 都应送达
+    quiz_ev = VEvent(private=True, sender="u1")
+    run(_collect_pipeline(plugin.cmd_quiz(quiz_ev, "开始"), quiz_ev))
+    state = plugin._quiz_states.get(plugin._scope(quiz_ev), {})
+    current = state.get("current") or {}
+    check(
+        "真实调度器：猜番开始输出题目图",
+        quiz_ev.images and quiz_ev.images[-1] == "E:/fake/quiz.jpg",
+        str(quiz_ev.images),
+    )
+    imgs_before = len(quiz_ev.images)
+    answer_letter = "ABCD"[current.get("answer_index", 0)]
+    run(_collect_pipeline(plugin.cmd_quiz(quiz_ev, answer_letter), quiz_ev))
+    check(
+        "真实调度器：猜番答对后答案文字 + 详情图都送达",
+        any("答对了" in out for out in quiz_ev.outputs)
+        and len(quiz_ev.images) == imgs_before + 1
+        and quiz_ev.images[-1] == "E:/fake/subject.jpg",
+        f"images={quiz_ev.images} outputs={quiz_ev.outputs[-3:]}",
+    )
+
+    # 5) 普通单 yield 命令仍应提前 stop（不回退到 LLM）
+    status_ev = VEvent(private=True, sender="u1")
+    run(_collect_pipeline(plugin.cmd_status(status_ev), status_ev))
+    check(
+        "单 yield 命令保持 stop_event 语义",
+        status_ev.is_stopped() and bool(status_ev.outputs),
+        f"stopped={status_ev.is_stopped()} outputs={len(status_ev.outputs)}",
+    )
+
+
 def test_profile_unit() -> None:
     print("\n[2b] Bangumi 个人主页：统计（高分 12 / 最近 10 / 上限 3000）+ 文本 + 卡片数据")
     profile_mod = importlib.import_module(f"{PACKAGE}.core.profile")
@@ -3627,6 +3769,7 @@ def main() -> int:
     test_digest_content_failure_and_close_race()
     test_collection_continue_after_select()
     test_write_candidate_index_and_cover_defaults()
+    test_real_pipeline_multi_yield()
     test_webapi_lifecycle_guard()
     test_profile_unit()
     test_commands()
