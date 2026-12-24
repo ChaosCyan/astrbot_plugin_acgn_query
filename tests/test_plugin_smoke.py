@@ -200,6 +200,27 @@ def main() -> int:
         "cmd_proxy",
         "cmd_select",
         "cmd_list",
+        "cmd_compare",
+        "cmd_season",
+        "cmd_recommend",
+        "cmd_random",
+        "cmd_image_search",
+        "cmd_login",
+        "cmd_account",
+        "cmd_logout",
+        "cmd_sync",
+        "cmd_want",
+        "cmd_watching",
+        "cmd_watched",
+        "cmd_onhold",
+        "cmd_dropped",
+        "cmd_rate",
+        "cmd_comment",
+        "cmd_progress",
+        "cmd_shelf",
+        "cmd_stats",
+        "cmd_subscribe",
+        "cmd_quiz",
     ]:
         fn = getattr(plugin, cmd, None)
         is_async = fn is not None and (
@@ -235,6 +256,27 @@ def main() -> int:
         "人物",
         "作品",
         "代理",
+        "对比",
+        "本季",
+        "推荐",
+        "随机",
+        "以图搜番",
+        "登录",
+        "账号",
+        "登出",
+        "同步",
+        "想看",
+        "在看",
+        "看过",
+        "搁置",
+        "抛弃",
+        "评分",
+        "短评",
+        "进度",
+        "书架",
+        "统计",
+        "订阅",
+        "猜番",
     ]:
         check(f"子指令「{name}」已注册", f'@acgn.command("{name}"' in source)
     check("说明指令不再叫 帮助", '@acgn.command("帮助"' not in source)
@@ -268,7 +310,14 @@ def main() -> int:
     check(
         "面板数据含版本", dash.get("version") == main_mod.PLUGIN_VERSION, str(dash.get("version"))
     )
-    check("面板数据含两个数据源", len(dash.get("sources") or []) == 2)
+    check("面板数据含四个数据源", len(dash.get("sources") or []) == 4)
+    check("面板数据含扩展功能", "features" in dash and "shelf" in dash["features"])
+    check(
+        "面板数据源含 AniList/trace.moe",
+        {src.get("id") for src in dash.get("sources") or []}
+        == {"bangumi", "moegirl", "anilist", "trace_moe"},
+        str([src.get("id") for src in dash.get("sources") or []]),
+    )
     check("面板数据含工具列表", "moegirl_search" in dash.get("tools", []))
     check("面板数据含渲染模式", dash.get("render", {}).get("mode") == "图片卡片")
     check("面板数据含网络超时", dash.get("network", {}).get("timeout") == 20)
@@ -293,18 +342,36 @@ def main() -> int:
             self.keywords.append(keyword)
             return [{"id": 1, "title": "ok"}]
 
+    class FakeTraceClient:
+        def __init__(self):
+            self.called = 0
+
+        async def me(self):
+            self.called += 1
+            return {"quota": 100, "quota_used": 5, "priority": 0}
+
     original_bangumi, original_moegirl = plugin.bangumi, plugin.moegirl
+    original_anilist, original_trace = plugin.anilist, plugin.tracemoe
     fake_b, fake_m = FakeSearchClient(), FakeSearchClient()
+    fake_al, fake_trace = FakeSearchClient(), FakeTraceClient()
     plugin.bangumi, plugin.moegirl = fake_b, fake_m
+    plugin.anilist, plugin.tracemoe = fake_al, fake_trace
     try:
         check_resp = asyncio.run(plugin.web_api_check())
         results = check_resp.get("results", {})
-        check("连通性检测返回两个源", set(results) == {"bangumi", "moegirl"}, str(results))
-        check("连通性检测成功", all(r.get("ok") for r in results.values()))
+        check(
+            "连通性检测返回四个源",
+            set(results) == {"bangumi", "moegirl", "anilist", "trace_moe"},
+            str(results),
+        )
+        check("连通性检测成功", all(r.get("ok") for r in results.values()), str(results))
         check("检测调用 Bangumi 搜索", fake_b.keywords and fake_b.keywords[0] == "命运石之门")
         check("检测调用萌百搜索", fake_m.keywords and fake_m.keywords[0] == "御坂美琴")
+        check("检测调用 AniList 搜索", fake_al.keywords and fake_al.keywords[0] == "Steins;Gate")
+        check("检测调用 trace.moe 配额", fake_trace.called == 1)
     finally:
         plugin.bangumi, plugin.moegirl = original_bangumi, original_moegirl
+        plugin.anilist, plugin.tracemoe = original_anilist, original_trace
 
     # 旧版 AstrBot 没有 register_web_api 时不应报错
     class OldContext(FakeContext):

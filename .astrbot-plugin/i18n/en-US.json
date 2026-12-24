@@ -1,8 +1,8 @@
 {
   "metadata": {
-    "display_name": "ACGN Encyclopedia Query",
-    "short_desc": "Query Moegirlpedia & Bangumi via natural language or Chinese commands, with illustrated ACGN cards",
-    "desc": "ACGN encyclopedia lookup for AstrBot. Supports natural-language LLM tool calls and Chinese commands to query Moegirlpedia and Bangumi: character settings, plot and memes from Moegirlpedia; ratings, rankings, episodes, air dates, cast, staff and related works from Bangumi. Command results are rendered as bright ACGN-style illustrated cards (subject detail / Moegirl page / candidates / list) with covers and page images. Multiple matches produce a numbered candidate list. Supports HTTP/SOCKS proxies, title fallbacks and gateway retries. Moegirlpedia is queried anonymously (read-only), no login required."
+    "display_name": "ACGN Master",
+    "short_desc": "ACGN companion: Moegirlpedia × Bangumi × AniList × trace.moe, personal shelf, screenshot search & quiz",
+    "desc": "All-round ACGN companion for AstrBot: natural-language LLM tools and Chinese commands over Moegirlpedia, Bangumi and AniList (ratings, rankings, episodes, air dates, cast, staff, related works, seasonal charts, recommendations). Sign in with your own Bangumi personal token in a private chat to maintain a two-way synced personal shelf: wish/doing/done/on-hold/dropped, ratings, comments, episode progress and stats; multiple users stay isolated. Also includes screenshot search (trace.moe), random pick, guess-the-anime quiz, daily digest subscriptions, five illustrated card templates and a four-source dashboard with feature stats. Supports HTTP/SOCKS proxies, per-host throttling, 429 backoff, title fallbacks and gateway retries. Moegirlpedia/AniList/trace.moe are queried anonymously; tokens are only used for your own Bangumi collections and never logged."
   },
   "config": {
     "enable": {
@@ -75,6 +75,32 @@
       "extract_max_chars": {
         "description": "Content truncation length (characters)",
         "hint": "Moegirlpedia pages are long; by default only the first 1200 characters are kept and a truncation note is shown."
+      }
+    },
+    "anilist": {
+      "description": "AniList extension",
+      "hint": "AniList public GraphQL needs no key; used for multi-source score comparison, seasonal chart and recommendations.",
+      "enable": {
+        "description": "Enable AniList",
+        "hint": "When off, compare/season/recommend commands report disabled; Bangumi and Moegirlpedia are unaffected."
+      }
+    },
+    "trace_moe": {
+      "description": "trace.moe screenshot search",
+      "hint": "Find the anime title/episode/timestamp from a screenshot. Free anonymous quota is about 100 searches per 24h; no key required.",
+      "enable": {
+        "description": "Enable trace.moe screenshot search"
+      }
+    },
+    "subscriptions": {
+      "description": "Subscriptions & daily digest",
+      "hint": "Enable a session with /冻鳗 订阅 HH:MM; the plugin pushes today's airing + personal watchlist via AstrBot proactive messages.",
+      "enable": {
+        "description": "Enable subscriptions / daily digest"
+      },
+      "default_time": {
+        "description": "Default digest time",
+        "hint": "24-hour HH:MM in server local time; override per session with /冻鳗 订阅 HH:MM."
       }
     },
     "reply": {

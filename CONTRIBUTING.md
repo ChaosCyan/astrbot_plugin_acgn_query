@@ -15,6 +15,7 @@ python tests/test_routing.py
 python tests/test_selection.py
 python tests/test_tools_contract.py
 python tests/test_plugin_smoke.py
+python tests/test_v14_features.py
 python tests/test_market_compliance.py
 # 3. 代码风格（CI 同样检查）
 pip install ruff
@@ -42,16 +43,21 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 | 位置 | 说明 |
 |---|---|
 | `main.py` | 插件入口：配置、生命周期、`@acgn.command` **注册壳**（AstrBot 按 handler 的 `__module__` 绑定插件，指令注册函数必须留在 main.py） |
-| `commands.py` | `CommandsMixin`：指令实现体（`_impl_cmd_*`）与搜索/卡片/发送辅助 |
+| `commands.py` | `CommandsMixin`：基础 23 个指令实现体（`_impl_cmd_*`）与搜索/卡片/发送辅助 |
+| `features.py` | `FeatureCommandsMixin`：v1.4 的 AniList/书架/登录/订阅/猜番/以图搜番等 21 个新指令与后台调度 |
 | `prefs.py` | `PrefsMixin`：每会话渲染偏好（`context.storage` 持久化） |
 | `webui.py` | `WebUIMixin`：Dashboard 状态接口与连通性探测；不包含任何密钥 |
 | `texts.py` / `constants.py` | 中英文帮助文本 / 插件元信息常量 |
 | `core/http.py` | 统一 HTTP：代理、超时、并发限制、TTL 缓存、**按 host 限速、429 退避** |
-| `core/bangumi.py` | Bangumi API 客户端与格式化 |
+| `core/bangumi.py` | Bangumi API 客户端、每用户 token、收藏/剧集进度/浏览接口与格式化 |
 | `core/moegirl.py` | 萌百匿名 API 客户端、信息框字段文本化 |
 | `core/wikiinfo.py` | 零依赖 HTMLParser：解析 `.moe-infobox`（含旧版 table）与 `.acml-dataPanel` |
 | `core/cards.py` / `core/render.py` / `templates/` | 卡片数据整形、HTML 渲染与回退 |
 | `core/selection.py` | 候选/已选状态（可序列化，支持 `context.storage` 恢复） |
+| `core/anilist.py` / `core/tracemoe.py` | AniList GraphQL 客户端（搜索/本季/推荐/标题匹配）/ trace.moe 以图搜番 |
+| `core/shelf.py` / `core/digest.py` / `core/quiz.py` | 个人书架与 Bangumi 双向同步 / 订阅与每日简报 / 猜番逻辑 |
+| `core/providers.py` | Provider 注册表：能力矩阵、启停状态、Dashboard 数据源与扩展功能统计 |
+| `core/logging_utils.py` | 失败日志分级（HttpError→warning，未知异常→error+堆栈） |
 | `tools/acgn.py` | 9 个 LLM FunctionTool 及 `ToolContext` |
 | `views/dashboard/` | Dashboard 插件页前端（`AstrBotPluginView` 桥接） |
 
@@ -61,11 +67,13 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 - 新的用户可见错误必须通过 `_log_failure` / `log_failure` 记日志：预期内网络失败用 `warning`，未预期异常用 `error(..., exc_info=True)`。
 - 修改 `config.schema.json` 时同步修改 `_conf_schema.json`（两者必须一致，测试会校验）与 `.astrbot-plugin/i18n/en-US.json`。
 - 卡片字段的截断/上限放在 `core/cards.py` 并用测试锁定；模板只负责展示。
-- 新增指令/工具时同步更新 `texts.py` 帮助文本、`README.md`、`tests/test_routing.py` / `test_tools_contract.py` / `test_plugin_smoke.py`。
+- 新增指令/工具时同步更新 `texts.py` 帮助文本、`README.md`、`tests/test_routing.py` / `test_tools_contract.py` / `test_plugin_smoke.py`；新功能须补 `test_v14_features.py` 或对应测试。
+- 新增数据源时先在 `core/providers.py` 登记 spec/能力，客户端保持独立可测，接入 `main._apply_config` 与配置 schema/i18n。
+- **用户隐私**：Bangumi 个人令牌仅存 `context.storage`（`bangumi:account:v1:{platform}:{sender}`），不得写入日志、回复或 Dashboard；登录指令只在私聊接受。书架键 `shelf:v1:*`，订阅键 `digest:v1:*`；改动数据模型时注意 `version`/迁移与 500 条截断保护。
 
 ## 提交与发布
 
 1. 修改后运行上面全部离线测试、ruff 与 `test_market_compliance.py`。
 2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`README*.md` 的版本徽标与测试计数。
-3. 提交 PR 前请确认 CI（Ruff / Python 3.10+3.12 / Dashboard E2E / Real AstrBot host）全绿。
+3. 提交 PR 前请确认 CI（Ruff / Python 3.10+3.12 离线测试含 v1.4 / 合规 / Dashboard E2E / Real AstrBot host）全绿。
 4. 版本号遵循 SemVer：修复 → patch，新功能 → minor，破坏性变更 → major。

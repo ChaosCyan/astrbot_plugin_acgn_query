@@ -5,7 +5,7 @@ from __future__ import annotations
 from .constants import PLUGIN_VERSION
 
 HELP_TEXT = f"""🎀 我是冻鳗糕手 {PLUGIN_VERSION}
-（ACGN 百科查询：萌娘百科 × Bangumi）
+（ACGN 综合助手：萌娘百科 × Bangumi × AniList × trace.moe）
 
 【指令前缀】/冻鳗（也可用 /acgn）
 各子指令都有中文与英文两种写法，任选其一。
@@ -42,6 +42,27 @@ Bangumi（结构化数据）
 /冻鳗 萌百 [条目名]          条目正文；可加 --章节 <名称> / --简介
                              自动附带人物信息框/资料表字段（本名/声优/萌点等）
 
+────── v1.4 综合体验 ──────
+发现 / 多站：
+/冻鳗 对比 [ID|名称]          Bangumi × AniList 多站评分对比（不带参数用当前选择）
+/冻鳗 本季 [数量]             AniList 本季新番（按热度，默认 10 条）
+/冻鳗 推荐 [ID|名称]          AniList 相似作品推荐
+/冻鳗 随机 [动画|书籍|游戏|音乐|三次元] [--年份 2020]   随机盲盒
+/冻鳗 以图搜番               同一条消息附截图，识别动画/集数/时间点
+/冻鳗 猜番                   猜番：/冻鳗 猜 A-D 作答，猜 提示 / 跳过 / 结束
+
+Bangumi 个人账号 / 书架（与 Bangumi 双向同步）：
+/冻鳗 登录                   查看登录方法（私聊发送 /冻鳗 登录 <个人令牌>）
+/冻鳗 账号 / 登出            查看登录状态 / 退出登录
+/冻鳗 想看|在看|看过|搁置|抛弃 [ID|名称]   加入书架并设置状态（不带参数用当前选择）
+/冻鳗 评分 [ID|名称] <0-10>  评分
+/冻鳗 短评 <文本>            短评（或 /冻鳗 短评 <ID> <文本>）
+/冻鳗 进度 [ID|名称] <集数>  观看进度（动画/三次元按集，书籍按话）
+/冻鳗 书架 [状态]            查看书架（想看/在看/看过/搁置/抛弃）
+/冻鳗 统计                   收藏统计
+/冻鳗 同步                   与 Bangumi 账号双向同步
+/冻鳗 订阅 [HH:MM]           每日 ACGN 简报（/冻鳗 订阅 关闭 退订）
+
 ────── 其他 ──────
 /冻鳗 状态                   运行状态、数据源与工具注册情况
 /冻鳗 偏好 [图片卡片|自动|纯文本|默认]  设置当前会话的输出形式（持久化）
@@ -62,7 +83,7 @@ Bangumi（结构化数据）
 模型会自动调用本插件的工具查询后再回答（不会凭空作答）。"""
 
 HELP_TEXT_EN = f"""🎀 ACGN Master {PLUGIN_VERSION}
-(ACGN encyclopedia: Moegirlpedia × Bangumi)
+(ACGN companion: Moegirlpedia × Bangumi × AniList × trace.moe)
 
 【Prefix】/冻鳗 (alias /acgn)
 Subcommands accept Chinese or English aliases.
@@ -97,6 +118,24 @@ Bangumi (structured data)
 
 Moegirlpedia (narrative content)
 /acgn article [title]         Article body + infobox/data-panel facts; --section <name> / --intro
+
+────── v1.4 Discovery / Personal ──────
+/acgn compare [ID|name]      Bangumi × AniList score comparison (uses current selection if omitted)
+/acgn season [N]             AniList current-season chart (by popularity)
+/acgn recommend [ID|name]    AniList similar-work recommendations
+/acgn random [type] [--year YYYY]   Random pick (动画/书籍/游戏/音乐/三次元)
+/acgn image                  Attach a screenshot in the same message (trace.moe)
+/acgn quiz                   Guess-the-anime game: /acgn 猜 A-D, 提示 / 跳过 / 结束
+/acgn login                  Bangumi personal-token login help (send token in DM only)
+/acgn account / logout       Login status / logout
+/acgn 想看|在看|看过|搁置|抛弃 [ID|name]   Add to shelf with a status (current selection if omitted)
+/acgn rate [ID|name] <0-10>  Rate a work
+/acgn comment <text>         Short comment (or /acgn comment <ID> <text>)
+/acgn progress [ID|name] <N> Episode progress (anime/live-action); books use ep_status
+/acgn shelf [status]         View personal shelf
+/acgn stats                  Shelf stats
+/acgn sync                   Two-way sync with your Bangumi account
+/acgn subscribe [HH:MM]      Daily digest subscription (关闭 to unsubscribe)
 
 ────── Other ──────
 /acgn status                  Runtime status, data sources, registered tools

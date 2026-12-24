@@ -368,6 +368,26 @@ class HttpClient:
         """POST 并返回 JSON。"""
         return await self.request("POST", url, **kwargs)
 
+    async def post_multipart(
+        self,
+        url: str,
+        *,
+        fields: Mapping[str, Any] | None = None,
+        files: Mapping[str, tuple[str, bytes, str]] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """POST multipart/form-data（文件上传，例如 trace.moe 以图搜番）。
+
+        ``files`` 值格式：``(filename, content_bytes, content_type)``。
+        """
+        form = aiohttp.FormData()
+        for key, value in (fields or {}).items():
+            form.add_field(key, str(value))
+        for key, fileinfo in (files or {}).items():
+            filename, content, content_type = fileinfo
+            form.add_field(key, content, filename=filename, content_type=content_type)
+        return await self.request("POST", url, data=form, **kwargs)
+
     async def get_text(self, url: str, **kwargs: Any) -> str:
         """GET 并返回文本。"""
         kwargs["expect_json"] = False

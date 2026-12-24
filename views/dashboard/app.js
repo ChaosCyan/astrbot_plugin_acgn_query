@@ -99,6 +99,32 @@ function renderStatus(data) {
     ["选择状态保留", data.session_ttl + " 秒"],
   ]);
 
+  const features = data.features || {};
+  const shelf = features.shelf || {};
+  const subs = features.subscriptions || {};
+  const quiz = features.quiz || {};
+  setRows($("features"), [
+    [
+      "Bangumi 个人书架",
+      shelf.enabled
+        ? (shelf.accounts || 0) + " 位用户已登录 · " + (shelf.entries || 0) + " 条收藏"
+        : "已关闭",
+    ],
+    [
+      "每日简报订阅",
+      subs.enabled
+        ? (subs.count || 0) + " 个会话 · 默认 " + (subs.default_time || "08:30")
+        : "已关闭",
+    ],
+    ["猜番 / 随机盲盒", quiz.enabled ? "可用" : "已关闭"],
+    ["AniList / trace.moe", (() => {
+      const on = (data.sources || []).filter(
+        (s) => (s.id === "anilist" || s.id === "trace_moe") && s.enabled
+      ).length;
+      return on + " / 2 已启用";
+    })()],
+  ]);
+
   const tools = $("tools");
   tools.replaceChildren();
   for (const name of data.tools || []) {

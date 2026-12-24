@@ -1,11 +1,11 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.3.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
-via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-themed image cards.
+via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-themed image cards — now with a personal Bangumi-synced shelf, AniList discovery, screenshot search, daily digests and mini-games.
 
 > 中文文档见 [README.md](README.md)；本文件是简明的英文说明。
 
@@ -17,15 +17,21 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 
 ## Features
 
-- **Two data sources**: Moegirlpedia (MediaWiki API, anonymous read-only) and Bangumi (v0 API).
+- **Four data sources**: Moegirlpedia (MediaWiki API), Bangumi (v0 API), **AniList** (public GraphQL) and **trace.moe** (screenshot search) — all usable without API keys.
+- **Personal ACGN shelf + Bangumi sync**: sign in with your own Bangumi personal access token (DM only); `/冻鳗 想看/在看/看过/搁置/抛弃`, `/冻鳗 评分`, `/冻鳗 短评`, `/冻鳗 进度`, `/冻鳗 书架`, `/冻鳗 统计`; two-way sync with `/冻鳗 同步`. Multiple AstrBot users each keep separate tokens/shelves.
+- **Discovery**: `/冻鳗 对比` (Bangumi × AniList scores), `/冻鳗 本季` (AniList seasonal chart), `/冻鳗 推荐` (AniList recommendations), `/冻鳗 随机` (random pick from Bangumi top pool).
+- **Screenshot search**: `/冻鳗 以图搜番` with a screenshot in the same message (trace.moe; free quota ≈100/24h per IP).
+- **Daily digest**: `/冻鳗 订阅 HH:MM` pushes today's Bangumi airing + your watching list via `context.send_message` (not supported on `qq_official`).
+- **Guess-the-anime quiz**: `/冻鳗 猜番` → cover + 4 options; answer with `/冻鳗 猜 A-D`, use `提示 / 跳过 / 结束`.
+- **Provider registry**: unified capability/status registry for all four sources + separate `anilist`, `trace_moe`, `subscriptions` config groups.
 - **Bangumi category shortcuts**: `/冻鳗 动画 <kw>` (anime), `/冻鳗 书籍 <kw>` (books), `/冻鳗 游戏 <kw>` (games),
   `/冻鳗 音乐 <kw>` (music), `/冻鳗 三次元 <kw>` (live-action) search within each Bangumi category; `--sort` / `--limit` still work.
 - **Natural language**: 9 LLM function tools; ask "Who is Misaka Mikoto?" / "Steins;Gate rating and cast?"
   and the model queries real data before answering.
 - **Commands**: `/冻鳗` (alias `/acgn`) with search, candidate selection, subject details, episodes,
   characters, related works, daily calendar, person profiles, and person/character works.
-- **Image cards**: 4 dedicated HTML templates — subject detail, Moegirlpedia article, candidate options,
-  list card — with covers/images, grades, tags, episodes, cast, **staff credits**, and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
+- **Image cards**: 5 dedicated HTML templates — subject detail, Moegirlpedia article, candidate options,
+  list card, quiz card — with covers/images, grades, tags, episodes, cast, **staff credits**, and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
 - **Works lists**: `/冻鳗 作品 <personID> [N]` for a person's works (with staff roles such as 补间动画/OP・ED 分镜);
   `/冻鳗 作品 角色 <characterID> [N]` for a character's appearances (主角/配角). The `bangumi_person` LLM tool includes top 12 works.
 - **Facts in text & LLM**: Moegirlpedia text replies and the `moegirl_article` tool now include `【基本信息】` and data-panel fields
@@ -38,8 +44,8 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
   automatic title fallback (full/half-width brackets, base title) and candidate suggestions.
 - **Per-session preferences**: `/冻鳗 偏好 [图片卡片|自动|纯文本|默认]` persists the output format via
   AstrBot `context.storage`.
-- **WebUI dashboard**: a plugin page (status panel) showing data-source status, config summary,
-  registered tools, session count and a connectivity test button.
+- **WebUI dashboard**: a plugin page (status panel) showing four data-source statuses, config summary,
+  registered tools, session count, **shelf/subscription/quiz feature stats**, and a 4-source connectivity test button.
 - **i18n**: English metadata/config text and English help/status replies; Chinese by default.
 
 ## Installation
@@ -87,6 +93,9 @@ Every tool description requires the model to query before answering and never fa
 | `network` | `proxy`, `timeout`, `user_agent`, `bangumi_api_base`, `bangumi_fallback_api_base`, `moegirl_api_base`, `moegirl_fallback_api_base` |
 | `bangumi` | `enable`, `access_token`, `search_limit`, `summary_max_chars`, `retry_times` |
 | `moegirl` | `enable`, `search_limit`, `extract_max_chars` (anonymous public APIs only, no login) |
+| `anilist` | `enable` (public GraphQL, no key) |
+| `trace_moe` | `enable` (anonymous quota ≈100/24h per IP) |
+| `subscriptions` | `enable`, `default_time` (HH:MM server-local; per-session override via `/冻鳗 订阅 HH:MM`) |
 | `reply` | `render_mode` (图片卡片/自动/纯文本), `card_quality`, `card_show_cover`, `search_option_limit`, `search_cover_limit`, `session_ttl`, `show_source_link`, `cache_ttl`, `max_concurrent` |
 
 Full table with defaults and hints: see the Chinese [README.md](README.md#配置) or the WebUI config form.
@@ -111,7 +120,26 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 | `/冻鳗 状态` | Runtime status |
 | `/冻鳗 偏好 [mode]` | Per-session output format (persisted via `context.storage`) |
 | `/冻鳗 重载` | Reload config (admin) |
+| `/冻鳗 对比 [ID\|name]` | Bangumi × AniList score comparison |
+| `/冻鳗 本季 [N]` / `/冻鳗 推荐 [ID\|name]` / `/冻鳗 随机 [type] [--year YYYY]` | Seasonal chart / recommendations / random pick |
+| `/冻鳗 以图搜番` | Screenshot search via trace.moe (attach image in the same message) |
+| `/冻鳗 猜番` / `/冻鳗 猜 A-D` / `猜 提示\|跳过\|结束` | Guess-the-anime quiz |
+| `/冻鳗 登录` / `/冻鳗 账号` / `/冻鳗 登出` | Bangumi token login (DM only) / status / logout |
+| `/冻鳗 想看\|在看\|看过\|搁置\|抛弃 [ID\|name]` | Add to shelf with status |
+| `/冻鳗 评分 …` / `/冻鳗 短评 …` / `/冻鳗 进度 …` | Rate / comment / episode progress (syncs to Bangumi) |
+| `/冻鳗 书架 [status]` / `/冻鳗 统计` / `/冻鳗 同步` | Shelf list / stats / two-way sync |
+| `/冻鳗 订阅 [HH:MM\|关闭]` | Daily digest subscription |
 | `/冻鳗 指南` | Guide (aliases 用法 / 说明书 / `guide`) |
+
+## Personal shelf & Bangumi account
+
+1. Log in at [bgm.tv](https://bgm.tv), create a personal token at the official [access-token page](https://next.bgm.tv/demo/access-token).
+2. **In a private chat with the bot**, send `/冻鳗 登录 <token>`. Group-chat tokens are rejected and never stored; never paste tokens into groups or issues.
+3. The plugin validates the token with `GET /v0/me`, stores `access_token / username / nickname / uid` per AstrBot user (platform + sender id), and pulls your Bangumi collections into the local shelf.
+4. Local shelf edits push immediately to Bangumi; `/冻鳗 同步` pulls remote updates first, then pushes local dirty entries (local wins on conflict). Remote collection deletions are only mirrored when the remote list is complete (up to 500 entries are fetched; above that deletion detection is skipped). Progress for anime/live-action is pushed through Bangumi's episode-collection API; books use `ep_status`. Bangumi v0 has no uncollect endpoint, so removal is done on the website then `/冻鳗 同步`.
+5. Tokens are stored only in plugin `context.storage`; they are never logged, shown by `/冻鳗 账号`, or returned by the dashboard (only aggregate counts are shown).
+
+> Daily digests rely on a background loop that starts only in a real AstrBot host with `cron_manager`; proactive messages use `context.send_message` (not supported by `qq_official`). Time is server-local; missed deliveries are caught up after restart.
 
 ## LLM tools
 
@@ -131,6 +159,10 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 - **HTTP 429** → the HTTP layer throttles per host and retries with backoff (warning in logs); try again later if it persists.
 - **Moegirlpedia infobox fields missing** → only `.moe-infobox` (including legacy `table.moe-infobox`) and `.acml-dataPanel` are parsed;
   unusual templates fall back to plain excerpt without affecting the query.
+- **Login token invalid / expired** → create a fresh token at https://next.bgm.tv/demo/access-token and send it in DM again.
+- **Daily digest not received** → check `/冻鳗 订阅 HH:MM` (server-local time), Platform support for proactive messages (`qq_official` is unsupported), and the `[冻鳗] 发送每日简报失败` log.
+- **trace.moe no match / quota** → use a clear cropped screenshot in the same message; free anonymous quota ≈100/24h per IP; no match also happens for non-anime images.
+- **AniList comparison unmatched** → AniList search is weak for Chinese titles; try the original/romaji title or specify a Bangumi ID.
 
 ## Development & tests
 
@@ -143,15 +175,16 @@ python tests/test_routing.py
 python tests/test_selection.py
 python tests/test_tools_contract.py
 python tests/test_plugin_smoke.py
+python tests/test_v14_features.py
 python tests/test_market_compliance.py
 python tests/verify_live.py --proxy http://127.0.0.1:7890
 
 # CI-only checks
 python tests/test_dashboard_e2e.py   # Playwright dashboard E2E (needs playwright + chromium)
-python tests/test_real_host.py       # real AstrBot 4.30.5 host registry/FunctionTool smoke
+python tests/test_real_host.py       # real AstrBot 4.30.5 host smoke (44 commands, 9 tools)
 ```
 
-Current offline suite: **645 checks**; plus 35 live checks, 21 dashboard browser checks and 32 real-host checks.
+Current offline suite: **819 checks**; plus 35 live checks, 25 dashboard browser checks and 53 real-host checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guidelines.
 
 - The plugin follows the [AstrBot plugin docs](https://docs.astrbot.app/dev/star/plugin-new.html) and
@@ -163,5 +196,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guideli
 
 - Card rendering approach inspired by [astrbot_plugin_bilibili](https://github.com/Soulter/astrbot_plugin_bilibili)
   (idea only, no code copied).
-- Data from [Moegirlpedia](https://zh.moegirl.org.cn/) and [Bangumi](https://bgm.tv/); follow their terms.
+- Data from [Moegirlpedia](https://zh.moegirl.org.cn/), [Bangumi](https://bgm.tv/), [AniList](https://anilist.co/) and [trace.moe](https://trace.moe/); follow their terms and rate limits.
 - MIT License — see [LICENSE](LICENSE). Changelog: [CHANGELOG.md](CHANGELOG.md).

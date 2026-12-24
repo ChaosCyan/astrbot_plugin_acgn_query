@@ -2,6 +2,37 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.0] - 2026-12-24
+
+### 新增（ACGN 综合体验）
+
+- **个人 ACGN 书架 + Bangumi 账号双向同步**：
+  - `/冻鳗 登录`（说明）/ 私聊 `/冻鳗 登录 <个人令牌>`（官方 [access-token](https://next.bgm.tv/demo/access-token) 生成）；
+    `/冻鳗 账号` 查看状态（不显示令牌）、`/冻鳗 登出`；
+  - 以「平台 + 发送者 ID」隔离的**多用户**账号存储（`bangumi:account:v1:*`）与书架（`shelf:v1:*`）；
+  - `/冻鳗 想看|在看|看过|搁置|抛弃`、`评分`、`短评`、`进度`、`书架`、`统计`、`同步`；
+  - 登录自动拉取 Bangumi 收藏；本地修改立即推送；`/同步` 先拉远端（非 dirty 远端为准，远端删除本地移除）再推送 dirty 条目（冲突本地优先）；
+  - 动画/三次元进度通过 Bangumi 剧集收藏接口同步，书籍 `ep_status`；远端 >500 条时跳过删除判断避免误删；
+  - 个人令牌只在私聊接收，仅存 `context.storage`，不进日志/回复/Dashboard。
+- **AniList 扩展**（公开 GraphQL，无需 Key）：`/冻鳗 对比`（Bangumi × AniList 多站评分/排名/集数/标签）、`/冻鳗 本季`（当季热度）、`/冻鳗 推荐`（相似作品）；按原名/中文名 + 年份匹配，过滤成人内容。
+- **trace.moe 以图搜番**：`/冻鳗 以图搜番` 同条消息附截图；插件代理下载并以 multipart 上传，展示作品/集数/时间段/相似度并尽量附 Bangumi 链接；匿名配额约 100 次/24h/IP，自动跳过成人结果。
+- **随机盲盒 & 猜番互动**：`/冻鳗 随机 [分类] [--年份 YYYY]` 从 Bangumi 高分池随机抽作品；`/冻鳗 猜番` 封面 4 选 1，`猜 A-D`/提示/跳过/结束，会话计分，答对展示详情；新增第 5 套模板 `card_quiz.html`。
+- **每日 ACGN 简报**：`/冻鳗 订阅 [HH:MM]`、`/冻鳗 订阅 关闭`；后台循环仅在真实 AstrBot 宿主（有 `cron_manager`）启动，通过 `context.send_message` 推送 Bangumi 今日放送 + 订阅者个人追番今日更新；到点后重启可补发（`qq_official` 不支持主动消息）。
+- **Provider 注册表 & WebUI 升级**：`core/providers.py` 统一登记 4 个数据源能力/启停/详情；Dashboard 展示四数据源、书架/订阅/猜番统计；`web_api_check` 同时探测 4 源。
+- **新配置组**：`anilist.enable`、`trace_moe.enable`、`subscriptions.enable`、`subscriptions.default_time`；同步 `config.schema.json` / `_conf_schema.json` / `en-US.json`。
+
+### 优化 / 架构
+
+- 新指令实现集中于 `features.py`（`FeatureCommandsMixin`，21 个新指令），`main.py` 继续只做注册壳；新增 `core/anilist.py`、`trace.moe`、`shelf.py`、`digest.py`、`quiz.py`、`providers.py`；
+- `BangumiClient` 支持每用户 token 覆盖、`/v0/me`、收藏分页/写入、剧集收藏批量更新、`/v0/subjects` 浏览；`HttpClient.post_multipart` 支持文件上传；
+- `sync_shelf` 增加 dirty/非 dirty 合并策略与 500 条截断保护；用户数据键带 schema 版本前缀；
+- 帮助文本 / README / README_EN / CONTRIBUTING 更新；CI 离线测试加入 `test_v14_features.py`。
+
+### 验证
+
+- 离线测试 819 项全部通过：core 75、cards 152、routing 75、selection 42、tools 76、smoke 196、v14_features 125、compliance 78；
+- Dashboard Playwright E2E 25 项；真实 AstrBot 4.30.5 宿主测试 53 项（44 个指令、9 个 FunctionTool、真实 Web API 路由）；
+- ruff check/format 通过；严格合规自检 78 项通过。
 ## [1.3.0] - 2026-12-23
 
 ### 新增

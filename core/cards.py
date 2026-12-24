@@ -354,3 +354,35 @@ def list_card(
         "url": to_text(url),
         "note": clip(note, 120),
     }
+
+
+def quiz_card(
+    *,
+    cover: str = "",
+    options: Iterable[Any],
+    hint: str = "",
+    note: str = "",
+    round_no: int = 0,
+) -> dict:
+    """猜番卡片：封面 + 4 个选项（答案不在卡片数据中）。"""
+    letters = "ABCDEFGH"
+    rows: list[dict] = []
+    for index, option in enumerate(options):
+        if index >= len(letters):
+            break
+        rows.append(
+            {
+                "key": letters[index],
+                "text": esc(to_text(option)),
+            }
+        )
+    return {
+        "kind": "quiz",
+        "badge": "🎬 猜番时间",
+        "title": "这是哪部动画？",
+        "cover": cover,
+        "options": rows,
+        "hint": clip(hint, 90),
+        "note": clip(note, 90),
+        "round": int(round_no or 0),
+    }

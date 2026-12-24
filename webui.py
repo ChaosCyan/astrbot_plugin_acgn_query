@@ -12,6 +12,12 @@ from typing import Any
 from astrbot.api import logger
 
 from .constants import LOG_PREFIX, PLUGIN_DISPLAY_NAME, PLUGIN_NAME, PLUGIN_VERSION
+from .core.providers import (
+    PROVIDER_IDS,
+    dashboard_sources,
+    extra_feature_status,
+    provider_capabilities,
+)
 from .core.utils import to_text
 
 try:  # AstrBot >= 4.30 插件 Web API
@@ -62,22 +68,9 @@ class WebUIMixin:
             "version": PLUGIN_VERSION,
             "astrbot_version": self._astrbot_version(),
             "enabled": bool(summary.get("enable")),
-            "sources": [
-                {
-                    "id": "bangumi",
-                    "name": "Bangumi",
-                    "enabled": bool(summary.get("bangumi_enabled")),
-                    "detail": f"重试 {summary.get('bangumi_retry', 2)} 次"
-                    + ("，备用 API 已配置" if summary.get("bangumi_fallback") else "")
-                    + ("，Access Token 已配置" if summary.get("bangumi_token") else ""),
-                },
-                {
-                    "id": "moegirl",
-                    "name": "萌娘百科",
-                    "enabled": bool(summary.get("moegirl_enabled")),
-                    "detail": "匿名只读 · 标题前缀匹配",
-                },
-            ],
+            "sources": dashboard_sources(self),
+            "features": extra_feature_status(self),
+            "providers": provider_capabilities(),
             "network": {
                 "proxy": self._mask_proxy(summary.get("proxy")),
                 "timeout": summary.get("timeout"),
@@ -97,6 +90,8 @@ class WebUIMixin:
             "links": {
                 "moegirl": "https://zh.moegirl.org.cn/",
                 "bangumi": "https://bgm.tv/",
+                "anilist": "https://anilist.co/",
+                "trace_moe": "https://trace.moe/",
             },
         }
 
@@ -120,7 +115,7 @@ class WebUIMixin:
         return _json_response(self.dashboard_status())
 
     async def web_api_check(self, **_kwargs: Any) -> Any:
-        """POST check：对各数据源做一次轻量搜索，返回耗时与结果。"""
+        """POST check：对四个数据源各做一次轻量探测，返回耗时与结果。"""
 
         async def probe(kind: str) -> dict[str, Any]:
             started = time.perf_counter()
@@ -131,12 +126,31 @@ class WebUIMixin:
                     if self.bangumi is None:
                         raise RuntimeError("未启用 Bangumi 查询")
                     rows = await self.bangumi.search("命运石之门", limit=1)
-                else:
+                    ok = bool(rows)
+                    message = f"搜索成功，返回 {len(rows)} 条" if ok else "返回 0 条结果"
+                elif kind == "moegirl":
                     if self.moegirl is None:
                         raise RuntimeError("未启用萌娘百科查询")
                     rows = await self.moegirl.search("御坂美琴", limit=1)
-                ok = bool(rows)
-                message = f"搜索成功，返回 {len(rows)} 条" if ok else "返回 0 条结果"
+                    ok = bool(rows)
+                    message = f"搜索成功，返回 {len(rows)} 条" if ok else "返回 0 条结果"
+                elif kind == "anilist":
+                    if self.anilist is None:
+                        raise RuntimeError("未启用 AniList")
+                    rows = await self.anilist.search("Steins;Gate", limit=1)
+                    ok = bool(rows)
+                    message = f"搜索成功，返回 {len(rows)} 条" if ok else "返回 0 条结果"
+                else:
+                    if self.tracemoe is None:
+                        raise RuntimeError("未启用 trace.moe")
+                    quota = await self.tracemoe.me()
+                    total = quota.get("quota")
+                    used = quota.get("quota_used") or 0
+                    ok = total is not None
+                    if total is not None:
+                        message = f"配额 {max(0, int(total) - int(used))}/{int(total)}（24h）"
+                    else:
+                        message = "配额信息缺失"
             except Exception as exc:  # noqa: BLE001
                 message = str(exc)[:240] or type(exc).__name__
             return {
@@ -145,5 +159,6 @@ class WebUIMixin:
                 "message": message,
             }
 
-        bangumi, moegirl = await asyncio.gather(probe("bangumi"), probe("moegirl"))
-        return _json_response({"results": {"bangumi": bangumi, "moegirl": moegirl}})
+        probes = await asyncio.gather(*(probe(kind) for kind in PROVIDER_IDS))
+        results = dict(zip(PROVIDER_IDS, probes, strict=True))
+        return _json_response({"results": results})

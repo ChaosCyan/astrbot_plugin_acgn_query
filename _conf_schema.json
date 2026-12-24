@@ -143,6 +143,49 @@
       }
     }
   },
+  "anilist": {
+    "description": "AniList 扩展设置",
+    "type": "object",
+    "hint": "AniList 公开 GraphQL 无需密钥；用于多站评分对比、本季新番与相似推荐。",
+    "items": {
+      "enable": {
+        "description": "启用 AniList",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭后 /冻鳗 对比、本季、推荐 会提示已关闭，不影响 Bangumi/萌百查询。"
+      }
+    }
+  },
+  "trace_moe": {
+    "description": "trace.moe 以图搜番",
+    "type": "object",
+    "hint": "上传动画截图识别作品/集数/时间点；匿名免费配额约 100 次/24 小时，无需密钥。",
+    "items": {
+      "enable": {
+        "description": "启用 trace.moe 以图搜番",
+        "type": "bool",
+        "default": true
+      }
+    }
+  },
+  "subscriptions": {
+    "description": "订阅与每日简报",
+    "type": "object",
+    "hint": "通过 /冻鳗 订阅 HH:MM 开启；后台会定时用 AstrBot 主动消息推送今日放送与个人追番。",
+    "items": {
+      "enable": {
+        "description": "启用订阅/每日简报",
+        "type": "bool",
+        "default": true
+      },
+      "default_time": {
+        "description": "默认推送时间",
+        "type": "string",
+        "default": "08:30",
+        "hint": "24 小时制 HH:MM，按服务器本地时间；可用 /冻鳗 订阅 HH:MM 按会话覆盖。"
+      }
+    }
+  },
   "reply": {
     "description": "回复设置",
     "type": "object",

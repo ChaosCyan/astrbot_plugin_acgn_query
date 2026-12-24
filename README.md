@@ -1,7 +1,7 @@
 # 我是冻鳗糕手 · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.3.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-aiocqhttp%20%7C%20qq__official%20%7C%20more-9147FF)](#支持的平台)
@@ -25,9 +25,16 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 双数据源 | 萌娘百科（MediaWiki API）+ Bangumi（v0 API） |
+| 四数据源 | 萌娘百科（MediaWiki API）+ Bangumi（v0 API）+ **AniList**（公开 GraphQL）+ **trace.moe**（以图搜番） |
+| **个人 ACGN 书架** | 用户私聊提交 Bangumi 个人令牌登录；`/冻鳗 想看/在看/看过/评分/短评/进度/书架/统计`；与 Bangumi 收藏**双向同步**；多用户账号/书架彼此隔离 |
+| **AniList 拓展** | `/冻鳗 对比`（Bangumi × AniList 多站评分）、`/冻鳗 本季`（当季热度）、`/冻鳗 推荐`（相似作品） |
+| **随机盲盒** | `/冻鳗 随机 [分类] [--年份 YYYY]` 从 Bangumi 高分池随机抽一部作品并直接出详情卡 |
+| **以图搜番** | `/冻鳗 以图搜番` 同条消息附截图，trace.moe 识别作品/集数/时间点（匿名额度约 100 次/24h） |
+| **群聊猜番** | `/冻鳗 猜番` 封面四选一；`/冻鳗 猜 A-D` 作答、`猜 提示/跳过/结束`；每会话计分 |
+| **每日 ACGN 简报** | `/冻鳗 订阅 HH:MM` 每天推送今日 Bangumi 放送 + 你的在看/今日更新；`/冻鳗 订阅 关闭` 退订 |
+| **Provider 架构** | 数据源统一注册表（能力/启停/Dashboard 状态）；`anilist` / `trace_moe` / `subscriptions` 均有独立配置开关 |
 | **Bangumi 分类直达** | `/冻鳗 动画 <关键词>`、`/冻鳗 书籍 <关键词>`、`/冻鳗 游戏 <关键词>`、`/冻鳗 音乐 <关键词>`、`/冻鳗 三次元 <关键词>` 分别在 Bangumi 对应分类内搜索（固定类型，仍支持 `--排序` / `--数量`）；`/冻鳗 番组` 仍可用 `--类型` 自由指定 |
-| **图片卡片输出** | 4 套专用模板：作品详情卡（封面 + 评分 + 标签 + 简介 + 剧集 + 角色 CV + **制作人员**）、萌百条目卡（配图 + 正文节选 + 章节 + **信息框/资料表字段**）、候选卡（缩略图 + 编号）、列表卡（剧集/角色/相关/放送/人物/作品） |
+| **图片卡片输出** | 5 套专用模板：作品详情卡（封面 + 评分 + 标签 + 简介 + 剧集 + 角色 CV + **制作人员**）、萌百条目卡（配图 + 正文节选 + 章节 + **信息框/资料表字段**）、候选卡（缩略图 + 编号）、列表卡（剧集/角色/相关/放送/人物/作品/对比/推荐等）、**猜番卡**（封面 + 四选项） |
 | **人物/角色作品** | `/冻鳗 作品 <人物ID> [数量]` 查看人物参与作品（staff 关系如「补间动画」）、`/冻鳗 作品 角色 <角色ID>` 查看角色登场作品；LLM `bangumi_person` 自动附带前 12 部作品 |
 | **信息框进 LLM / 文本** | 萌百正文、纯文本模式与 `moegirl_article` 工具都会附带 `【基本信息】` 与资料表字段（本名/声优/萌点/能力/就读学校…），不再只有图片卡片可见 |
 | **状态持久化** | 每会话渲染偏好 + 最近候选清单/已选条目均写入 `context.storage`，插件重载/重启后仍可继续 `/冻鳗 列表`、`/冻鳗 选择`、`/冻鳗 剧集` |
@@ -42,7 +49,7 @@
 | 健壮性 | 双 API 地址回退、超时/速率/404 分类错误提示、图片完整性校验、正文长度自适应截断 |
 | 插件封面 | 插件目录下的 `logo.png` 即面板外显封面图（256×256，官方推荐尺寸） |
 | 国际化 | WebUI 英文环境下显示英文插件名、描述与配置项文案（`.astrbot-plugin/i18n/en-US.json`）；en-US 会话提供英文帮助与状态回复；附 `README_EN.md` |
-| **WebUI 状态面板** | 插件页独立视图 `views/dashboard`：数据源状态、配置摘要、已注册工具、会话数；一键「测试连通性」调用后端 Web API |
+| **WebUI 状态面板** | 插件页独立视图 `views/dashboard`：**四数据源**状态、配置摘要、已注册工具、会话数、**书架/订阅/猜番扩展功能统计**；一键「测试连通性」同时探测四个源 |
 | **失败日志** | 指令查询失败会写入 AstrBot 日志：预期内网络/接口失败为黄色 `warning`，未预期异常为红色 `error` + 堆栈；日志前缀 `[冻鳗]` |
 | **每会话输出偏好** | `/冻鳗 偏好 [图片卡片|自动|纯文本|默认]`，通过 `context.storage` 持久化，重载/重启后仍生效 |
 
@@ -178,6 +185,29 @@ docker restart astrbot                 # 或在面板中重载插件
 > 搜索为标题前缀匹配（输入「御坂」能命中「御坂美琴」，输入「超电磁炮」不会命中）；
 > 正文与配图接口匿名完全可用，只要知道准确的条目名就能正常查阅。
 
+### AniList（公开 GraphQL，无需密钥）
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enable` | true | 是否启用 AniList；关闭后 `对比`/`本季`/`推荐` 会提示已关闭，不影响 Bangumi/萌百 |
+
+### trace.moe（以图搜番，匿名配额）
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enable` | true | 是否启用 `以图搜番`；匿名配额约 100 次/24 小时/IP，注意不要滥用 |
+
+### 订阅与每日简报
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enable` | true | 是否启用订阅与后台定时推送 |
+| `default_time` | `08:30` | 默认推送时间 HH:MM（**服务器本地时间**）；各会话可用 `/冻鳗 订阅 HH:MM` 覆盖 |
+
+> 每日简报由插件后台循环（仅真实 AstrBot 宿主、检测到 `cron_manager` 时启动）通过 `context.send_message` 主动发送。
+> **`qq_official` 平台不支持主动消息**；其他平台以实际适配器为准。订阅记录按会话存储，重载/重启后保留。
+> 简报内容：当日 Bangumi 放送表 + 订阅者个人书架「在看」中今日更新的作品。机器人需保持在线才能按时发送（重启后会在到点后补发）。
+
 ### 回复
 
 | 配置项 | 默认值 | 说明 |
@@ -216,6 +246,21 @@ docker restart astrbot                 # 或在面板中重载插件
 | `/冻鳗 人物 角色 <角色ID>` | Bangumi 角色资料 |
 | `/冻鳗 作品 <人物ID> [数量]` | 人物参与作品列表（默认 20 部，最多 50），显示 staff 关系 |
 | `/冻鳗 作品 角色 <角色ID> [数量]` | 角色登场作品列表（默认 20 部，最多 50），显示主角/配角等关系 |
+| `/冻鳗 对比 [ID\|名称]` | Bangumi × AniList 多站评分对比（不带参数用当前选择） |
+| `/冻鳗 本季 [数量]` | AniList 本季新番（按热度，默认 10 条，最多 25） |
+| `/冻鳗 推荐 [ID\|名称]` | 基于 AniList 的相似作品推荐 |
+| `/冻鳗 随机 [动画\|书籍\|游戏\|音乐\|三次元] [--年份 2020]` | 随机盲盒，从 Bangumi 高分池抽一部并展示详情卡 |
+| `/冻鳗 以图搜番` | 同条消息附截图，识别动画/集数/时间点（trace.moe） |
+| `/冻鳗 猜番` / `/冻鳗 猜 A-D` / `猜 提示\|跳过\|结束` | 群聊猜番小游戏 |
+| `/冻鳗 登录` / `/冻鳗 账号` / `/冻鳗 登出` | Bangumi 个人令牌登录（**私聊提交**）/ 查看状态 / 退出 |
+| `/冻鳗 想看\|在看\|看过\|搁置\|抛弃 [ID\|名称]` | 加入书架并设置状态（不带参数用当前选择） |
+| `/冻鳗 评分 [ID\|名称] <0-10>` | 评分（如 `/冻鳗 评分 9` 用当前选择） |
+| `/冻鳗 短评 <文本>` / `/冻鳗 短评 <ID> <文本>` | 写短评 |
+| `/冻鳗 进度 [ID\|名称] <集数>` | 观看进度（动画/三次元按集，书籍按话；自动推送剧集收藏） |
+| `/冻鳗 书架 [想看\|在看\|看过\|搁置\|抛弃]` | 查看个人书架与统计（列表卡） |
+| `/冻鳗 统计` | 个人收藏统计（总数/状态/类型/平均分/最高分） |
+| `/冻鳗 同步` | 与 Bangumi 账号双向同步（拉取远端 + 推送本地未同步修改） |
+| `/冻鳗 订阅 [HH:MM\|关闭]` | 查看/开启/修改/关闭每日 ACGN 简报 |
 | `/冻鳗 状态` | 查看运行状态、代理、数据源状态、已注册工具（en-US 会话返回英文） |
 | `/冻鳗 偏好 [图片卡片\|自动\|纯文本\|默认]` | 查看/设置**当前会话**的输出形式；通过 `context.storage` 持久化，`默认` 清除偏好 |
 | `/冻鳗 重载` | 重新读取配置（仅管理员） |
@@ -224,14 +269,46 @@ docker restart astrbot                 # 或在面板中重载插件
 > **为什么不叫「帮助」**：`帮助` / `help` 是最容易被其他插件重复注册的通用名。
 > 本插件不使用 `帮助`、也不提供 `help` 别名，避免指令冲突。
 
+### v1.4：个人书架 / Bangumi 账号双向同步
+
+**登录（必须私聊）**
+
+1. 浏览器登录 [bgm.tv](https://bgm.tv)，打开官方 [个人令牌生成页](https://next.bgm.tv/demo/access-token) 创建 Access Token；
+2. **私聊机器人**发送 `/冻鳗 登录 <个人令牌>`（令牌等同密码，插件会拒绝在群聊中接收，请勿粘贴到群里）；
+3. 登录后插件用 `GET /v0/me` 校验身份，记录**该 AstrBot 用户专属**的 `access_token` / username / nickname / UID；
+   不同用户可同时登录各自账号，账号与书架按「平台 + 发送者 ID」隔离，互不可见；
+4. `/冻鳗 账号` 查看登录状态（**不显示令牌**）；`/冻鳗 登出` 仅退出当前用户。
+
+**书架与同步规则**
+
+- 登录时自动拉取你 Bangumi 账号的全部收藏（最多 500 条）合并到本地书架；本地修改会**立即推送**到 Bangumi；
+- `/冻鳗 同步` 执行双向同步：
+  1. 先拉远端：本地无未同步修改的条目以远端为准（远端删除则本地移除；远端超过 500 条时不做删除判断，避免误删）；
+  2. 本地有未同步修改（`dirty`）的条目**本地优先**，随后推送到 Bangumi（冲突数会在结果中提示）；
+  3. 推送失败会保留 `dirty`，下次 `/冻鳗 同步` 重试（`/冻鳗 书架` 会显示「待同步」）；
+- 状态：想看(1) / 看过(2) / 在看(3) / 搁置(4) / 抛弃(5)，对应 Bangumi 收藏类型；
+- 进度：动画/三次元「看到第 N 集」通过 Bangumi **剧集收藏接口**逐集同步；书籍通过 `ep_status` 同步；游戏/音乐暂不支持进度；
+- 评分 `0` 表示清除评分；评分/短评作用于新条目时默认加入「看过」；
+- Bangumi v0 API **没有取消收藏接口**，因此本插件不提供「删除收藏」（可在 Bangumi 网页端操作后 `/冻鳗 同步` 拉取删除）。
+
+**数据源与扩展**
+
+- `/冻鳗 对比 <作品>`：Bangumi × AniList 评分/排名/集数/类型/标签对比（按标题+年份匹配 AniList；未匹配时只显示 Bangumi 并提示）；
+- `/冻鳗 本季`：AniList 当季新番按热度；`/冻鳗 推荐`：AniList 相似作品推荐（默认过滤成人内容）；
+- `/冻鳗 随机 [分类] [--年份 YYYY]`：从 Bangumi 排行前 200 中随机抽取；
+- `/冻鳗 以图搜番`：截图与指令必须在同一条消息中；插件优先走自己的代理下载图片并以 multipart 上传 trace.moe；返回 AniList 标题/集数/时间段/相似度，并尽量附上 Bangumi 条目链接（匿名额度约 100 次/24h/IP）；
+- `/冻鳗 猜番`：从 Bangumi 高分池随机出 4 选 1 封面题；`/冻鳗 猜 A-D` 或 `1-4` 作答，`提示`/`跳过`/`结束` 控制；答对自动展示作品详情并累计本会话得分；题目池需要条目有封面；
+- **隐私**：个人令牌仅保存在 `context.storage`，不写入日志、不显示在 `/账号` 或 Dashboard 中；Dashboard 只显示「已登录用户数 / 收藏总条数 / 订阅数」。
+
 ### WebUI 状态面板
 
 新版 AstrBot 的插件详情页提供一个「**状态面板**」视图（`views/dashboard/`）：
 
-- 数据源开关与详情（Bangumi 重试次数 / 备用 API / Token 配置情况；萌娘百科匿名只读）；
+- 四数据源开关与详情（Bangumi 重试次数 / 备用 API / Token 配置情况；萌娘百科匿名只读；AniList 与 trace.moe 启用状态）；
 - 网络与渲染配置摘要（代理会把账号密码隐藏为只保留主机端口）；已注册的 LLM 工具；
 - 当前活跃会话数、候选上限等；
-- 「**测试连通性**」按钮：后端分别用两个数据源做一次轻量搜索并返回耗时与结果。
+- **扩展功能**：Bangumi 书架登录人数/收藏条数、每日简报订阅数、猜番/盲盒状态；
+- 「**测试连通性**」按钮：同时探测四个数据源（Bangumi 搜索 / 萌百搜索 / AniList 搜索 / trace.moe 配额）并返回耗时与结果。
 
 后端通过 `context.register_web_api` 注册 `/{插件名}/status`（GET）与 `/{插件名}/check`（POST）；
 旧版 AstrBot 没有该 API 时会静默跳过注册，不影响其他功能。
@@ -290,6 +367,15 @@ docker restart astrbot                 # 或在面板中重载插件
 | 萌百条目改了名 / 同名角色搜不到 | 插件自带四级标题回退与 opensearch 候选建议；同名角色请带作品名括号查询（如「某某(作品名)」） |
 | 搜索后 `/冻鳗 选择` 说没有清单 | 候选状态默认保留 900 秒，超时需重新搜索；跨群不共享。候选/已选条目会写入 `context.storage`，重载/重启后仍可恢复（仍在 TTL 内） |
 | 萌百信息框/资料表字段缺失 | 插件只解析 `.moe-infobox`（含旧版 `table.moe-infobox`）与 `.acml-dataPanel`；极少数特殊模板可能不识别，此时卡片/文本自动退化为旧版（正文节选），不影响查询 |
+| 登录提示令牌无效/过期 | 到 https://next.bgm.tv/demo/access-token 重新生成个人令牌（约 1 年有效），**私聊**发送 `/冻鳗 登录 <新令牌>`；不要在群里粘贴令牌 |
+| 群里发送 `/冻鳗 登录 <令牌>` | 插件会拒绝并提示私聊；请立刻撤回群消息，并到 Bangumi 令牌页吊销旧令牌后重新生成 |
+| 书架修改没有出现在 Bangumi | 看 `/冻鳗 书架` 是否有「待同步」；有则发送 `/冻鳗 同步` 重试；`/冻鳗 账号` 可确认登录账号是否是你预期的账号 |
+| 同步后本地少了一些收藏 | `/冻鳗 同步` 会拉取远端删除；若远端收藏超过 500 条会跳过删除判断。先确认 Bangumi 网页端收藏状态 |
+| 每日简报没收到 | ① 是否 `/冻鳗 订阅 HH:MM` 且时间已到（服务器本地时间）；② 宿主的 `send_message` 是否支持该平台（qq_official 不支持主动消息）；③ 看日志 `[冻鳗] 发送每日简报失败`；④ 重启后会在到点后补发 |
+| 以图搜番没有结果 / 配额不足 | 同一消息附清晰截图、裁剪到画面主体；trace.moe 免费匿名配额约 100 次/24h/IP，用尽次日恢复；不要上传真人照片等无关图片 |
+| 对比/推荐显示 AniList 未匹配 | AniList 对中文标题匹配较弱；可尝试用原名/罗马音（如 `Steins;Gate`）或直接在 Bangumi 用 ID 指定；推荐目前以动画为主 |
+| 猜番没反应/题目太少 | 猜番池来自 Bangumi 高分动画（前 50 需有封面）；若图片下载失败会退化为纯文字选项；可在群里发送 `/冻鳗 猜番` 重新出题 |
+| 订阅/书架/账号数据在哪 | 全部保存在 AstrBot 的 `context.storage`（按插件隔离的 JSON 键值），不会上传第三方；个人令牌等同密码，请妥善保管登录设备与备份 |
 | 触发 HTTP 429 | 已按 host 限速并自动退避重试 2 次；若仍失败，日志会有黄色 warning，稍后重试即可。萌百匿名全文搜索页面本身可能返回 429，插件不依赖该接口 |
 | 条目名明明存在却查不到 | 多为「消歧义页链接了并不存在的条目名」，插件已内置四级标题回退；若候选里确实没有，请用更完整的条目名（如 `某某(作品名)`）再查 |
 | 模型的回答仍然不查资料 | 工具描述已强制要求「先查证」；请确认模型支持 function calling，并在人格设定里补充「回答 ACGN 问题必须先调用工具查询」 |
@@ -324,6 +410,7 @@ python tests/test_routing.py               # 站点分工 + 标题回退
 python tests/test_selection.py             # 候选选择流程
 python tests/test_tools_contract.py        # FunctionTool 契约
 python tests/test_plugin_smoke.py          # 插件实例化/注册/热更新
+python tests/test_v14_features.py          # v1.4：AniList/trace/书架同步/订阅/猜番
 python tests/test_market_compliance.py     # 上架规范自检（metadata/包体/依赖）
 python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 
@@ -331,10 +418,10 @@ python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 python -m pip install playwright && python -m playwright install chromium
 python tests/test_dashboard_e2e.py         # 面板 UI（mock AstrBotPluginView 桥接）
 python -m pip install astrbot==4.30.5
-python tests/test_real_host.py             # 真实注册表 / 23 个指令 / 9 个 FunctionTool
+python tests/test_real_host.py             # 真实注册表 / 44 个指令 / 9 个 FunctionTool
 ```
 
-当前全部用例：**离线 645 项 + 联网 35 项，共 680 项全部通过**；另有 Dashboard 浏览器 E2E 21 项、真实 AstrBot 4.30.5 宿主测试 32 项（CI `host-compat` job）。
+当前全部用例：**离线 819 项 + 联网 35 项，共 854 项全部通过**；另有 Dashboard 浏览器 E2E 25 项、真实 AstrBot 4.30.5 宿主测试 53 项（CI `host-compat` job）。
 
 卡片视觉预览（需要 `playwright` 与 chromium）：
 
@@ -356,7 +443,8 @@ ruff format --check .
 astrbot_plugin_acgn_query/
 ├── __init__.py             # 导出插件类
 ├── main.py                 # 插件入口：配置/生命周期 + 指令注册壳（AstrBot 按模块路径绑定 handler）
-├── commands.py             # CommandsMixin：23 个指令实现体（_impl_cmd_*）+ 搜索/卡片/发送辅助
+├── commands.py             # CommandsMixin：基础 23 个指令实现体 + 搜索/卡片/发送辅助
+├── features.py             # FeatureCommandsMixin：AniList/书架/登录/订阅/猜番/以图搜番等 21 个新指令 + 调度
 ├── prefs.py                # PrefsMixin：每会话渲染偏好（context.storage 持久化）
 ├── webui.py                # WebUIMixin：Dashboard 状态/连通性 API（无密钥）
 ├── constants.py / texts.py # 元信息常量 / 中英文帮助文本
@@ -379,7 +467,8 @@ astrbot_plugin_acgn_query/
 │   ├── card_subject.html   # 作品详情卡：封面+评分+标签+简介+剧集+角色CV
 │   ├── card_moegirl.html   # 萌百条目卡：配图+正文节选+章节
 │   ├── card_options.html   # 候选卡：缩略图+编号+提示
-│   └── card_list.html      # 列表卡：剧集/角色/相关/放送/人物
+│   ├── card_list.html      # 列表卡：剧集/角色/相关/放送/人物/对比/推荐
+│   └── card_quiz.html      # 猜番卡：封面 + 四选项
 ├── core/
 │   ├── http.py             # HTTP 客户端：代理/超时/并发/缓存/按 host 限速/429 退避/图片分块下载
 │   ├── utils.py            # 文本处理与格式化工具
@@ -389,7 +478,13 @@ astrbot_plugin_acgn_query/
 │   ├── moegirl.py          # 萌娘百科客户端 + 标题回退解析 + 配图 + 格式化器 + 信息框文本化
 │   ├── wikiinfo.py         # 零依赖 HTMLParser：解析信息框/资料表（含旧版 table.moe-infobox）
 │   ├── logging_utils.py    # 失败日志分级（HttpError→warning，未知异常→error+堆栈）
-│   └── bangumi.py          # Bangumi 客户端 + 格式化器 + 封面下载
+│   ├── bangumi.py          # Bangumi 客户端 + 登录/收藏/剧集进度/浏览 + 格式化器
+│   ├── anilist.py          # AniList GraphQL 客户端（搜索/本季/推荐/标题匹配）
+│   ├── tracemoe.py         # trace.moe 以图搜番客户端（multipart 上传/成人过滤）
+│   ├── shelf.py            # 个人书架模型 / 多用户账号存储 / 双向同步
+│   ├── digest.py           # 订阅存储 / 每日简报合成
+│   ├── quiz.py             # 猜番出题 & 作答解析
+│   └── providers.py        # Provider 注册表 / 能力矩阵 / Dashboard 数据源
 ├── tools/
 │   └── acgn.py             # 9 个 FunctionTool（信息框注入、人物/角色作品、handler 依赖绑定）
 └── tests/
@@ -399,6 +494,7 @@ astrbot_plugin_acgn_query/
     ├── test_selection.py       # 候选选择流程测试
     ├── test_tools_contract.py  # 复刻 AstrBot FunctionTool 契约测试
     ├── test_plugin_smoke.py    # 插件实例化/注册/中文指令/图卡降级/热更新测试
+    ├── test_v14_features.py    # v1.4 功能：AniList/trace/书架同步/订阅/猜番/模板
     ├── test_market_compliance.py # 上架规范自检
     ├── test_dashboard_e2e.py   # Dashboard 面板 Playwright 浏览器 E2E
     ├── test_real_host.py       # 真实 AstrBot 注册表 + FunctionTool 冒烟
@@ -411,7 +507,7 @@ astrbot_plugin_acgn_query/
 - 卡片渲染思路参考了 [astrbot_plugin_bilibili](https://github.com/Soulter/astrbot_plugin_bilibili) 的 `html_render` 用法与模板组织方式（仅参考实现思路，未复制其代码）；
 - 2026-12 的官方文档 + 头部市场插件对照审计见 [docs/OPTIMIZATION_AUDIT.md](docs/OPTIMIZATION_AUDIT.md)；
 - 插件结构、配置 schema 与元数据格式遵循 [AstrBot 插件开发文档](https://docs.astrbot.app/dev/star/plugin-new.html) 与 [插件市场规范](https://docs.astrbot.app/dev/plugin-market/)；
-- 数据来源：[萌娘百科](https://zh.moegirl.org.cn/)（CC BY-NC-SA 等，详见站点声明）、[Bangumi 番组计划](https://bgm.tv/)（数据版权归 Bangumi 及贡献者所有）；
+- 数据来源：[萌娘百科](https://zh.moegirl.org.cn/)（CC BY-NC-SA 等，详见站点声明）、[Bangumi 番组计划](https://bgm.tv/)（数据版权归 Bangumi 及贡献者所有）、[AniList](https://anilist.co/)（公开 GraphQL 数据）、[trace.moe](https://trace.moe/)（以图搜番，匿名配额）；
 - 本项目与上述站点无隶属关系，请遵守各站点的使用条款与速率限制。
 
 ## 许可证

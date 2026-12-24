@@ -57,7 +57,24 @@ MOCK_STATUS = {
             "detail": "重试 2 次，Access Token 已配置",
         },
         {"id": "moegirl", "name": "萌娘百科", "enabled": True, "detail": "匿名只读 · 标题前缀匹配"},
+        {
+            "id": "anilist",
+            "name": "AniList",
+            "enabled": True,
+            "detail": "公开 GraphQL · 多站评分 / 本季 / 推荐",
+        },
+        {
+            "id": "trace_moe",
+            "name": "trace.moe",
+            "enabled": True,
+            "detail": "免费匿名额度 · 以图搜番",
+        },
     ],
+    "features": {
+        "shelf": {"enabled": True, "accounts": 2, "entries": 7},
+        "subscriptions": {"enabled": True, "count": 3, "default_time": "08:30"},
+        "quiz": {"enabled": True},
+    },
     "network": {
         "proxy": "http://127.0.0.1:7890",
         "timeout": 15,
@@ -77,6 +94,8 @@ MOCK_CHECK = {
     "results": {
         "bangumi": {"ok": True, "ms": 123, "message": "搜索成功，返回 1 条"},
         "moegirl": {"ok": False, "ms": 45, "message": "HTTP 429（触发限流）"},
+        "anilist": {"ok": True, "ms": 88, "message": "搜索成功，返回 1 条"},
+        "trace_moe": {"ok": True, "ms": 32, "message": "配额 97/100（24h）"},
     }
 }
 
@@ -142,13 +161,14 @@ def main() -> int:
                 page.is_visible("#astrbot-version")
                 and "4.30.5" in (page.text_content("#astrbot-version") or ""),
             )
-            check("数据源渲染 2 个", page.locator(".source").count() == 2)
+            check("数据源渲染 4 个", page.locator(".source").count() == 4)
             check(
                 "数据源名称",
-                page.locator(".source-name").all_text_contents() == ["Bangumi", "萌娘百科"],
+                page.locator(".source-name").all_text_contents()
+                == ["Bangumi", "萌娘百科", "AniList", "trace.moe"],
                 str(page.locator(".source-name").all_text_contents()),
             )
-            check("启用状态圆点", page.locator(".source .dot.ok").count() == 2)
+            check("启用状态圆点", page.locator(".source .dot.ok").count() == 4)
             check("工具 chip 数量 9", page.locator("#tools .chip").count() == 9)
             check("工具计数", "9 个已注册" in (page.text_content("#tool-count") or ""))
             config_text = page.text_content("#config") or ""
@@ -158,22 +178,38 @@ def main() -> int:
                 config_text,
             )
             check("会话区活跃会话 3", "3" in (page.text_content("#session") or ""))
+            features_text = page.text_content("#features") or ""
+            check(
+                "扩展功能：书架统计",
+                "2 位用户已登录" in features_text and "7 条收藏" in features_text,
+                features_text,
+            )
+            check(
+                "扩展功能：简报订阅",
+                "3 个会话" in features_text and "默认 08:30" in features_text,
+                features_text,
+            )
+            check("扩展功能：扩展源计数", "2 / 2 已启用" in features_text, features_text)
             check(
                 "链接写入",
                 page.get_attribute("#link-moegirl", "href") == "https://zh.moegirl.org.cn/",
             )
+            check(
+                "新增数据源链接",
+                page.get_attribute("#link-anilist", "href") == "https://anilist.co/",
+            )
             check("初始无错误横幅", page.locator("#banner.hidden").count() == 1)
 
-            # 点击“测试连通性”：一个成功一个失败，检查结果行与提示
+            # 点击“测试连通性”：3 成功 1 失败，检查结果行与提示
             page.click("#check")
             page.wait_for_function(
                 "document.getElementById('banner').textContent.includes('连通性检测完成')"
             )
             banner = page.text_content("#banner") or ""
-            check("探测结果横幅", "成功 1 个数据源" in banner, banner)
+            check("探测结果横幅", "成功 3 个数据源" in banner, banner)
             check(
-                "成功/失败结果各 1",
-                page.locator(".source-result.ok").count() == 1
+                "成功/失败结果 3 与 1",
+                page.locator(".source-result.ok").count() == 3
                 and page.locator(".source-result.bad").count() == 1,
             )
             check("探测消息内容", "HTTP 429" in (page.text_content("#sources") or ""))

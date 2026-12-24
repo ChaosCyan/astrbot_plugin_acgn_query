@@ -27,13 +27,17 @@ from .constants import (  # noqa: F401 - 兼容 main.PLUGIN_* / HELP_TEXT 导出
     PLUGIN_NAME,
     PLUGIN_VERSION,
 )
+from .core.anilist import AniListClient
 from .core.bangumi import BangumiClient
 from .core.http import HttpClient, HttpError  # noqa: F401 - 测试/外部兼容导出
 from .core.logging_utils import log_failure
 from .core.moegirl import MoegirlClient
 from .core.render import CardRenderer
 from .core.selection import SelectionStore
+from .core.shelf import UserDataStore
+from .core.tracemoe import TraceMoeClient
 from .core.utils import clamp, to_text
+from .features import FeatureCommandsMixin
 from .prefs import PrefsMixin
 from .texts import HELP_TEXT, HELP_TEXT_EN  # noqa: F401 - main.HELP_TEXT 兼容导出
 from .tools import ToolContext, build_tools
@@ -43,7 +47,7 @@ _log_failure = log_failure  # 兼容测试/旧引用
 TEMPLATE_DIR = str(Path(__file__).resolve().parent / "templates")
 
 
-class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
+class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixin, Star):
     """插件主体。"""
 
     def __init__(self, context: Context, config: AstrBotConfig | None = None) -> None:
@@ -55,12 +59,18 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
         self.http = HttpClient()
         self.bangumi: BangumiClient | None = None
         self.moegirl: MoegirlClient | None = None
+        self.anilist: AniListClient | None = None
+        self.tracemoe: TraceMoeClient | None = None
+        self.userdata = UserDataStore(getattr(context, "storage", None))
         self.tool_ctx = ToolContext()
         self.selection = SelectionStore()
         self.renderer = CardRenderer(self, self.http, TEMPLATE_DIR)
         self._summary: dict[str, Any] = {}
         self._prefs: dict[str, str] = {}
         self._views_registered = False
+        self._quiz_states: dict[str, dict[str, Any]] = {}
+        self._digest_task: Any = None
+        self._closing: Any = None
 
         self._apply_config(initial=True)
         self._register_web_views()
@@ -76,11 +86,29 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
         value = self._cfg(group, {})
         return value if isinstance(value, dict) else {}
 
+    @staticmethod
+    def _normalize_hhmm(value: Any, default: str = "08:30") -> str:
+        """把 8:5 / 08：30 / 08:30 规范为 HH:MM；非法则返回 default。"""
+        text = to_text(value).strip().replace("：", ":")
+        parts = text.split(":")
+        if len(parts) != 2:
+            return default
+        try:
+            hour, minute = int(parts[0]), int(parts[1])
+        except ValueError:
+            return default
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            return default
+        return f"{hour:02d}:{minute:02d}"
+
     def _apply_config(self, initial: bool = False) -> None:
         """读取配置并（重新）构建客户端与工具。"""
         network = self._cfg_group("network")
         bangumi_cfg = self._cfg_group("bangumi")
         moegirl_cfg = self._cfg_group("moegirl")
+        anilist_cfg = self._cfg_group("anilist")
+        trace_cfg = self._cfg_group("trace_moe")
+        subscribe_cfg = self._cfg_group("subscriptions")
         reply_cfg = self._cfg_group("reply")
 
         enabled = bool(self._cfg("enable", True))
@@ -116,6 +144,9 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
 
         bangumi_enabled = enabled and bool(bangumi_cfg.get("enable", True))
         moegirl_enabled = enabled and bool(moegirl_cfg.get("enable", True))
+        anilist_enabled = enabled and bool(anilist_cfg.get("enable", True))
+        trace_enabled = enabled and bool(trace_cfg.get("enable", True))
+        subscriptions_enabled = enabled and bool(subscribe_cfg.get("enable", True))
         show_link = bool(reply_cfg.get("show_source_link", True))
 
         self.bangumi = (
@@ -146,6 +177,9 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
             else None
         )
 
+        self.anilist = AniListClient(self.http) if anilist_enabled else None
+        self.tracemoe = TraceMoeClient(self.http) if trace_enabled else None
+
         self.tool_ctx = ToolContext(
             bangumi=self.bangumi,
             moegirl=self.moegirl,
@@ -163,6 +197,12 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
             "enable": enabled,
             "bangumi_enabled": bangumi_enabled,
             "moegirl_enabled": moegirl_enabled,
+            "anilist_enabled": anilist_enabled,
+            "trace_moe_enabled": trace_enabled,
+            "subscriptions_enabled": subscriptions_enabled,
+            "digest_time": self._normalize_hhmm(
+                subscribe_cfg.get("default_time", "08:30"), "08:30"
+            ),
             "proxy": self.http.proxy or "（直连）",
             "timeout": timeout,
             "cache_ttl": cache_ttl,
@@ -176,6 +216,9 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
             "bangumi_token": bool(to_text(bangumi_cfg.get("access_token"))),
             "bangumi_fallback": bool(to_text(network.get("bangumi_fallback_api_base"))),
             "bangumi_retry": clamp(bangumi_cfg.get("retry_times", 2), 0, 5, 2),
+            "bangumi_accounts": int(self._summary.get("bangumi_accounts") or 0),
+            "shelf_entries": int(self._summary.get("shelf_entries") or 0),
+            "subscription_count": int(self._summary.get("subscription_count") or 0),
         }
         self._register_tools()
 
@@ -214,15 +257,20 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
         """插件加载完成后的钩子。"""
         await self._load_prefs()
         await self._restore_selection()
+        await self._refresh_feature_counts()
+        self._start_digest_scheduler()
         logger.info(
             f"{LOG_PREFIX} 插件已加载 {PLUGIN_VERSION}；"
             f"Bangumi={'开' if self._summary.get('bangumi_enabled') else '关'}，"
             f"萌娘百科={'开' if self._summary.get('moegirl_enabled') else '关'}，"
+            f"AniList={'开' if self._summary.get('anilist_enabled') else '关'}，"
+            f"trace.moe={'开' if self._summary.get('trace_moe_enabled') else '关'}，"
             f"代理={self._mask_proxy(self._summary.get('proxy'))}"
         )
 
     async def terminate(self) -> None:
         """插件卸载/重载时释放资源。"""
+        await self._stop_digest_scheduler()
         try:
             manager = self.context.get_llm_tool_manager()
             for name in self._tool_names:
@@ -376,4 +424,131 @@ class AcgnQueryPlugin(CommandsMixin, PrefsMixin, WebUIMixin, Star):
     async def cmd_proxy(self, event: AstrMessageEvent, url: GreedyStr = GreedyStr):
         """临时切换代理（仅管理员，留空则恢复配置值）"""
         async for result in self._impl_cmd_proxy(event, url):
+            yield result
+
+    # ---------------------------------------------------------- v1.4 扩展指令
+    @acgn.command("对比", alias={"compare", "评分对比"})
+    async def cmd_compare(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """多站评分对比（Bangumi × AniList）"""
+        async for result in self._impl_cmd_compare(event, args):
+            yield result
+
+    @acgn.command("本季", alias={"season", "新番表", "本季新番"})
+    async def cmd_season(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """AniList 本季新番（按热度；可加数量，如 /冻鳗 本季 15）"""
+        async for result in self._impl_cmd_season(event, args):
+            yield result
+
+    @acgn.command("推荐", alias={"recommend", "相似推荐"})
+    async def cmd_recommend(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """基于 AniList 的相似作品推荐"""
+        async for result in self._impl_cmd_recommend(event, args):
+            yield result
+
+    @acgn.command("随机", alias={"random", "盲盒"})
+    async def cmd_random(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """随机盲盒：从 Bangumi 高分池抽一部作品"""
+        async for result in self._impl_cmd_random(event, args):
+            yield result
+
+    @acgn.command("以图搜番", alias={"sauce", "搜图", "image"})
+    async def cmd_image_search(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """上传截图识别动画作品 / 集数 / 时间点（trace.moe）"""
+        async for result in self._impl_cmd_image_search(event, args):
+            yield result
+
+    @acgn.command("登录", alias={"login"})
+    async def cmd_login(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """登录 Bangumi 账号（私聊提交个人令牌）"""
+        async for result in self._impl_cmd_login(event, args):
+            yield result
+
+    @acgn.command("账号", alias={"account"})
+    async def cmd_account(self, event: AstrMessageEvent):
+        """查看当前用户的 Bangumi 登录状态"""
+        async for result in self._impl_cmd_account(event):
+            yield result
+
+    @acgn.command("登出", alias={"logout"})
+    async def cmd_logout(self, event: AstrMessageEvent):
+        """退出当前用户的 Bangumi 登录"""
+        async for result in self._impl_cmd_logout(event):
+            yield result
+
+    @acgn.command("同步", alias={"sync"})
+    async def cmd_sync(self, event: AstrMessageEvent):
+        """与 Bangumi 账号双向同步书架"""
+        async for result in self._impl_cmd_sync(event):
+            yield result
+
+    @acgn.command("想看", alias={"wish"})
+    async def cmd_want(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """把条目加入书架并标记为「想看」"""
+        async for result in self._impl_cmd_shelf_status(event, args, 1):
+            yield result
+
+    @acgn.command("在看", alias={"doing"})
+    async def cmd_watching(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """把条目加入书架并标记为「在看」"""
+        async for result in self._impl_cmd_shelf_status(event, args, 3):
+            yield result
+
+    @acgn.command("看过", alias={"done", "completed"})
+    async def cmd_watched(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """把条目加入书架并标记为「看过」"""
+        async for result in self._impl_cmd_shelf_status(event, args, 2):
+            yield result
+
+    @acgn.command("搁置", alias={"onhold", "on_hold"})
+    async def cmd_onhold(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """把条目加入书架并标记为「搁置」"""
+        async for result in self._impl_cmd_shelf_status(event, args, 4):
+            yield result
+
+    @acgn.command("抛弃", alias={"dropped", "drop"})
+    async def cmd_dropped(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """把条目加入书架并标记为「抛弃」"""
+        async for result in self._impl_cmd_shelf_status(event, args, 5):
+            yield result
+
+    @acgn.command("评分", alias={"rate"})
+    async def cmd_rate(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """给条目评分：/冻鳗 评分 9 或 /冻鳗 评分 <ID|名称> 9"""
+        async for result in self._impl_cmd_rate(event, args):
+            yield result
+
+    @acgn.command("短评", alias={"comment"})
+    async def cmd_comment(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """写短评：/冻鳗 短评 <文本> 或 /冻鳗 短评 <ID> <文本>"""
+        async for result in self._impl_cmd_comment(event, args):
+            yield result
+
+    @acgn.command("进度", alias={"progress"})
+    async def cmd_progress(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """更新观看进度：/冻鳗 进度 12 或 /冻鳗 进度 <ID|名称> 12"""
+        async for result in self._impl_cmd_progress(event, args):
+            yield result
+
+    @acgn.command("书架", alias={"shelf", "我的追番", "收藏"})
+    async def cmd_shelf(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """查看个人书架（可筛选：想看/在看/看过/搁置/抛弃）"""
+        async for result in self._impl_cmd_shelf(event, args):
+            yield result
+
+    @acgn.command("统计", alias={"stats"})
+    async def cmd_stats(self, event: AstrMessageEvent):
+        """查看个人书架统计"""
+        async for result in self._impl_cmd_stats(event):
+            yield result
+
+    @acgn.command("订阅", alias={"subscribe"})
+    async def cmd_subscribe(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """订阅每日 ACGN 简报：/冻鳗 订阅 08:30；/冻鳗 订阅 关闭 退订"""
+        async for result in self._impl_cmd_subscribe(event, args):
+            yield result
+
+    @acgn.command("猜番", alias={"猜", "quiz"})
+    async def cmd_quiz(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """猜番：/冻鳗 猜番 开始，/冻鳗 猜 A-D 作答，/冻鳗 猜 提示/跳过/结束"""
+        async for result in self._impl_cmd_quiz(event, args):
             yield result

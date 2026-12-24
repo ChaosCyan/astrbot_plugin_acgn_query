@@ -355,6 +355,12 @@ class CommandsMixin:
             + f"｜重试 {summary.get('bangumi_retry', 2)} 次"
             + ("｜已配置备用 API" if summary.get("bangumi_fallback") else ""),
             self._moegirl_state_text(),
+            f"AniList：{'启用' if summary.get('anilist_enabled') else '关闭'}"
+            f"｜trace.moe：{'启用' if summary.get('trace_moe_enabled') else '关闭'}"
+            f"｜订阅：{'启用' if summary.get('subscriptions_enabled') else '关闭'}",
+            f"个人书架：{summary.get('bangumi_accounts', 0)} 位用户已登录"
+            f"｜{summary.get('shelf_entries', 0)} 条收藏"
+            f"｜{summary.get('subscription_count', 0)} 个会话订阅简报",
             f"代理：{self._mask_proxy(summary.get('proxy'))}",
             f"请求超时：{summary.get('timeout')} 秒｜缓存：{summary.get('cache_ttl')} 秒",
             f"输出形式：{summary.get('render_mode')}"
@@ -385,6 +391,12 @@ class CommandsMixin:
             + f" | retry {summary.get('bangumi_retry', 2)}"
             + (" | fallback API configured" if summary.get("bangumi_fallback") else ""),
             f"Moegirlpedia: {moegirl_state}",
+            f"AniList: {'enabled' if summary.get('anilist_enabled') else 'disabled'}"
+            f" | trace.moe: {'enabled' if summary.get('trace_moe_enabled') else 'disabled'}"
+            f" | subscriptions: {'enabled' if summary.get('subscriptions_enabled') else 'disabled'}",
+            f"Personal shelf: {summary.get('bangumi_accounts', 0)} signed-in users"
+            f" | {summary.get('shelf_entries', 0)} entries"
+            f" | {summary.get('subscription_count', 0)} digest subscriptions",
             f"Proxy: {self._mask_proxy(summary.get('proxy'))}",
             f"Timeout: {summary.get('timeout')}s | cache: {summary.get('cache_ttl')}s",
             f"Output format: {summary.get('render_mode')}"

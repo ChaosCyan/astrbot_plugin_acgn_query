@@ -28,6 +28,7 @@ TEMPLATE_FILES = {
     "moegirl": "card_moegirl.html",
     "options": "card_options.html",
     "list": "card_list.html",
+    "quiz": "card_quiz.html",
 }
 
 # html_render 的截图选项（remote T2I 服务支持这些键）

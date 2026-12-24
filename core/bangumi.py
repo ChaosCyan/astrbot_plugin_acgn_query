@@ -144,10 +144,11 @@ class BangumiClient:
         self.retry_delay = max(0.0, float(retry_delay))
 
     # ------------------------------------------------------------- 基础请求
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, access_token: str | None = None) -> dict[str, str]:
         headers = {"Accept": "application/json"}
-        if self.access_token:
-            headers["Authorization"] = f"Bearer {self.access_token}"
+        token = self.access_token if access_token is None else access_token
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         return headers
 
     def _bases(self) -> list[str]:
@@ -181,31 +182,49 @@ class BangumiClient:
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
         cache_key: str | None = None,
+        access_token: str | None = None,
+        expect_json: bool = True,
     ) -> Any:
         """带重试与备用地址的请求。
 
         - 5xx/429 按指数退避重试 ``retry_times`` 次；
         - 主地址仍失败时尝试 ``fallback_api_base``；
-        - 全部失败时抛出**可读**的 HttpError（不再把整页 HTML 丢给用户）。
+        - 全部失败时抛出**可读**的 HttpError（不再把整页 HTML 丢给用户）；
+        - ``access_token`` 非 None 时覆盖默认 token（用于每用户 Bangumi 登录）；
+        - 写接口返回 204 无内容时传 ``expect_json=False``。
         """
         last_error: Exception | None = None
+        method_upper = method.upper()
         for base in self._bases():
             url = f"{base}{path}"
             for attempt in range(self.retry_times + 1):
                 try:
-                    if method.upper() == "POST":
+                    headers = self._headers(access_token)
+                    if method_upper == "POST":
                         return await self.http.post_json(
                             url,
                             params=params,
                             json_body=json_body,
-                            headers=self._headers(),
+                            headers=headers,
                             cache_key=cache_key,
+                            expect_json=expect_json,
+                        )
+                    if method_upper == "PATCH":
+                        return await self.http.request(
+                            "PATCH",
+                            url,
+                            params=params,
+                            json_body=json_body,
+                            headers=headers,
+                            cache_key=cache_key,
+                            expect_json=expect_json,
                         )
                     return await self.http.get_json(
                         url,
                         params=params,
-                        headers=self._headers(),
+                        headers=headers,
                         cache_key=cache_key,
+                        expect_json=expect_json,
                     )
                 except HttpError as exc:
                     last_error = exc
@@ -448,6 +467,186 @@ class BangumiClient:
                 }
             )
         return results
+
+    # ------------------------------------------------- 用户登录 / 收藏同步 / 浏览
+    async def get_me(self, access_token: str) -> dict:
+        """用个人令牌校验身份并返回当前 Bangumi 用户（``/v0/me``）。"""
+        token = to_text(access_token).strip()
+        if not token:
+            raise HttpError("缺少 Bangumi 个人令牌")
+        payload = await self._request("GET", "/v0/me", access_token=token, cache_key=None)
+        if not isinstance(payload, dict) or not payload.get("username"):
+            raise HttpError("Bangumi 用户信息响应格式异常")
+        avatar = payload.get("avatar") or {}
+        return {
+            "id": payload.get("id"),
+            "username": to_text(payload.get("username")),
+            "nickname": to_text(payload.get("nickname")) or to_text(payload.get("username")),
+            "avatar": to_text(avatar.get("medium") if isinstance(avatar, dict) else ""),
+            "time_offset": payload.get("time_offset"),
+        }
+
+    async def get_user_collections(
+        self,
+        username: str,
+        access_token: str,
+        *,
+        limit: int = 30,
+        offset: int = 0,
+        subject_type: int | None = None,
+        collection_type: int | None = None,
+    ) -> dict:
+        """获取用户收藏分页；带个人 token 时包含私有收藏。"""
+        params: dict[str, Any] = {
+            "limit": clamp(limit, 1, 50, 30),
+            "offset": max(0, int(offset)),
+        }
+        if subject_type:
+            params["subject_type"] = int(subject_type)
+        if collection_type:
+            params["type"] = int(collection_type)
+        payload = await self._request(
+            "GET",
+            f"/v0/users/{urllib.parse.quote(str(username), safe='')}/collections",
+            params=params,
+            access_token=to_text(access_token).strip(),
+            cache_key=None,
+        )
+        return payload if isinstance(payload, dict) else {"data": [], "total": 0}
+
+    async def fetch_all_user_collections(
+        self,
+        username: str,
+        access_token: str,
+        *,
+        max_items: int = 500,
+        page_size: int = 50,
+    ) -> list[dict]:
+        """分页拉取用户全部收藏（最多 ``max_items`` 条）。"""
+        items: list[dict] = []
+        offset = 0
+        while len(items) < max_items:
+            size = min(page_size, max_items - len(items))
+            payload = await self.get_user_collections(
+                username, access_token, limit=size, offset=offset
+            )
+            data = payload.get("data")
+            total = int(payload.get("total") or 0)
+            if not isinstance(data, list) or not data:
+                break
+            items.extend(item for item in data if isinstance(item, dict))
+            if len(items) >= total or len(data) < size:
+                break
+            offset += len(data)
+        return items[:max_items]
+
+    async def post_user_collection(
+        self, subject_id: int, payload: dict[str, Any], access_token: str
+    ) -> None:
+        """新增或更新当前用户对条目的收藏（POST 为 upsert，成功返回 204）。"""
+        await self._request(
+            "POST",
+            f"/v0/users/-/collections/{int(subject_id)}",
+            json_body=dict(payload),
+            access_token=to_text(access_token).strip(),
+            cache_key=None,
+            expect_json=False,
+        )
+
+    async def get_episode_collections(
+        self, subject_id: int, access_token: str, *, limit: int = 1000
+    ) -> list[dict]:
+        """当前用户对某条目各章节的收藏状态（含 episode.id / type）。"""
+        payload = await self._request(
+            "GET",
+            f"/v0/users/-/collections/{int(subject_id)}/episodes",
+            params={"limit": clamp(limit, 1, 1000, 1000)},
+            access_token=to_text(access_token).strip(),
+            cache_key=None,
+        )
+        data = payload.get("data") if isinstance(payload, dict) else None
+        return [item for item in data or [] if isinstance(item, dict)]
+
+    async def patch_subject_episode_collection(
+        self,
+        subject_id: int,
+        episode_ids: list[int],
+        episode_type: int,
+        access_token: str,
+    ) -> None:
+        """批量设置条目某些章节的收藏状态（2=看过，0=未收藏）。"""
+        ids = [int(item) for item in episode_ids if str(item).isdigit()]
+        if not ids:
+            return
+        await self._request(
+            "PATCH",
+            f"/v0/users/-/collections/{int(subject_id)}/episodes",
+            json_body={"episode_id": ids, "type": int(episode_type)},
+            access_token=to_text(access_token).strip(),
+            cache_key=None,
+            expect_json=False,
+        )
+
+    async def get_all_episodes(self, subject_id: int, *, max_items: int = 1000) -> list[dict]:
+        """分页获取条目的全部章节（用于按集数同步观看进度）。"""
+        result: list[dict] = []
+        offset = 0
+        while len(result) < max_items:
+            size = min(100, max_items - len(result))
+            payload = await self._get(
+                "/v0/episodes", {"subject_id": int(subject_id), "limit": size, "offset": offset}
+            )
+            data = (payload or {}).get("data") if isinstance(payload, dict) else None
+            if not isinstance(data, list) or not data:
+                break
+            for item in data:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                result.append(
+                    {
+                        "id": item.get("id"),
+                        "sort": item.get("sort"),
+                        "type": item.get("type"),
+                    }
+                )
+            total = int((payload or {}).get("total") or 0)
+            if len(data) < size or (total and offset + len(data) >= total):
+                break
+            offset += len(data)
+        return result[:max_items]
+
+    async def browse_subjects(
+        self,
+        subject_type: int = 2,
+        *,
+        sort: str = "rank",
+        limit: int = 20,
+        offset: int = 0,
+        year: int | None = None,
+        month: int | None = None,
+    ) -> dict[str, Any]:
+        """浏览 Bangumi 条目（``/v0/subjects``，按排名/日期）；用于随机/猜番池。"""
+        params: dict[str, Any] = {
+            "type": int(subject_type),
+            "limit": clamp(limit, 1, 50, 20),
+            "offset": max(0, int(offset)),
+        }
+        if sort in ("rank", "date"):
+            params["sort"] = sort
+        if year:
+            params["year"] = int(year)
+        if month:
+            params["month"] = int(month)
+        payload = await self._get("/v0/subjects", params)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        items: list[dict] = []
+        for raw in data or []:
+            if not isinstance(raw, dict):
+                continue
+            brief = self._brief_subject(raw, full=True)
+            brief["subject_type"] = raw.get("type")
+            items.append(brief)
+        return {"total": int((payload or {}).get("total") or 0), "items": items}
 
     async def get_calendar(self) -> list[dict]:
         """获取每日放送。"""
