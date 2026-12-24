@@ -223,6 +223,10 @@ def main() -> int:
         "cmd_subscribe",
         "cmd_today",
         "cmd_quiz",
+        "cmd_guess_a",
+        "cmd_guess_b",
+        "cmd_guess_c",
+        "cmd_guess_d",
     ]:
         fn = getattr(plugin, cmd, None)
         is_async = fn is not None and (

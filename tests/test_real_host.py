@@ -114,9 +114,13 @@ def main() -> int:
         "cmd_subscribe",
         "cmd_today",
         "cmd_quiz",
+        "cmd_guess_a",
+        "cmd_guess_b",
+        "cmd_guess_c",
+        "cmd_guess_d",
     }
     missing = expected_cmds - set(by_name)
-    check("46 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
+    check("50 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
     check("指令组 handler 注册", "acgn" in by_name, str(sorted(by_name)))
     check(
         "指令 handler 均为异步生成器",
@@ -171,6 +175,10 @@ def main() -> int:
         "订阅",
         "今日新番",
         "猜番",
+        "猜A",
+        "猜B",
+        "猜C",
+        "猜D",
         "状态",
         "偏好",
     ):
@@ -184,6 +192,18 @@ def main() -> int:
         )
         if groups
         else False,
+    )
+    compact_aliases: set[str] = set()
+    compact_names: set[str] = set()
+    for sub in groups[0].sub_command_filters if groups else []:
+        if isinstance(sub, CommandFilter) and sub.command_name in {"猜A", "猜B", "猜C", "猜D"}:
+            compact_names.add(sub.command_name)
+            compact_aliases |= set(getattr(sub, "alias", set()) or set())
+    check(
+        "无空格猜番指令 猜A-D 注册且含小写/猜番别名",
+        compact_names == {"猜A", "猜B", "猜C", "猜D"}
+        and {"猜a", "猜b", "猜c", "猜d", "猜番A", "猜番B", "猜番C", "猜番D"} <= compact_aliases,
+        f"names={sorted(compact_names)} aliases={sorted(compact_aliases)}",
     )
 
     # ---- 真实 FunctionTool：9 个工具、schema 校验、参数描述
@@ -323,6 +343,28 @@ def main() -> int:
             and host_ctx.routes.get("/astrbot_plugin_acgn_query/subscriptions") == ["GET"]
             and host_ctx.routes.get("/astrbot_plugin_acgn_query/subscriptions/action") == ["POST"],
             str(host_ctx.routes),
+        )
+        from astrbot.api.message_components import Image as RealImage
+        from astrbot.api.message_components import Reply as RealReply
+
+        real_reply = RealReply(
+            id="42", chain=[RealImage(file="https://example.invalid/quoted.jpg")]
+        )
+        quoted_images = host_plugin._collect_image_segments([real_reply])
+        check(
+            "真实 Reply.chain 引用图片组件可解析",
+            len(quoted_images) == 1 and isinstance(quoted_images[0], RealImage),
+            str(quoted_images),
+        )
+        mixed_images = host_plugin._collect_image_segments(
+            [real_reply, RealImage(file="https://example.invalid/direct.jpg")]
+        )
+        check(
+            "真实组件：当前消息图片优先于引用图",
+            len(mixed_images) == 2
+            and mixed_images[0].file.endswith("direct.jpg")
+            and mixed_images[1].file.endswith("quoted.jpg"),
+            str([getattr(i, "file", "") for i in mixed_images]),
         )
         kv_saved = asyncio.run(
             console_mod.save_subscription(

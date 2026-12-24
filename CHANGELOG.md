@@ -2,6 +2,32 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.6] - 2026-12-24
+
+### 优化
+
+- **收藏上限 500 → 3000，个人主页内容加量**：
+  - `core/bangumi.py` 新增 `MAX_USER_COLLECTIONS = 3000`（约 60 页 × 50 条）；`fetch_all_user_collections` / `core/shelf.py::fetch_remote_shelf` 默认上限改为 3000，覆盖 1000~2000+ 收藏的账号；`shelf` / meta 带 `limit`，超上限时提示动态显示「超过 3000 条，仅统计前 3000 条」；
+  - `core/profile.py`：高分作品 **4 → 12 条**（4 列 × 3 行）、最近更新 **5 → 10 条**；文本降级同步展示 12 条最高分与 10 条最近更新；`truncated_note` 动态化并传入 `cards.profile_card` / 模板；
+  - 用真实公开用户（1593 条收藏，全量拉取）重生成 `docs/screenshots/profile-card.jpg`（1593 总数/658 已评分/均分 7.70/4998 集；12 高分 + 10 最近）；个人主页图卡高度约 1713px；
+  - 测试：16 条样本验证 12 高分 / 10 最近 / 动态 3000 提示；`fetch_remote_shelf` 默认 3000、可调上限、`truncated` 标记。
+
+### 修复
+
+- **引用图片消息以图搜番失败**：
+  - 根因：QQ 引用消息在 AstrBot 中是 `Reply` 组件，被引用图片位于 `Reply.chain`；旧版只遍历当前消息顶层组件，因此仅同条消息原生图片可用；
+  - `features.py` 新增 `_collect_image_segments` / `_reply_child_segments` / `_image_bytes_from_segment`：递归读取 `Reply.chain`（兼容 `message`/`content` 等字段与 dict 形式、支持嵌套引用，限深并去重）；**当前消息原生图片优先于引用图**；保持插件 HTTP 代理下载优先、AstrBot base64 回退；
+  - 无图提示改为「同条消息附截图，或引用一条含图片的消息再发 /冻鳗 以图搜番」；帮助文本同步；
+  - 测试：v14 新增普通引用 / 空引用混合 / 当前图优先 / 嵌套引用 / dict 引用 / 无图提示；真实宿主新增真实 `Reply`+`Image` 组件解析与优先级检查（并验证真实 `CommandFilter` 别名）。
+- **无空格 `/冻鳗 猜A-D` 误触发 LLM 回复**：
+  - 根因：AstrBot 按空格分词，`/冻鳗 猜A` 的子指令 token 为「猜A」，未注册时落到 LLM；
+  - `main.py` 新增 4 个独立子指令 `猜A` / `猜B` / `猜C` / `猜D`（别名 `猜a-d`、`猜番A-D`/`猜番a-d`），直接委托 `_impl_cmd_quiz(event, "A"…"D")`；`/冻鳗 猜 A`、`/冻鳗 猜番 A` 与提示/跳过/结束保持兼容；
+  - 指令数 **46 → 50**；帮助、猜番卡 note、README 更新为「猜 A-D 或 猜A-D（无需空格）」；v14 覆盖无空格答对/答错/无进行中状态，smoke/real-host 命令表与真实控件注册同步。
+
+### 验证
+
+- 离线测试 **1125 项**全过（v14 235、console 142、cards 158、smoke 204、storage 40 等）；Dashboard E2E **112 项**；真实 AstrBot 4.30.5 宿主 **69 项**（50 指令、7 路由、真实 KV、真实 Reply 组件）；ruff / 严格合规 78 项通过。
+
 ## [1.4.5] - 2026-12-24
 
 ### 修复

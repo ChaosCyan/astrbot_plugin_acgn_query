@@ -10,6 +10,7 @@ import time
 from collections import Counter
 from typing import Any
 
+from .bangumi import MAX_USER_COLLECTIONS
 from .shelf import (
     STATUS_NAMES,
     STATUS_ORDER,
@@ -19,6 +20,8 @@ from .shelf import (
 )
 
 TYPE_ORDER = [2, 1, 4, 3, 5, 6]
+PROFILE_TOP_WORKS = 12
+PROFILE_RECENT_ITEMS = 10
 TYPE_COLORS = {
     "动画": "#ff7a9c",
     "书籍": "#8b7cf6",
@@ -133,7 +136,7 @@ def build_profile_stats(
             -_safe_int(entry.get("ep_status")),
             str(entry.get("title") or ""),
         ),
-    )[:4]
+    )[:PROFILE_TOP_WORKS]
     top_works = [
         {
             "title": str(entry.get("title") or "未命名"),
@@ -151,7 +154,7 @@ def build_profile_stats(
             _safe_int(entry.get("updated_at")),
         ),
         reverse=True,
-    )[:5]
+    )[:PROFILE_RECENT_ITEMS]
     recent = [
         {
             "title": str(entry.get("title") or "未命名"),
@@ -165,6 +168,11 @@ def build_profile_stats(
 
     stamp = int(now if now is not None else time.time())
     nickname = str(profile.get("nickname") or profile.get("username") or "Bangumi 用户")
+    collection_limit = _safe_int(shelf.get("limit")) or MAX_USER_COLLECTIONS
+    truncated = bool(shelf.get("truncated"))
+    truncated_note = (
+        f"收藏超过 {collection_limit} 条，仅统计前 {collection_limit} 条" if truncated else ""
+    )
     return {
         "nickname": nickname,
         "username": str(profile.get("username") or ""),
@@ -186,7 +194,9 @@ def build_profile_stats(
         "updated_at": stamp,
         "updated_label": _format_timestamp(stamp),
         "remote_total": _safe_int(shelf.get("remote_total")) or total,
-        "truncated": bool(shelf.get("truncated")),
+        "truncated": truncated,
+        "truncated_note": truncated_note,
+        "collection_limit": collection_limit,
     }
 
 
@@ -231,11 +241,11 @@ def compose_profile_text(profile: dict[str, Any], stats: dict[str, Any]) -> str:
     if stats.get("recent"):
         lines.append(
             "最近更新："
-            + " ｜ ".join(f"《{item['title']}》{item['status']}" for item in stats["recent"][:4])
+            + " ｜ ".join(f"《{item['title']}》{item['status']}" for item in stats["recent"])
         )
     note = "数据来自 Bangumi 实时拉取"
-    if stats.get("truncated"):
-        note += "（收藏超过 500 条，仅统计前 500 条）"
+    if stats.get("truncated_note"):
+        note += f"（{stats['truncated_note']}）"
     if stats.get("updated_label"):
         note += f" · {stats['updated_label']}"
     lines.append(note)

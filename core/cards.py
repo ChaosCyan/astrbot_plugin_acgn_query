@@ -499,5 +499,6 @@ def profile_card(*, stats: dict[str, Any] | None = None, footer: str = "") -> di
         "recent": recent,
         "updated_label": clip(stats.get("updated_label"), 20),
         "truncated": bool(stats.get("truncated")),
+        "truncated_note": clip(stats.get("truncated_note"), 80),
         "footer": clip(footer, 120),
     }

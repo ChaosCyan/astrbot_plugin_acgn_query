@@ -36,6 +36,9 @@ from .utils import (
 )
 
 # 条目类型编号
+MAX_USER_COLLECTIONS = 3000
+"""单次全量拉取用户收藏的上限（50 条/页；覆盖常见的 1000~2000+ 收藏）。"""
+
 SUBJECT_TYPE_NAMES = {
     1: "书籍",
     2: "动画",
@@ -545,7 +548,7 @@ class BangumiClient:
         username: str,
         access_token: str,
         *,
-        max_items: int = 500,
+        max_items: int = MAX_USER_COLLECTIONS,
         page_size: int = 50,
     ) -> list[dict]:
         """分页拉取用户全部收藏（最多 ``max_items`` 条）。"""

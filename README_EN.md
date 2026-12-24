@@ -1,7 +1,7 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.5-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.6-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
@@ -25,7 +25,7 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 | **Add a session subscription: unified_msg_origin + time + initial switch** | **Admin binding / updating a Bangumi login** |
 | ![Add session subscription](docs/screenshots/console-subscription-add.jpg) | ![Bind login form](docs/screenshots/console-account-bind.jpg) |
 
-| **Bangumi profile card (`/冻鳗 我的` / `/冻鳗 统计` — real profile + collection stats)** |
+| **Bangumi profile card (`/冻鳗 我的` / `/冻鳗 统计` — real 1593-collection profile, 12 top / 10 recent)** |
 | :---: |
 | ![Bangumi profile card](docs/screenshots/profile-card.jpg) |
 
@@ -34,11 +34,11 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 
 - **Four data sources**: Moegirlpedia (MediaWiki API), Bangumi (v0 API), **AniList** (public GraphQL) and **trace.moe** (screenshot search) — all usable without API keys.
 - **Personal ACGN collections (remote-first)**: sign in with your own Bangumi personal access token (DM only); `/冻鳗 想看/在看/看过/搁置/抛弃`, `/冻鳗 评分`, `/冻鳗 短评`, `/冻鳗 进度` **write directly to Bangumi** (read-before-write keeps existing fields); `/冻鳗 书架`, `/冻鳗 我的`, `/冻鳗 统计` **fetch fresh from Bangumi first** on every call; two-way sync and local dirty state were removed in v1.4.5. Multiple AstrBot users each keep separate accounts/caches.
-- **Bangumi profile card**: `/冻鳗 我的` (aliases `资料`/`个人`/`名片`/`profile`/`me`) and `/冻鳗 统计` fetch `/v0/me` + all collections live and render avatar, nickname, sign, join date, totals/ratings/average/episodes, status & type distribution, top tags, top-rated covers and recent updates; text fallback included.
+- **Bangumi profile card**: `/冻鳗 我的` (aliases `资料`/`个人`/`名片`/`profile`/`me`) and `/冻鳗 统计` fetch `/v0/me` + all collections live (up to **3000** entries) and render avatar, nickname, sign, join date, totals/ratings/average/episodes, status & type distribution, top tags, **12 top-rated covers** and **10 recent updates**; text fallback included.
 - **Discovery**: `/冻鳗 对比` (Bangumi × AniList scores), `/冻鳗 本季` (AniList seasonal chart), `/冻鳗 推荐` (AniList recommendations), `/冻鳗 随机` (random pick from Bangumi top pool).
-- **Screenshot search**: `/冻鳗 以图搜番` with a screenshot in the same message (trace.moe; free quota ≈100/24h per IP).
+- **Screenshot search**: `/冻鳗 以图搜番` with a screenshot in the same message **or quoted/replied image message** (reads the quoted image from AstrBot's `Reply.chain`, nested quotes supported; a native image in the current message takes priority) via trace.moe; free quota ≈100/24h per IP.
 - **Per-session daily Japanese-anime push**: each chat independently configures switch & time via `/冻鳗 订阅 ...` or the **WebUI Subscriptions tab**; at the scheduled time the bot sends **today's Japanese anime only** (filtered) as **one image** (covers + titles, up to 24; no personal shelf data); `/冻鳗 今日新番` triggers it manually right now. `context.send_message` is required (not supported on `qq_official`).
-- **Guess-the-anime quiz**: `/冻鳗 猜番` → cover + 4 options; answer with `/冻鳗 猜 A-D`, use `提示 / 跳过 / 结束`.
+- **Guess-the-anime quiz**: `/冻鳗 猜番` → cover + 4 options; answer with `/冻鳗 猜 A-D` **or no-space `/冻鳗 猜A-D` (also lowercase `猜a-d`, `猜番A-D`)**; use `提示 / 跳过 / 结束`.
 - **Provider registry**: unified capability/status registry for all four sources + separate `anilist`, `trace_moe`, `subscriptions` config groups.
 - **Bangumi category shortcuts**: `/冻鳗 动画 <kw>` (anime), `/冻鳗 书籍 <kw>` (books), `/冻鳗 游戏 <kw>` (games),
   `/冻鳗 音乐 <kw>` (music), `/冻鳗 三次元 <kw>` (live-action) search within each Bangumi category; `--sort` / `--limit` still work.
@@ -135,13 +135,13 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 | `/冻鳗 重载` | Reload config (admin) |
 | `/冻鳗 对比 [ID\|name]` | Bangumi × AniList score comparison |
 | `/冻鳗 本季 [N]` / `/冻鳗 推荐 [ID\|name]` / `/冻鳗 随机 [type] [--year YYYY]` | Seasonal chart / recommendations / random pick |
-| `/冻鳗 以图搜番` | Screenshot search via trace.moe (attach image in the same message) |
-| `/冻鳗 猜番` / `/冻鳗 猜 A-D` / `猜 提示\|跳过\|结束` | Guess-the-anime quiz |
+| `/冻鳗 以图搜番` | Screenshot search via trace.moe (attach an image in the same message, **or quote an image message**) |
+| `/冻鳗 猜番` / `/冻鳗 猜 A-D` / **`/冻鳗 猜A-D` (no space)** / `猜 提示\|跳过\|结束` | Guess-the-anime quiz; `猜A`–`猜D` (plus lowercase and `猜番A-D` aliases) are registered subcommands and no longer fall through to the LLM |
 | `/冻鳗 登录` / `/冻鳗 账号` / `/冻鳗 登出` | Bangumi token login (DM only) / status (live-fetches collections) / logout (clears token + local cache) |
 | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃 [ID\|name]` | **Write the collection status directly to Bangumi** (current selection if omitted) |
 | `/冻鳗 评分 …` / `/冻鳗 短评 …` / `/冻鳗 进度 …` | Rate / comment / progress **written directly to Bangumi** (existing fields preserved) |
 | `/冻鳗 书架 [status]` | **Fetch fresh from Bangumi**, then show the shelf list |
-| `/冻鳗 我的` (`资料`/`个人`/`名片`/`profile`/`me`) / `/冻鳗 统计` | **Live Bangumi profile + collection stats rendered as a profile card** (avatar, sign, join date, totals, status/type bars, tags, top-rated works, recent updates) |
+| `/冻鳗 我的` (`资料`/`个人`/`名片`/`profile`/`me`) / `/冻鳗 统计` | **Live Bangumi profile + collection stats rendered as a profile card** (up to 3000 collections; avatar, sign, join date, totals, status/type bars, tags, **12 top-rated works**, **10 recent updates**) |
 | `/冻鳗 同步` (`刷新`/`refresh`) | Force-refresh the collection cache from Bangumi (one-way; two-way sync removed) |
 | `/冻鳗 订阅` | Show this session's daily Japanese-anime push status (also configurable in the WebUI Subscriptions tab) |
 | `/冻鳗 订阅 开启 [HH:MM]` / `/冻鳗 订阅 HH:MM` / `/冻鳗 订阅 时间 HH:MM` | Enable / set time **for this session only** |
@@ -153,8 +153,8 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 
 1. Log in at [bgm.tv](https://bgm.tv), create a personal token at the official [access-token page](https://next.bgm.tv/demo/access-token).
 2. **In a private chat with the bot**, send `/冻鳗 登录 <token>`. Group-chat tokens are rejected and never stored; never paste tokens into groups or issues.
-3. The plugin validates the token with `GET /v0/me`, stores `access_token / username / nickname / uid` per AstrBot user (platform + sender id), and **pulls your Bangumi collections** (up to 500) into a local cache snapshot.
-4. **Every read fetches first**: `/冻鳗 书架`, `/冻鳗 我的`, `/冻鳗 统计`, `/冻鳗 账号` and WebUI account-page loads always call Bangumi for the latest collections and replace the cache before displaying (up to 500 entries; failures are reported / shown as `sync_error` rather than serving stale data as fresh).
+3. The plugin validates the token with `GET /v0/me`, stores `access_token / username / nickname / uid` per AstrBot user (platform + sender id), and **pulls your Bangumi collections** (up to **3000**) into a local cache snapshot.
+4. **Every read fetches first**: `/冻鳗 书架`, `/冻鳗 我的`, `/冻鳗 统计`, `/冻鳗 账号` and WebUI account-page loads always call Bangumi for the latest collections and replace the cache before displaying (up to **3000** entries; failures are reported / shown as `sync_error` rather than serving stale data as fresh).
 5. **Every mutation writes Bangumi directly**: status (`想看/在看/看过/搁置/抛弃`), rating, comment and progress first read the current remote collection (keeping existing rating/comment/tags/progress), merge the change and `POST` it. Failures are reported immediately — no local fake data or pending queue. Progress for anime/live-action goes through Bangumi's episode-collection API; books use `ep_status`. Bangumi v0 has no uncollect endpoint, so remove on the website then `/冻鳗 同步` to refresh.
 6. **Two-way sync removed**: there is no local editable shelf, `dirty` flag, conflict merge or "pending sync". `/冻鳗 同步` (alias `刷新`) and WebUI "refresh" are pull-only. Logging out clears the token and local cache (remote collections stay intact).
 7. Tokens are stored only in plugin storage; they are never logged, shown by `/冻鳗 账号`, or returned by the dashboard (only aggregate counts are shown).
@@ -200,8 +200,26 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 
 - **WebUI subscription "移除" did nothing — root cause & fix**: plugin pages run inside AstrBot Dashboard's iframe, where native `window.confirm` can be blocked. The old remove button (and account logout/clear-cache) called `window.confirm` and silently `return`ed when it was denied. v1.4.5 adds an **in-page confirmation modal** (`#confirm-modal`: title, message, cancel, confirm; ESC/backdrop cancel, focus restore, duplicate-submit guard) used by subscription removal and destructive account actions. The subscription "移除" now actually deletes after confirming. E2E covers: click remove → modal → cancel (record stays) → remove again → confirm → list 5→4, banner, and no native dialogs throughout.
 - **Two-way sync removed → Bangumi is the source of truth**: `sync_shelf`, `dirty`, conflict merge and the pending queue are gone; local data is only a cache snapshot. Status/rating/comment/progress commands read the current remote collection (`GET /v0/users/{username}/collections/{subject_id}`), preserve existing fields, and write directly (`POST`); failures are surfaced, never queued. Every shelf read (commands + WebUI accounts page) fetches fresh from Bangumi first. `/冻鳗 同步` (alias `刷新`) is pull-only. Logout clears token + cache; WebUI actions are now **刷新收藏 / 退出登录 / 清除缓存**, and the "待同步" UI/API semantics were removed.
-- **New Bangumi profile card**: `/冻鳗 我的` (aliases `资料`/`个人`/`名片`/`profile`/`me`) and `/冻鳗 统计` fetch `/v0/me` + all collections live and render a rich image: gradient profile header with avatar, nickname, @username, UID, signature and join date; 4 headline stats (total / rated / average / episodes); status and type distribution bars; top tags; top-4 rated covers with ★; 5 recent updates; comment count and a "first 500 entries only" note. Text fallback is complete. New `core/profile.py`, `core/cards.py::profile_card`, `templates/card_profile.html`, render mapping; real public-user preview included above.
-- **Tests**: offline **1105**; Dashboard E2E **112**; real AstrBot 4.30.5 host **62**; 46 commands (new `cmd_profile` / `/我的`).
+- **New Bangumi profile card**: `/冻鳗 我的` (aliases `资料`/`个人`/`名片`/`profile`/`me`) and `/冻鳗 统计` fetch `/v0/me` + all collections live and render a rich image: gradient profile header with avatar, nickname, @username, UID, signature and join date; 4 headline stats (total / rated / average / episodes); status and type distribution bars; top tags; top-rated covers with ★; recent updates; comment count and a limit note. Text fallback is complete. New `core/profile.py`, `core/cards.py::profile_card`, `templates/card_profile.html`, render mapping; real public-user preview included above. (v1.4.6 raised the cap to 3000 and the sections to 12 top-rated / 10 recent.)
+- **Tests**: offline **1125**; Dashboard E2E **112**; real AstrBot 4.30.5 host **69**; 50 commands (including `cmd_profile` / `/我的` and `猜A–猜D`).
+
+## v1.4.6: collection cap 3000, profile 12/10, quoted-image search, compact quiz answers
+
+1. **Collection cap 500 → 3000; richer profile card**
+   - `MAX_USER_COLLECTIONS = 3000` (~60 pages × 50); `fetch_remote_shelf` / `fetch_all_user_collections` now default to full fetch up to 3000, so 1000–2000+ collection accounts are no longer truncated.
+   - Profile card: **top-rated works 4 → 12** (4 columns × 3 rows, real covers + ★) and **recent updates 5 → 10**; total card height ≈1713px; the overflow note is now dynamic (“more than 3000 entries — first 3000 counted”).
+   - Regenerated `docs/screenshots/profile-card.jpg` from a real public user (1593 collections, all fetched): 1593 total / 658 rated / avg 7.70 / 4998 episodes, with 12 covers and 10 recent rows fully rendered.
+   - Tests: default limit 3000 / adjustable limit / `truncated`; 16-entry fixture verifies 12 top / 10 recent and the dynamic 3000 note.
+
+2. **Quoted image messages now work with `/冻鳗 以图搜番`**
+   - Root cause: a QQ quoted message arrives as an AstrBot `Reply` component, and the quoted image lives in `Reply.chain`; the old code only scanned top-level components of the current message.
+   - Fix: `_collect_image_segments` recursively walks `Reply.chain` (`message`/`content` fields and dict forms too, nested quotes supported, depth-limited and deduplicated); **a native image in the current message takes priority over the quoted one**. Added real `Reply`/`Image` component checks in the host test plus 6 offline quoted-image tests (normal quote, mixed empty quote, current-image priority, nested quote, dict quote, no-image hint).
+   - The no-image hint now says “attach a screenshot in the same message, or quote an image message and send `/冻鳗 以图搜番`”.
+
+3. **No-space `/冻鳗 猜A-D` no longer falls through to the LLM**
+   - Root cause: AstrBot tokenises by whitespace, so `/冻鳗 猜A` yields subcommand token `猜A`; without a registered command it went to LLM chat.
+   - Fix: four new commands `猜A`/`猜B`/`猜C`/`猜D` (aliases `猜a-d`, `猜番A-D`/`猜番a-d`) delegate to `_impl_cmd_quiz(event, "A"/"B"/"C"/"D")`; `/冻鳗 猜 A`, `/冻鳗 猜番 A` and `提示/跳过/结束` are unchanged.
+   - Commands **46 → 50**; v14 covers compact correct/wrong/no-active-quiz and real host checks all four commands + aliases; help text and quiz-card note updated to “猜 A-D or 猜A-D”.
 
 ## WebUI console
 
@@ -240,7 +258,10 @@ AstrBot's plugin page hosts a four-tab console (`views/dashboard/`): **Overview*
 - **WebUI Subscriptions “移除” button does nothing** → fixed in v1.4.5: AstrBot's plugin iframe may block native `window.confirm`, which the old remove button relied on; it now uses an in-page modal (also for account logout / clear cache). Upgrade + reload and confirm in the modal.
 - **How do I mark an anime as watching/completed/wish/dropped?** → after login send `/冻鳗 在看 <ID|name>`, `/冻鳗 看过 …`, `/冻鳗 想看 …`, `/冻鳗 抛弃 …` (or `搁置`). It writes directly to Bangumi; no `/同步` needed, and every `/冻鳗 书架` or `/我的` refetches fresh.
 - **Where did two-way sync / “pending sync” go?** → removed in v1.4.5: there is no local editable shelf, dirty flag or conflict merge. Writes go directly to Bangumi and report failures immediately; `/冻鳗 同步` (alias `刷新`) is pull-only.
-- **How do I get a Bangumi profile image?** → after login send `/冻鳗 我的` (aliases `资料`/`个人`/`名片`/`profile`/`me`) or `/冻鳗 统计`. Each call pulls `/v0/me` + collections live and renders the profile card (avatar, sign, join date, collection/rating stats, status/type bars, tags, top-rated works, recent updates); text fallback is automatic, and >500 entries are counted for the first 500 with a note.
+- **How do I get a Bangumi profile image?** → after login send `/冻鳗 我的` (aliases `资料`/`个人`/`名片`/`profile`/`me`) or `/冻鳗 统计`. Each call pulls `/v0/me` + collections live (up to 3000) and renders the profile card (avatar, sign, join date, collection/rating stats, status/type bars, tags, **12 top-rated works**, **10 recent updates**); text fallback is automatic, and >3000 entries are counted for the first 3000 with a note.
+- **What is the collection limit?** → since v1.4.6 a single full fetch supports up to **3000** entries (~60 pages × 50), covering 1000–2000+ collection accounts. Above 3000 only the first 3000 are counted and the card/shelf says so; remote collections are never modified/deleted.
+- **Quoting an image message with `/冻鳗 以图搜番` did nothing** → fixed in v1.4.6: QQ quoted images live in AstrBot's `Reply.chain`, which the old code never inspected. It now recursively reads quoted images (nested quotes included); a native image in the current message takes priority. Quoting text-only/recalled messages still reports “no usable image”.
+- **`/冻鳗 猜A` without a space got an LLM chat reply** → fixed in v1.4.6: `猜A`/`猜B`/`猜C`/`猜D` are registered subcommands (aliases `猜a-d`, `猜番A-D`), so no-space answers reach the quiz directly; `/冻鳗 猜 A` and `/冻鳗 猜番 A` still work, and `提示/跳过/结束` remain under `/冻鳗 猜 提示` etc.
 - **Logout in the WebUI / a logout left the shelf cached** → since v1.4.5 logout removes the token and clears the local cache (remote collections are untouched); re-login refetches. Use “清除缓存” separately to clear only the local snapshot.
 - **Daily new-anime push not received** → check `/冻鳗 订阅` in that exact chat or the **WebUI → Subscriptions** tab (enabled? time reached? server-local); subscriptions are per session; check platform support for proactive messages (`qq_official` is unsupported) and the `[冻鳗] 发送今日新番失败` log; use `/冻鳗 今日新番` to verify data/rendering immediately.
 - **Want to stop pushes for one group only** → `/冻鳗 订阅 关闭` in that group keeps its time and affects only that group; `/冻鳗 订阅 开启` re-enables it later.
@@ -271,10 +292,10 @@ python tests/verify_live.py --proxy http://127.0.0.1:7890
 
 # CI-only checks
 python tests/test_dashboard_e2e.py   # Playwright console E2E: overview/config/subscriptions/remove-modal/accounts/errors (112 checks)
-python tests/test_real_host.py       # real AstrBot 4.30.5 host smoke (46 commands, 9 tools, real KV storage)
+python tests/test_real_host.py       # real AstrBot 4.30.5 host smoke (50 commands, 9 tools, real KV + real Reply components)
 ```
 
-Current offline suite: **1105 checks**; plus 35 live checks, 112 dashboard browser checks and 62 real-host checks.
+Current offline suite: **1125 checks**; plus 35 live checks, 112 dashboard browser checks and 69 real-host checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guidelines.
 
 - The plugin follows the [AstrBot plugin docs](https://docs.astrbot.app/dev/star/plugin-new.html) and

@@ -29,6 +29,7 @@ from .constants import LOG_PREFIX
 from .core import bangumi as bgm_fmt
 from .core import cards as card_data
 from .core.anilist import pick_best_media
+from .core.bangumi import MAX_USER_COLLECTIONS
 from .core.digest import (
     MAX_DIGEST_ITEMS,
     SubscriptionStore,
@@ -529,30 +530,97 @@ class FeatureCommandsMixin:
             yield result
 
     # ================================================================ 以图搜番
+    @staticmethod
+    def _reply_child_segments(segment: Any) -> list[Any]:
+        """取被引用/回复消息里的组件（AstrBot Reply.chain 等；兼容常见字段）。"""
+        children: list[Any] = []
+        for attr in ("chain", "message", "messages", "content", "quote"):
+            value = getattr(segment, attr, None)
+            if isinstance(value, (list, tuple)):
+                children.extend(item for item in value if item is not None)
+            elif isinstance(value, dict):
+                nested = value.get("chain") or value.get("message") or value.get("content")
+                if isinstance(nested, (list, tuple)):
+                    children.extend(item for item in nested if item is not None)
+                elif attr in ("chain", "message"):
+                    children.append(value)
+        if isinstance(segment, dict):
+            data = segment.get("data") if isinstance(segment.get("data"), dict) else segment
+            nested = data.get("chain") or data.get("message") or data.get("content")
+            if isinstance(nested, (list, tuple)):
+                children.extend(item for item in nested if item is not None)
+        return children
+
+    def _collect_image_segments(
+        self, segments: Any, *, depth: int = 0, seen: set[int] | None = None
+    ) -> list[Any]:
+        """收集图片组件：当前消息优先，其次递归进入引用消息（Reply.chain）。"""
+        if depth > 4:
+            return []
+        seen = set() if seen is None else seen
+        direct: list[Any] = []
+        quoted: list[Any] = []
+        for segment in segments or []:
+            if segment is None or isinstance(segment, (str, bytes)):
+                continue
+            marker = id(segment)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            if isinstance(segment, dict):
+                kind = to_text(segment.get("type")).lower()
+            else:
+                kind = type(segment).__name__.lower()
+            if "image" in kind:
+                direct.append(segment)
+                continue
+            if "reply" in kind or "quote" in kind:
+                children = self._reply_child_segments(segment)
+                if children:
+                    quoted.extend(
+                        self._collect_image_segments(children, depth=depth + 1, seen=seen)
+                    )
+        return direct + quoted
+
+    async def _image_bytes_from_segment(self, segment: Any) -> bytes | None:
+        """从单个图片组件取得字节：优先走插件 HTTP 下载 URL，再回退 AstrBot base64。"""
+        if isinstance(segment, dict):
+            data = segment.get("data") if isinstance(segment.get("data"), dict) else segment
+            raw_url = to_text(data.get("url") or data.get("file") or "").strip()
+            if raw_url.startswith(("http://", "https://")):
+                try:
+                    payload = await self.http.get_bytes(raw_url, max_size=8 * 1024 * 1024)
+                    if payload:
+                        return payload
+                except Exception:  # noqa: BLE001
+                    pass
+            return None
+        raw_url = to_text(getattr(segment, "url", "") or getattr(segment, "file", "")).strip()
+        if raw_url.startswith(("http://", "https://")):
+            try:
+                data = await self.http.get_bytes(raw_url, max_size=8 * 1024 * 1024)
+                if data:
+                    return data
+            except Exception:  # noqa: BLE001 - 回退 AstrBot 转换器
+                pass
+        try:
+            encoded = await segment.convert_to_base64()
+            if encoded:
+                return base64.b64decode(encoded)
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
     async def _image_search_bytes(self, event: AstrMessageEvent) -> bytes | None:
-        """提取图片字节：优先用插件 HTTP（走代理）下载 URL，再回退 AstrBot 的 base64。"""
+        """提取图片字节：支持同消息图片与引用（回复）消息里的图片（Reply.chain）。"""
         try:
             messages = event.get_messages() or []
         except Exception:  # noqa: BLE001
             messages = []
-        for segment in reversed(list(messages)):
-            name = type(segment).__name__.lower()
-            if "image" not in name:
-                continue
-            raw_url = to_text(getattr(segment, "url", "") or getattr(segment, "file", "")).strip()
-            if raw_url.startswith(("http://", "https://")):
-                try:
-                    data = await self.http.get_bytes(raw_url, max_size=8 * 1024 * 1024)
-                    if data:
-                        return data
-                except Exception:  # noqa: BLE001 - 回退 AstrBot 转换器
-                    pass
-            try:
-                encoded = await segment.convert_to_base64()
-                if encoded:
-                    return base64.b64decode(encoded)
-            except Exception:  # noqa: BLE001
-                continue
+        for segment in self._collect_image_segments(messages):
+            data = await self._image_bytes_from_segment(segment)
+            if data:
+                return data
         return None
 
     async def _impl_cmd_image_search(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
@@ -564,7 +632,7 @@ class FeatureCommandsMixin:
         data = await self._image_search_bytes(event)
         if not data:
             yield event.plain_result(
-                "没有在当前消息里找到图片。请把截图和指令放在同一条消息中发送：\n"
+                "没有找到可用的图片。请把截图和指令放在同一条消息中发送，或引用一条含图片的消息再发送 /冻鳗 以图搜番：\n"
                 "（图片）+ /冻鳗 以图搜番"
             )
             return
@@ -707,7 +775,8 @@ class FeatureCommandsMixin:
                 f"（远端返回 {meta.get('remote_total', 0)} 条）"
             )
             if meta.get("truncated"):
-                sync_note += "；收藏超过 500 条，仅缓存前 500 条"
+                limit = int(meta.get("limit") or MAX_USER_COLLECTIONS)
+                sync_note += f"；收藏超过 {limit} 条，仅缓存前 {limit} 条"
         except Exception as exc:  # noqa: BLE001
             sync_note = f"登录成功，但首次拉取收藏失败：{str(exc)[:160]}（稍后可 /冻鳗 同步 重试）"
             await self._refresh_feature_counts()
@@ -793,7 +862,8 @@ class FeatureCommandsMixin:
             f"缓存更新时间：{self._format_ts(meta.get('fetched_at'))}",
         ]
         if meta.get("truncated"):
-            lines.append("⚠️ 远端收藏超过 500 条，仅缓存前 500 条。")
+            limit = int(meta.get("limit") or MAX_USER_COLLECTIONS)
+            lines.append(f"⚠️ 远端收藏超过 {limit} 条，仅缓存前 {limit} 条。")
         lines.append("已取消双向同步：本地不再保留待推送修改，所有指令修改都直接写入 Bangumi。")
         yield event.plain_result("\n".join(lines))
 
@@ -1028,7 +1098,8 @@ class FeatureCommandsMixin:
         subtitle = f"{account.get('nickname') or account.get('username') or ''} ｜ {stats['total']} 部 ｜ {status_summary}"
         note = f"还有 {max(0, len(entries) - 18)} 部未显示" if len(entries) > 18 else ""
         if meta.get("truncated"):
-            note = (note + "；" if note else "") + "远端收藏超过 500 条，仅显示前 500 条"
+            limit = int(meta.get("limit") or MAX_USER_COLLECTIONS)
+            note = (note + "；" if note else "") + f"远端收藏超过 {limit} 条，仅显示前 {limit} 条"
         note = (
             note + "；" if note else ""
         ) + f"实时拉取：{self._format_ts(meta.get('fetched_at'))}"
@@ -1377,7 +1448,7 @@ class FeatureCommandsMixin:
 
     # ================================================================ 猜番
     async def _impl_cmd_quiz(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """群聊猜番：/冻鳗 猜番 开始，/冻鳗 猜 A-D 作答，/冻鳗 猜 提示/跳过/结束。"""
+        """群聊猜番：/冻鳗 猜番 开始，/冻鳗 猜 A-D 或 猜A-D 作答，/冻鳗 猜 提示/跳过/结束。"""
         event.stop_event()
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
@@ -1424,7 +1495,7 @@ class FeatureCommandsMixin:
                 cover=cover_uri,
                 options=current.get("options") or [],
                 hint="",
-                note="回复 /冻鳗 猜 A-D 作答 · /冻鳗 猜 提示 / 跳过",
+                note="回复 /冻鳗 猜 A-D 或 猜A-D 作答 · /冻鳗 猜 提示 / 跳过",
                 round_no=int(round_state.get("round") or 1),
             )
             options = current.get("options") or []
@@ -1434,7 +1505,9 @@ class FeatureCommandsMixin:
             ]
             for index, option in enumerate(options):
                 lines.append(f"{'ABCD'[index]}. {option}")
-            lines.append("回复 /冻鳗 猜 A-D（或 1-4）作答；/冻鳗 猜 提示；/冻鳗 猜 跳过。")
+            lines.append(
+                "回复 /冻鳗 猜 A-D（或 猜A-D，不加空格也行；1-4）作答；/冻鳗 猜 提示；/冻鳗 猜 跳过。"
+            )
             fallback = "\n".join(lines)
             return card, fallback
 
@@ -1482,7 +1555,7 @@ class FeatureCommandsMixin:
 
         if not current:
             yield event.plain_result(
-                "当前没有进行中的猜番，发送 /冻鳗 猜番 开始，或 /冻鳗 猜 A-D 作答。"
+                "当前没有进行中的猜番，发送 /冻鳗 猜番 开始，或 /冻鳗 猜 A-D / 猜A-D 作答。"
             )
             return
         options = current.get("options") or []
@@ -1511,5 +1584,5 @@ class FeatureCommandsMixin:
                     yield result
             return
         yield event.plain_result(
-            f"❌ 不对哦，再想想～（你选了 {'ABCD'[choice]}，回复 /冻鳗 猜 A-D 继续，或 /冻鳗 猜 提示 / 跳过）"
+            f"❌ 不对哦，再想想～（你选了 {'ABCD'[choice]}，回复 /冻鳗 猜 A-D 或 猜A-D 继续，或 /冻鳗 猜 提示 / 跳过）"
         )

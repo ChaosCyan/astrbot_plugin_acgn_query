@@ -25,7 +25,7 @@ python tests/test_market_compliance.py --strict
 cd astrbot_plugin_acgn_query
 git init
 git add .
-git commit -m "feat: astrbot_plugin_acgn_query v1.4.5"
+git commit -m "feat: astrbot_plugin_acgn_query v1.4.6"
 git branch -M main
 git remote add origin https://github.com/ChaosCyan/astrbot_plugin_acgn_query.git
 git push -u origin main
@@ -38,8 +38,8 @@ git push -u origin main
 市场按 `metadata.yaml` 的 `version` 识别版本，打 tag 便于回溯：
 
 ```bash
-git tag v1.4.5
-git push origin v1.4.5
+git tag v1.4.6
+git push origin v1.4.6
 ```
 
 ## 3. 在 AstrBot Cloud 提交
@@ -55,14 +55,14 @@ git push origin v1.4.5
 - [ ] `version` 为语义化版本且不带 `v` 前缀；
 - [ ] `repo` 是真实可访问的 GitHub HTTPS 地址；
 - [ ] `author` 不含 `/`，且与仓库所有者一致（市场据此去重）；
-- [ ] 压缩包 **< 16MB**（当前约 2.0MB）；
+- [ ] 压缩包 **< 16MB**（当前约 2.1MB）；
 - [ ] 包内无 `__pycache__`、`.git`、`tests/_preview`、`.venv`；
 - [ ] `logo.png` 存在（256×256）；
 - [ ] `README.md` 含功能介绍、安装、配置、指令、常见问题与许可证；
 - [ ] `LICENSE` 存在（MIT）；
 - [ ] 依赖只列 `aiohttp`（AstrBot 本体已含 `aiohttp` 与 `pillow`）；
 - [ ] 运行 `ruff check .` 与 `ruff format --check .` 通过；
-- [ ] 运行全部测试通过（离线 1105 项）。
+- [ ] 运行全部测试通过（离线 1125 项）。
 
 ## 5. 版本升级流程
 

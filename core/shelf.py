@@ -23,7 +23,7 @@ import re
 import time
 from typing import Any
 
-from .bangumi import BangumiClient
+from .bangumi import MAX_USER_COLLECTIONS, BangumiClient
 from .http import HttpError
 from .utils import clamp, to_text
 
@@ -349,7 +349,7 @@ async def fetch_remote_shelf(
     bgm: BangumiClient,
     account: dict[str, Any],
     *,
-    max_items: int = 500,
+    max_items: int = MAX_USER_COLLECTIONS,
     page_size: int = 50,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """从 Bangumi 拉取全部收藏并构造全新的缓存快照（绝不读旧本地内容）。"""
@@ -373,8 +373,14 @@ async def fetch_remote_shelf(
         "updated_at": now,
         "remote_total": len(rows),
         "truncated": truncated,
+        "limit": max_items,
     }
-    return shelf, {"remote_total": len(rows), "truncated": truncated, "fetched_at": now}
+    return shelf, {
+        "remote_total": len(rows),
+        "truncated": truncated,
+        "fetched_at": now,
+        "limit": max_items,
+    }
 
 
 def _merge_subject_metadata(entry: dict[str, Any], subject: dict[str, Any]) -> dict[str, Any]:

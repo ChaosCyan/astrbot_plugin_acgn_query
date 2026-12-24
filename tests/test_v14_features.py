@@ -182,6 +182,13 @@ class ImageStub:
         return base64.b64encode(self.payload).decode()
 
 
+class ReplyStub:
+    """模拟 AstrBot Reply 组件：chain 里带被引用消息的图片等组件。"""
+
+    def __init__(self, chain=None):
+        self.chain = chain or []
+
+
 class FakeBgm:
     def __init__(self):
         self.accounts = {}
@@ -215,6 +222,7 @@ class FakeBgm:
         self.browse_calls = []
         self.search_calls = []
         self.fail_writes = False
+        self.fetch_limits = []
 
     def _brief(self, sid: int) -> dict:
         s = self.subjects[sid]
@@ -293,11 +301,12 @@ class FakeBgm:
         }
 
     async def fetch_all_user_collections(
-        self, username, access_token, *, max_items=500, page_size=50
+        self, username, access_token, *, max_items=3000, page_size=50
     ):
         if access_token != "valid-token":
             raise HttpError("HTTP 401", status=401)
-        return [copy.deepcopy(item) for item in self.collections.values()]
+        self.fetch_limits.append(max_items)
+        return [copy.deepcopy(item) for item in self.collections.values()][:max_items]
 
     async def get_user_collection(self, username, subject_id, access_token):
         if access_token != "valid-token":
@@ -977,7 +986,24 @@ def test_shelf_unit() -> None:
         len(shelf["items"]) == 1 and "50001" in shelf["items"],
         str(meta),
     )
-    check("fetch_remote_shelf 元信息", meta["remote_total"] == 1 and meta["truncated"] is False)
+    check(
+        "fetch_remote_shelf 元信息 / 默认上限 3000",
+        meta["remote_total"] == 1
+        and meta["truncated"] is False
+        and meta.get("limit") == 3000
+        and shelf.get("limit") == 3000
+        and bgm.fetch_limits[-1] == 3000,
+        str(meta),
+    )
+    limited, limited_meta = run(shelf_mod.fetch_remote_shelf(bgm, account, max_items=1))
+    check(
+        "拉取上限可调并正确标记 truncated",
+        len(limited["items"]) == 1
+        and limited_meta["truncated"] is True
+        and limited_meta["limit"] == 1
+        and limited.get("limit") == 1,
+        str(limited_meta),
+    )
     stale = {"version": 1, "items": {"99999": {"subject_id": 99999, "title": "旧缓存幽灵"}}}
     fresh, _meta = run(shelf_mod.fetch_remote_shelf(bgm, account))
     check(
@@ -1134,7 +1160,7 @@ def test_shelf_unit() -> None:
 
 
 def test_profile_unit() -> None:
-    print("\n[2b] Bangumi 个人主页：统计 + 文本 + 卡片数据")
+    print("\n[2b] Bangumi 个人主页：统计（高分 12 / 最近 10 / 上限 3000）+ 文本 + 卡片数据")
     profile_mod = importlib.import_module(f"{PACKAGE}.core.profile")
     cards_mod = importlib.import_module(f"{PACKAGE}.core.cards")
     profile = {
@@ -1146,48 +1172,59 @@ def test_profile_unit() -> None:
         "sign": "看番，然后写代码。",
         "reg_time": "2020-01-02T03:04:05+08:00",
     }
-    shelf = {
-        "version": 1,
-        "remote_total": 3,
-        "items": {
-            "1": {
-                "subject_id": 1,
-                "subject_type": 2,
-                "title": "命运石之门",
-                "image": "https://example.invalid/1.jpg",
-                "status": 2,
-                "rate": 9,
-                "comment": "神作",
-                "tags": ["科幻", "神作"],
-                "ep_status": 24,
-                "remote_updated_at": "2026-12-22T10:00:00+08:00",
-            },
-            "2": {
-                "subject_id": 2,
-                "subject_type": 1,
-                "title": "测试书",
-                "image": "",
-                "status": 1,
-                "rate": 0,
-                "comment": "",
-                "tags": ["科幻"],
-                "ep_status": 0,
-                "remote_updated_at": "2026-12-20T10:00:00+08:00",
-            },
-            "3": {
-                "subject_id": 3,
-                "subject_type": 2,
-                "title": "在看动画",
-                "image": "https://example.invalid/3.jpg",
-                "status": 3,
-                "rate": 7,
-                "comment": "",
-                "tags": ["日常"],
-                "ep_status": 4,
-                "remote_updated_at": "2026-12-23T10:00:00+08:00",
-            },
+    items = {
+        "1": {
+            "subject_id": 1,
+            "subject_type": 2,
+            "title": "命运石之门",
+            "image": "https://example.invalid/1.jpg",
+            "status": 2,
+            "rate": 9,
+            "comment": "神作",
+            "tags": ["科幻", "神作"],
+            "ep_status": 24,
+            "remote_updated_at": "2026-12-22T10:00:00+08:00",
+        },
+        "2": {
+            "subject_id": 2,
+            "subject_type": 1,
+            "title": "测试书",
+            "image": "",
+            "status": 1,
+            "rate": 0,
+            "comment": "",
+            "tags": ["科幻"],
+            "ep_status": 0,
+            "remote_updated_at": "2026-12-20T10:00:00+08:00",
+        },
+        "3": {
+            "subject_id": 3,
+            "subject_type": 2,
+            "title": "在看动画",
+            "image": "https://example.invalid/3.jpg",
+            "status": 3,
+            "rate": 7,
+            "comment": "",
+            "tags": ["日常"],
+            "ep_status": 4,
+            "remote_updated_at": "2026-12-23T10:00:00+08:00",
         },
     }
+    # 追加 13 条：其中 10 条有评分（8 分）→ 共 12 条已评分，验证高分作品 12 条 / 最近更新 10 条
+    for idx in range(4, 17):
+        items[str(idx)] = {
+            "subject_id": idx,
+            "subject_type": 2,
+            "title": f"作品{idx:02d}",
+            "image": f"https://example.invalid/{idx}.jpg",
+            "status": 2,
+            "rate": 8 if idx <= 13 else 0,
+            "comment": "",
+            "tags": ["动画"] if idx == 4 else [],
+            "ep_status": 1,
+            "remote_updated_at": f"2026-12-{17 - idx:02d}T10:00:00+08:00",
+        }
+    shelf = {"version": 1, "remote_total": 16, "limit": 3000, "items": items}
     stats = profile_mod.build_profile_stats(profile, shelf, now=1790000000)
     check(
         "资料统计：昵称/用户名/UID",
@@ -1201,51 +1238,106 @@ def test_profile_unit() -> None:
     )
     check(
         "收藏总数/已评分/平均分",
-        stats["total"] == 3 and stats["rated_count"] == 2 and stats["avg_score"] == 8.0,
+        stats["total"] == 16 and stats["rated_count"] == 12 and stats["avg_score"] == 8.0,
+        f"{stats['total']}/{stats['rated_count']}/{stats['avg_score']}",
     )
-    check("状态分布", stats["by_status"] == {3: 1, 1: 1, 2: 1, 4: 0, 5: 0}, str(stats["by_status"]))
+    check(
+        "状态分布",
+        stats["by_status"] == {3: 1, 1: 1, 2: 14, 4: 0, 5: 0},
+        str(stats["by_status"]),
+    )
     check(
         "追番集数（动画/三次元 ep_status）",
-        stats["episode_total"] == 28,
+        stats["episode_total"] == 41,
         str(stats["episode_total"]),
     )
     check(
         "类型分布",
-        {row["name"]: row["count"] for row in stats["type_rows"]} == {"动画": 2, "书籍": 1},
+        {row["name"]: row["count"] for row in stats["type_rows"]} == {"动画": 15, "书籍": 1},
         str(stats["type_rows"]),
     )
     check(
         "常用标签排序", stats["tag_rows"][0] == {"name": "科幻", "count": 2}, str(stats["tag_rows"])
     )
     check(
-        "高分作品排序",
-        stats["top_works"][0]["title"] == "命运石之门"
+        "高分作品 12 条（按评分降序）",
+        len(stats["top_works"]) == 12
+        and stats["top_works"][0]["title"] == "命运石之门"
         and stats["top_works"][0]["rate"] == 9
-        and len(stats["top_works"]) == 2,
+        and stats["top_works"][-1]["title"] == "在看动画"
+        and stats["top_works"][-1]["rate"] == 7,
+        str([(w["title"], w["rate"]) for w in stats["top_works"]]),
     )
     check(
-        "最近更新排序",
-        stats["recent"][0]["title"] == "在看动画" and stats["recent"][0]["status"] == "在看",
+        "最近更新 10 条（按时间倒序）",
+        len(stats["recent"]) == 10
+        and stats["recent"][0]["title"] == "在看动画"
+        and stats["recent"][0]["status"] == "在看"
+        and stats["recent"][-1]["title"] == "作品10",
+        str([r["title"] for r in stats["recent"]]),
     )
     check("短评条数", stats["comment_count"] == 1)
+    check(
+        "未超上限无截断提示",
+        stats["truncated"] is False
+        and stats["truncated_note"] == ""
+        and stats["collection_limit"] == 3000,
+    )
     text = profile_mod.compose_profile_text(profile, stats)
     check(
-        "个人主页文本降级",
+        "个人主页文本降级（含 12 高分 / 10 最近）",
         "测试员" in text
         and "Bangumi 个人主页" in text
-        and "收藏总数 3" in text
+        and "收藏总数 16" in text
         and "平均分 8.00" in text
-        and "待同步" not in text,
+        and "待同步" not in text
+        and text.count("★") == 12
+        and "作品10" in text
+        and "最近更新：" in text,
+    )
+    check(
+        "文本最近更新含 10 条", text.split("最近更新：", 1)[1].split("\n", 1)[0].count("《") == 10
     )
     card = cards_mod.profile_card(stats=stats)
     check(
-        "个人主页卡片数据",
+        "个人主页卡片数据（12 高分 / 10 最近）",
         card["kind"] == "profile"
         and card["nickname"] == "测试员"
-        and card["total"] == 3
+        and card["total"] == 16
         and card["avg_score_text"] == "8.00"
-        and len(card["top_works"]) == 2,
+        and len(card["top_works"]) == 12
+        and len(card["recent"]) == 10
+        and card["truncated_note"] == "",
+        f"top={len(card['top_works'])} recent={len(card['recent'])}",
     )
+
+    # 超过上限：动态提示 3000（不再写死 500）
+    trunc_shelf = {
+        "version": 1,
+        "remote_total": 3000,
+        "limit": 3000,
+        "truncated": True,
+        "items": {key: items[key] for key in ("1", "2", "3")},
+    }
+    trunc_stats = profile_mod.build_profile_stats(profile, trunc_shelf, now=1790000000)
+    check(
+        "超上限提示动态使用 3000",
+        trunc_stats["truncated"] is True
+        and trunc_stats["collection_limit"] == 3000
+        and trunc_stats["truncated_note"] == "收藏超过 3000 条，仅统计前 3000 条",
+        trunc_stats.get("truncated_note", ""),
+    )
+    trunc_text = profile_mod.compose_profile_text(profile, trunc_stats)
+    check(
+        "文本超上限提示为 3000 条", "仅统计前 3000 条" in trunc_text and "500 条" not in trunc_text
+    )
+    trunc_card = cards_mod.profile_card(stats=trunc_stats)
+    check(
+        "卡片超上限提示为 3000 条",
+        "3000" in trunc_card["truncated_note"] and trunc_card["truncated"] is True,
+        trunc_card.get("truncated_note", ""),
+    )
+
     empty_stats = profile_mod.build_profile_stats(
         {"id": 1, "username": "newbie", "nickname": "萌新"}, {"items": {}}, now=1790000000
     )
@@ -1280,19 +1372,24 @@ def test_profile_unit() -> None:
         and "data:image/jpeg;base64,AVATAR" in html_profile,
     )
     check(
-        "个人主页模板渲染统计/标签/高分作品",
+        "个人主页模板渲染统计/标签/高分作品 12 条",
         "收藏总数" in html_profile
-        and ">3<" in html_profile
+        and ">16<" in html_profile
         and "8.00" in html_profile
         and "在看" in html_profile
         and "科幻" in html_profile
         and "命运石之门" in html_profile
         and "data:image/jpeg;base64,COVER" in html_profile
-        and "已写 1 条短评" in html_profile,
+        and "已写 1 条短评" in html_profile
+        and "Top 12" in html_profile
+        and "作品10" in html_profile
+        and "作品13" in html_profile,
+        "top12/cover/works13 check",
     )
     check(
-        "个人主页模板渲染最近更新/页脚",
+        "个人主页模板渲染最近更新 10 条/页脚",
         "最近更新" in html_profile
+        and "最近 10 条" in html_profile
         and "在看动画" in html_profile
         and "我是冻鳗糕手" in html_profile,
     )
@@ -1302,6 +1399,11 @@ def test_profile_unit() -> None:
         and "width=820" in html_profile
         and "width: 776px" in html_profile
         and "min-height: 100vh" in html_profile,
+    )
+    trunc_html = env.get_template("card_profile.html").render(card=trunc_card)
+    check(
+        "个人主页模板渲染动态 3000 条提示",
+        "仅统计前 3000 条" in trunc_html and "500 条" not in trunc_html,
     )
     empty_html = env.get_template("card_profile.html").render(card=empty_card)
     check(
@@ -1599,9 +1701,81 @@ def test_commands() -> None:
         image_text[:300],
     )
     check("以图搜番调用 trace 客户端", trace.called == 1 and trace.payload == b"\xff\xd8\xffdummy")
+
+    # 引用（回复）含图片的消息：AstrBot Reply.chain 里带 Image → 应能识别
+    quote_ev = VEvent(
+        private=True,
+        sender="u1",
+        messages=[ReplyStub(chain=[ImageStub(b"\xff\xd8\xffquoted")])],
+    )
+    run(_collect(plugin.cmd_image_search(quote_ev, "")))
+    quote_text = "\n".join(quote_ev.outputs)
+    check(
+        "引用图片消息可识别（Reply.chain）",
+        "以图搜番结果" in quote_text
+        and "Steins;Gate" in quote_text
+        and trace.payload == b"\xff\xd8\xffquoted",
+        quote_text[:200],
+    )
+    # 引用链里混入空引用/非图片段时，仍应继续找到后面的引用图片
+    quote_mixed = VEvent(
+        private=True,
+        sender="u1",
+        messages=[
+            ReplyStub(chain=[]),
+            ReplyStub(chain=[ImageStub(b"\xff\xd8\xffqqquote")]),
+        ],
+    )
+    run(_collect(plugin.cmd_image_search(quote_mixed, "")))
+    check(
+        "引用图 + 空引用混合时仍可识别",
+        "以图搜番结果" in "\n".join(quote_mixed.outputs)
+        and trace.payload == b"\xff\xd8\xffqqquote",
+    )
+    # 当前消息原生图片优先于引用图
+    both_ev = VEvent(
+        private=True,
+        sender="u1",
+        messages=[
+            ReplyStub(chain=[ImageStub(b"\xff\xd8\xffquoted-old")]),
+            ImageStub(b"\xff\xd8\xffdirect-new"),
+        ],
+    )
+    run(_collect(plugin.cmd_image_search(both_ev, "")))
+    check("当前消息原生图片优先于引用图", trace.payload == b"\xff\xd8\xffdirect-new")
+    # 嵌套引用（引用一条引用图片的消息）
+    nested_ev = VEvent(
+        private=True,
+        sender="u1",
+        messages=[ReplyStub(chain=[ReplyStub(chain=[ImageStub(b"\xff\xd8\xffnested")])])],
+    )
+    run(_collect(plugin.cmd_image_search(nested_ev, "")))
+    check(
+        "嵌套引用图片可识别",
+        "以图搜番结果" in "\n".join(nested_ev.outputs) and trace.payload == b"\xff\xd8\xffnested",
+    )
+    # 兼容 dict 形式的 Reply 组件（{type: reply, data: {chain: [...]}}）
+    dict_reply_ev = VEvent(
+        private=True,
+        sender="u1",
+        messages=[{"type": "reply", "data": {"chain": [ImageStub(b"\xff\xd8\xffdict")]}}],
+    )
+    run(_collect(plugin.cmd_image_search(dict_reply_ev, "")))
+    check(
+        "dict 形式引用图片可识别",
+        "以图搜番结果" in "\n".join(dict_reply_ev.outputs) and trace.payload == b"\xff\xd8\xffdict",
+    )
+
     no_image_ev = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_image_search(no_image_ev, "")))
-    check("无图时提示", "没有在当前消息里找到图片" in "\n".join(no_image_ev.outputs))
+    no_image_text = "\n".join(no_image_ev.outputs)
+    check(
+        "无图时提示支持同条或引用图片",
+        "没有找到可用的图片" in no_image_text
+        and "引用一条含图片的消息" in no_image_text
+        and "同一条消息" in no_image_text,
+        no_image_text,
+    )
 
     # 订阅 + 今日新番：逐会话启停/时间、封面图卡、手动触发
     digest_mod = importlib.import_module(f"{PACKAGE}.core.digest")
@@ -1833,11 +2007,43 @@ def test_commands() -> None:
     answer_text = "\n".join(quiz_ev.outputs[before:])
     check("猜番答对", "答对了" in answer_text and "已答对 1 题" in answer_text, answer_text[:200])
     check("答对后自动展示详情", "作品" in answer_text)
+
+    # 无空格指令：/冻鳗 猜A-D（不经 LLM）→ 直接作答
+    run(_collect(plugin.cmd_quiz(quiz_ev, "开始")))
+    state2 = plugin._quiz_states.get(plugin._scope(quiz_ev), {})
+    current2 = state2.get("current") or {}
+    letter2 = "ABCD"[current2.get("answer_index", 0)]
+    before = len(quiz_ev.outputs)
+    run(_collect(getattr(plugin, f"cmd_guess_{letter2.lower()}")(quiz_ev)))
+    compact_correct = "\n".join(quiz_ev.outputs[before:])
+    check(
+        "无空格 /猜X 直接走猜番并答对（不落入 LLM）",
+        "答对了" in compact_correct and "已答对 2 题" in compact_correct,
+        compact_correct[:200],
+    )
+    check(
+        "四个无空格猜番 handler 均存在",
+        all(callable(getattr(plugin, f"cmd_guess_{x}", None)) for x in "abcd"),
+    )
+    run(_collect(plugin.cmd_quiz(quiz_ev, "开始")))
+    state3 = plugin._quiz_states.get(plugin._scope(quiz_ev), {})
+    current3 = state3.get("current") or {}
+    answer3 = "ABCD"[current3.get("answer_index", 0)]
+    wrong3 = next(letter for letter in "ABCD" if letter != answer3)
+    run(_collect(getattr(plugin, f"cmd_guess_{wrong3.lower()}")(quiz_ev)))
+    check(
+        "无空格 /猜X 答错时仍由猜番提示而非 LLM",
+        "不对哦" in quiz_ev.outputs[-1],
+        quiz_ev.outputs[-1][:200],
+    )
+
     run(_collect(plugin.cmd_quiz(quiz_ev, "开始")))
     run(_collect(plugin.cmd_quiz(quiz_ev, "跳过")))
     check("跳过看答案", any("答案是：" in m for m in quiz_ev.outputs[-3:]))
     run(_collect(plugin.cmd_quiz(quiz_ev, "结束")))
     check("结束猜番", "已结束猜番" in quiz_ev.outputs[-1])
+    run(_collect(plugin.cmd_guess_a(quiz_ev)))
+    check("无进行中猜番时 /猜A 给出猜番提示", "当前没有进行中的猜番" in quiz_ev.outputs[-1])
 
     # 未登录用户书架指令提示登录
     stranger = VEvent(private=True, sender="u9")

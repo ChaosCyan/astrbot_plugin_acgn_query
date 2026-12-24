@@ -154,6 +154,7 @@
 {% set recent = card.recent %}
 {% set comment_count = card.comment_count %}
 {% set truncated = card.truncated %}
+{% set truncated_note = card.truncated_note %}
 {% set updated_label = card.updated_label %}
 {% set footer = card.footer %}
 <div class="card">
@@ -255,9 +256,9 @@
     {% endif %}
 
     {% if comment_count %}
-    <div class="trunc">✍️ 已写 {{ comment_count }} 条短评 · 数据来自 Bangumi 实时拉取{% if truncated %}（收藏超过 500 条，仅统计前 500 条）{% endif %}</div>
-    {% elif truncated %}
-    <div class="trunc">收藏超过 500 条，仅统计前 500 条。</div>
+    <div class="trunc">✍️ 已写 {{ comment_count }} 条短评 · 数据来自 Bangumi 实时拉取{% if truncated_note %}（{{ truncated_note }}）{% endif %}</div>
+    {% elif truncated_note %}
+    <div class="trunc">{{ truncated_note }}。</div>
     {% endif %}
 
     <div class="footer">

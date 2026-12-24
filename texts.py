@@ -48,8 +48,8 @@ Bangumi（结构化数据）
 /冻鳗 本季 [数量]             AniList 本季新番（按热度，默认 10 条）
 /冻鳗 推荐 [ID|名称]          AniList 相似作品推荐
 /冻鳗 随机 [动画|书籍|游戏|音乐|三次元] [--年份 2020]   随机盲盒
-/冻鳗 以图搜番               同一条消息附截图，识别动画/集数/时间点
-/冻鳗 猜番                   猜番：/冻鳗 猜 A-D 作答，猜 提示 / 跳过 / 结束
+/冻鳗 以图搜番               同条消息附截图，或引用含图片的消息，识别动画/集数/时间点
+/冻鳗 猜番                   猜番：/冻鳗 猜 A-D 或 猜A-D（无需空格）作答，猜 提示 / 跳过 / 结束
 
 Bangumi 个人账号 / 收藏（远端为准；指令直接管理 Bangumi，每次查看自动实时拉取）：
 /冻鳗 登录                   查看登录方法（私聊发送 /冻鳗 登录 <个人令牌>）
@@ -126,8 +126,8 @@ Moegirlpedia (narrative content)
 /acgn season [N]             AniList current-season chart (by popularity)
 /acgn recommend [ID|name]    AniList similar-work recommendations
 /acgn random [type] [--year YYYY]   Random pick (动画/书籍/游戏/音乐/三次元)
-/acgn image                  Attach a screenshot in the same message (trace.moe)
-/acgn quiz                   Guess-the-anime game: /acgn 猜 A-D, 提示 / 跳过 / 结束
+/acgn image                  Attach a screenshot in the same message or quote an image message (trace.moe)
+/acgn quiz                   Guess-the-anime game: /acgn 猜 A-D or 猜A-D, 提示 / 跳过 / 结束
 /acgn login                  Bangumi personal-token login help (send token in DM only)
 /acgn account / logout       Login status / logout
 /acgn 想看|在看|看过|搁置|抛弃 [ID|name]   Set collection status directly on Bangumi (current selection if omitted)

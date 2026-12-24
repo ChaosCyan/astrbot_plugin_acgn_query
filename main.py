@@ -456,7 +456,7 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
 
     @acgn.command("以图搜番", alias={"sauce", "搜图", "image"})
     async def cmd_image_search(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """上传截图识别动画作品 / 集数 / 时间点（trace.moe）"""
+        """上传/引用截图识别动画作品 / 集数 / 时间点（trace.moe；支持同条消息或引用图片）"""
         async for result in self._impl_cmd_image_search(event, args):
             yield result
 
@@ -564,6 +564,30 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
 
     @acgn.command("猜番", alias={"猜", "quiz"})
     async def cmd_quiz(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """猜番：/冻鳗 猜番 开始，/冻鳗 猜 A-D 作答，/冻鳗 猜 提示/跳过/结束"""
+        """猜番：/冻鳗 猜番 开始，/冻鳗 猜 A-D 或 猜A-D 作答，/冻鳗 猜 提示/跳过/结束"""
         async for result in self._impl_cmd_quiz(event, args):
+            yield result
+
+    @acgn.command("猜A", alias={"猜a", "猜番A", "猜番a"})
+    async def cmd_guess_a(self, event: AstrMessageEvent):
+        """猜番作答 A（无需空格：/冻鳗 猜A、/冻鳗 猜番A）"""
+        async for result in self._impl_cmd_quiz(event, "A"):
+            yield result
+
+    @acgn.command("猜B", alias={"猜b", "猜番B", "猜番b"})
+    async def cmd_guess_b(self, event: AstrMessageEvent):
+        """猜番作答 B（无需空格：/冻鳗 猜B、/冻鳗 猜番B）"""
+        async for result in self._impl_cmd_quiz(event, "B"):
+            yield result
+
+    @acgn.command("猜C", alias={"猜c", "猜番C", "猜番c"})
+    async def cmd_guess_c(self, event: AstrMessageEvent):
+        """猜番作答 C（无需空格：/冻鳗 猜C、/冻鳗 猜番C）"""
+        async for result in self._impl_cmd_quiz(event, "C"):
+            yield result
+
+    @acgn.command("猜D", alias={"猜d", "猜番D", "猜番d"})
+    async def cmd_guess_d(self, event: AstrMessageEvent):
+        """猜番作答 D（无需空格：/冻鳗 猜D、/冻鳗 猜番D）"""
+        async for result in self._impl_cmd_quiz(event, "D"):
             yield result
