@@ -16,6 +16,8 @@ from typing import Any
 # 候选列表的种类
 KIND_BANGUMI_SUBJECT = "bangumi_subject"
 KIND_MOEGIRL_PAGE = "moegirl_page"
+KIND_BANGUMI_CHARACTER = "bangumi_character"
+KIND_BANGUMI_PERSON = "bangumi_person"
 
 
 @dataclass

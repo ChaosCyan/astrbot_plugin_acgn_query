@@ -2733,6 +2733,340 @@ def test_real_pipeline_multi_yield() -> None:
     )
 
 
+def test_entity_name_search() -> None:
+    print("\n[2n] 角色/人物名称搜索：/人物 角色 牧濑红莉栖、/角色、/作品 与多候选")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    bgm_mod = importlib.import_module(f"{PACKAGE}.core.bangumi")
+    selection_mod = importlib.import_module(f"{PACKAGE}.core.selection")
+
+    check(
+        "角色名归一化：牧瀬紅莉栖 == 牧濑红莉栖",
+        bgm_mod.normalize_entity_name("牧瀬紅莉栖") == bgm_mod.normalize_entity_name("牧濑红莉栖"),
+        bgm_mod.normalize_entity_name("牧瀬紅莉栖"),
+    )
+    check(
+        "角色名匹配分：完全相等 3 / 包含 2 / 无关 0",
+        bgm_mod.entity_name_score("牧瀬紅莉栖", "牧濑红莉栖") == 3
+        and bgm_mod.entity_name_score("牧瀬紅莉栖", "红莉栖") == 2
+        and bgm_mod.entity_name_score("牧瀬昴", "牧濑红莉栖") == 0,
+    )
+
+    class EntityBgm(FakeBgm):
+        def __init__(self):
+            super().__init__()
+            self.characters = {
+                12393: {"name": "牧瀬紅莉栖", "gender": "female", "summary": "助手简介"},
+                32457: {"name": "牧瀬昴", "gender": "female", "summary": "其他角色"},
+                201: {"name": "花澤カナ", "gender": "female", "summary": "角色甲"},
+                202: {"name": "花澤環", "gender": "female", "summary": "角色乙"},
+            }
+            self.persons = {
+                4765: {
+                    "name": "花澤香菜",
+                    "gender": "female",
+                    "career": "artist、seiyu",
+                    "summary": "声优简介",
+                },
+                48365: {"name": "花澤友梨", "gender": "female", "career": "", "summary": "人物乙"},
+                50703: {
+                    "name": "牧瀬初雲",
+                    "gender": "male",
+                    "career": "artist",
+                    "summary": "漫画家",
+                },
+            }
+            self.char_search_calls = []
+            self.person_search_calls = []
+            self.character_detail_calls = []
+            self.person_detail_calls = []
+            self.character_works_calls = []
+            self.person_works_calls = []
+            self.subject_detail_calls = []
+
+        def _entity(self, kind, eid):
+            src = self.characters[eid] if kind == "character" else self.persons[eid]
+            return {
+                "id": eid,
+                "name": src["name"],
+                "kind": kind,
+                "type_label": "角色" if kind == "character" else "人物",
+                "gender": src.get("gender", ""),
+                "career": src.get("career", ""),
+                "summary": src.get("summary", ""),
+                "image": f"https://example.invalid/{kind}-{eid}.jpg",
+            }
+
+        async def search(self, keyword, **kwargs):
+            self.search_calls.append(keyword)
+            if keyword == "魂环":
+                return [
+                    {**self._brief(60001), "id": 60001, "name_cn": "作品甲", "name": "Work A"},
+                    {**self._brief(60002), "id": 60002, "name_cn": "作品乙", "name": "Work B"},
+                ]
+            if keyword == "牧濑红莉栖":
+                return [
+                    {
+                        **self._brief(12345),
+                        "id": 11136,
+                        "name_cn": "牧场物语 矿石镇的伙伴们",
+                        "name": "Harvest Moon",
+                    },
+                    {
+                        **self._brief(12345),
+                        "id": 18975,
+                        "name_cn": "牧场物语",
+                        "name": "Harvest Moon 2",
+                    },
+                ]
+            if keyword in ("命运石之门", "命运石"):
+                return [self._brief(12345)]
+            return []
+
+        async def get_characters(self, subject_id, *, limit=15):
+            return [
+                {"name": "冈部伦太郎", "relation": "主角", "actors": ["宫野真守"]},
+                {"name": "牧瀬紅莉栖", "relation": "主角", "actors": ["今井麻美"]},
+            ]
+
+        async def get_subject_detailed(self, subject_id):
+            self.subject_detail_calls.append(int(subject_id))
+            return await super().get_subject_detailed(subject_id)
+
+        async def search_characters(self, keyword, *, limit=10):
+            self.char_search_calls.append(keyword)
+            table = {
+                "牧濑红莉栖": [12393, 32457],
+                "红莉栖": [12393],
+                "花泽香菜": [201, 202],
+                "花澤": [201, 202],
+                "牧濑": [12393, 32457],
+            }
+            return [self._entity("character", eid) for eid in table.get(keyword, [])][:limit]
+
+        async def search_persons(self, keyword, *, limit=10):
+            self.person_search_calls.append(keyword)
+            table = {
+                "牧濑红莉栖": [50703],
+                "花泽香菜": [4765, 48365],
+                "花澤": [4765, 48365],
+                "香菜": [4765],
+            }
+            return [self._entity("person", eid) for eid in table.get(keyword, [])][:limit]
+
+        async def get_character(self, character_id):
+            cid = int(character_id)
+            self.character_detail_calls.append(cid)
+            src = self.characters[cid]
+            return {
+                "id": cid,
+                "name": src["name"],
+                "gender": src["gender"],
+                "birthday": "7月25日",
+                "summary": src["summary"],
+                "url": f"https://bgm.tv/character/{cid}",
+            }
+
+        async def get_person(self, person_id):
+            pid = int(person_id)
+            self.person_detail_calls.append(pid)
+            src = self.persons[pid]
+            return {
+                "id": pid,
+                "name": src["name"],
+                "gender": src["gender"],
+                "birthday": "2月25日",
+                "career": src["career"],
+                "summary": src["summary"],
+                "url": f"https://bgm.tv/person/{pid}",
+            }
+
+        async def get_character_subjects(self, character_id, *, limit=20, offset=0):
+            self.character_works_calls.append((int(character_id), int(limit)))
+            return [
+                {"id": 3154, "name": "命运石之门", "type": "游戏", "staff": "主角"},
+                {"id": 3155, "name": "命运石之门 0", "type": "游戏", "staff": "配角"},
+            ][:limit]
+
+        async def get_person_subjects(self, person_id, *, limit=20, offset=0):
+            self.person_works_calls.append((int(person_id), int(limit)))
+            return [
+                {"id": 3154, "name": "命运石之门", "type": "动画", "staff": "原画"},
+                {"id": 50001, "name": "追番动画", "type": "动画", "staff": "配音"},
+            ][:limit]
+
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm = EntityBgm()
+    plugin.bangumi = bgm
+
+    def run_cmd(name, arg=""):
+        ev = VEvent(private=True, sender="u1")
+        run(_collect(getattr(plugin, name)(ev, arg)))
+        return ev, "\n".join(ev.outputs)
+
+    # 1) 显式 /人物 角色 <角色名>：跨字形精确匹配，直接出角色档案
+    ev, text = run_cmd("cmd_person", "角色 牧濑红莉栖")
+    current = plugin.selection.get(plugin._scope(ev)).current
+    check(
+        "/人物 角色 牧濑红莉栖 直接匹配到 12393 并出角色档案",
+        "牧瀬紅莉栖" in text
+        and "角色：" in text
+        and "用法：" not in text
+        and 12393 in bgm.character_detail_calls
+        and current is not None
+        and current.kind == selection_mod.KIND_BANGUMI_CHARACTER
+        and current.id == 12393,
+        f"{text[:260]} | current={current}",
+    )
+
+    # 2) /角色 <角色名>：不再被「牧场物语」模糊作品结果淹没，也不是获取作品角色表时报错
+    ev, text = run_cmd("cmd_characters", "牧濑红莉栖")
+    check(
+        "/角色 牧濑红莉栖 回退到角色搜索并直接出角色档案（不沉默）",
+        bool(text.strip())
+        and "牧瀬紅莉栖" in text
+        and "角色：" in text
+        and "用法：" not in text
+        and "牧场物语" not in text
+        and 12393 in bgm.character_detail_calls,
+        text[:260],
+    )
+
+    # 3) /人物 <角色名>：人物库无相关结果时自动跨类型到角色，并说明已切换
+    ev, text = run_cmd("cmd_person", "牧濑红莉栖")
+    check(
+        "/人物 牧濑红莉栖 自动识别为角色并给出切换说明",
+        "匹配到 Bangumi 角色" in text
+        and "已切换" in text
+        and "牧瀬紅莉栖" in text
+        and 12393 in bgm.character_detail_calls
+        and "用法：" not in text,
+        text[:300],
+    )
+
+    # 4) /人物 <人物名>：声优 花泽香菜
+    ev, text = run_cmd("cmd_person", "花泽香菜")
+    check(
+        "/人物 花泽香菜 精确匹配人物 4765 并出人物档案",
+        "花澤香菜" in text
+        and "人物：" in text
+        and "artist、seiyu" in text
+        and 4765 in bgm.person_detail_calls
+        and "用法：" not in text,
+        text[:260],
+    )
+
+    # 5) /角色 <人物名>：回退到人物库并说明
+    ev, text = run_cmd("cmd_characters", "花泽香菜")
+    check(
+        "/角色 花泽香菜 回退到人物搜索并说明",
+        "匹配到 Bangumi 人物" in text
+        and "已切换" in text
+        and "花澤香菜" in text
+        and 4765 in bgm.person_detail_calls,
+        text[:280],
+    )
+
+    # 6) /人物 角色 <短名>：多个强匹配 → 候选卡（角色 kind），/选择 展示角色档案，/作品 用当前选择
+    ev, text = run_cmd("cmd_person", "角色 花澤")
+    state = plugin.selection.get(plugin._scope(ev))
+    check(
+        "多角色候选：列表含花澤カナ/花澤環且状态为 bangumi_character",
+        "花澤カナ" in text
+        and "花澤環" in text
+        and "匹配到 2 个条目" in text
+        and state is not None
+        and [item.kind for item in state.items] == ["bangumi_character", "bangumi_character"],
+        text[:300],
+    )
+    ev_sel, sel_text = run_cmd("cmd_select", "1")
+    check(
+        "/选择 1 渲染候选角色档案（而非条目详情）",
+        "已选择 1. 花澤カナ" in sel_text
+        and "角色：花澤カナ" in sel_text
+        and 201 in bgm.character_detail_calls
+        and 201 not in bgm.subject_detail_calls,
+        sel_text[:240],
+    )
+    ev_works, works_text = run_cmd("cmd_works", "")
+    check(
+        "选中角色后 /作品（无参数）使用当前选择",
+        "角色登场作品：花澤カナ" in works_text and (201, 20) in bgm.character_works_calls,
+        works_text[:220],
+    )
+
+    # 7) /作品 角色 <角色名> [数量] 与 /作品 <角色名> 跨类型
+    ev, text = run_cmd("cmd_works", "角色 牧濑红莉栖 5")
+    check(
+        "/作品 角色 牧濑红莉栖 5 按名称查询并按数量限制",
+        "角色登场作品：牧瀬紅莉栖" in text
+        and "命运石之门" in text
+        and (12393, 5) in bgm.character_works_calls,
+        f"{text[:240]} | calls={bgm.character_works_calls[-2:]}",
+    )
+    ev, text = run_cmd("cmd_works", "牧濑红莉栖")
+    check(
+        "/作品 牧濑红莉栖 自动跨类型到角色登场作品",
+        "匹配到 Bangumi 角色" in text and "角色登场作品：牧瀬紅莉栖" in text,
+        text[:260],
+    )
+    ev, text = run_cmd("cmd_works", "花泽香菜 3")
+    check(
+        "/作品 花泽香菜 3 查询人物参与作品",
+        "人物参与作品：花澤香菜" in text and (4765, 3) in bgm.person_works_calls,
+        f"{text[:220]} | calls={bgm.person_works_calls[-2:]}",
+    )
+
+    # 8) 数字 ID 兼容：/人物 4765、/人物 角色 12393
+    ev, text = run_cmd("cmd_person", "4765")
+    check("/人物 4765 数字 ID 仍可用", "人物：花澤香菜" in text)
+    ev, text = run_cmd("cmd_person", "角色 12393")
+    check("/人物 角色 12393 数字 ID 仍可用", "角色：牧瀬紅莉栖" in text)
+
+    # 9) /条目 多候选：修复 _resolve_subject_arg 丢弃候选卡导致完全无回复的 bug
+    ev, text = run_cmd("cmd_subject", "魂环")
+    state = plugin.selection.get(plugin._scope(ev))
+    check(
+        "/条目 魂环 多候选现在真的输出候选卡（不再静默）",
+        "匹配到 2 个条目" in text
+        and "作品甲" in text
+        and "作品乙" in text
+        and state is not None
+        and len(state.items) == 2,
+        repr(text[:260]),
+    )
+    ev_sel, sel_text = run_cmd("cmd_select", "2")
+    check(
+        "条目候选 /选择 2 正常出详情",
+        "已选择 2. 作品乙" in sel_text and 60002 in bgm.subject_detail_calls,
+        sel_text[:220],
+    )
+
+    # 9b) /角色 <作品名> 仍保持「查看该作品角色与声优」的原有语义
+    ev, text = run_cmd("cmd_characters", "命运石之门")
+    check(
+        "/角色 命运石之门 仍输出作品角色与声优表",
+        "角色列表" in text
+        and "牧瀬紅莉栖" in text
+        and "CV：今井麻美" in text
+        and "用法：" not in text,
+        text[:260],
+    )
+    ev, text = run_cmd("cmd_characters", "命运石")
+    check(
+        "/角色 命运石 模糊匹配也输出作品角色表",
+        "角色列表" in text and "牧瀬紅莉栖" in text,
+        text[:260],
+    )
+
+    # 10) 名称完全无匹配：给出明确提示，而不是只甩用法
+    ev, text = run_cmd("cmd_person", "不存在的人")
+    check(
+        "无匹配名称给出明确提示",
+        "没有找到" in text and "用法：" in text and "提示：" in text,
+        text[:260],
+    )
+
+
 def test_profile_unit() -> None:
     print("\n[2b] Bangumi 个人主页：统计（高分 12 / 最近 10 / 上限 3000）+ 文本 + 卡片数据")
     profile_mod = importlib.import_module(f"{PACKAGE}.core.profile")
@@ -3770,6 +4104,7 @@ def main() -> int:
     test_collection_continue_after_select()
     test_write_candidate_index_and_cover_defaults()
     test_real_pipeline_multi_yield()
+    test_entity_name_search()
     test_webapi_lifecycle_guard()
     test_profile_unit()
     test_commands()

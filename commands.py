@@ -25,6 +25,8 @@ from .core import moegirl as moe_fmt
 from .core.http import HttpError
 from .core.logging_utils import log_failure as _log_failure
 from .core.selection import (
+    KIND_BANGUMI_CHARACTER,
+    KIND_BANGUMI_PERSON,
     KIND_BANGUMI_SUBJECT,
     KIND_MOEGIRL_PAGE,
     SelectionItem,
@@ -32,8 +34,37 @@ from .core.selection import (
     format_option_list,
 )
 from .core.shelf import user_key_from_event
-from .core.utils import clamp, parse_ascii_int, to_text
+from .core.utils import clamp, parse_ascii_int, pick, to_text
 from .texts import HELP_TEXT, HELP_TEXT_EN
+
+ENTITY_KIND_LABELS = {"character": "角色", "person": "人物"}
+_ENTITY_GENDER_LABELS = {
+    "female": "女",
+    "male": "男",
+    "f": "女",
+    "m": "男",
+}
+_ENTITY_CAREER_LABELS = {
+    "artist": "艺人",
+    "seiyu": "声优",
+    "actor": "演员",
+    "singer": "歌手",
+    "composer": "作曲",
+    "writer": "脚本",
+    "director": "导演",
+    "producer": "制作人",
+    "illustrator": "插画师",
+    "mangaka": "漫画家",
+    "animator": "动画师",
+    "engineer": "音响",
+    "design": "设计",
+    "game": "游戏",
+    "novel": "小说",
+    "script": "脚本",
+    "music": "音乐",
+    "motion": "动画",
+    "photographer": "摄影",
+}
 
 
 class CommandsMixin:
@@ -204,6 +235,276 @@ class CommandsMixin:
             image="",
         )
 
+    @staticmethod
+    def _entity_selection_item(kind: str, raw: dict) -> SelectionItem:
+        """把角色/人物搜索结果（或详情）转换成可选择的候选条目。"""
+        label = ENTITY_KIND_LABELS.get(kind, "人物")
+        type_label = to_text(raw.get("type_label")) or label
+        bits = [type_label]
+        gender = _ENTITY_GENDER_LABELS.get(
+            to_text(raw.get("gender")).strip().lower(), to_text(raw.get("gender")).strip()
+        )
+        if gender:
+            bits.append(gender)
+        if kind == "person" and raw.get("career"):
+            careers = [
+                _ENTITY_CAREER_LABELS.get(part.strip(), part.strip())
+                for part in to_text(raw.get("career")).split("、")
+                if part.strip()
+            ]
+            if careers:
+                bits.append("、".join(careers[:3]))
+        entity_id = raw.get("id")
+        if entity_id not in (None, ""):
+            bits.append(f"ID {entity_id}")
+        image = to_text(raw.get("image")) or to_text(
+            pick(raw.get("images") or {}, "large", "common", "medium", "grid", "small", default="")
+        )
+        return SelectionItem(
+            id=entity_id,
+            title=to_text(raw.get("name")) or "（未知）",
+            subtitle=" ｜ ".join(bits),
+            kind=KIND_BANGUMI_CHARACTER if kind == "character" else KIND_BANGUMI_PERSON,
+            source=f"Bangumi {label}",
+            image=image,
+        )
+
+    @staticmethod
+    def _strong_entity_matches(records: list[dict], keyword: str) -> list[dict]:
+        """按名称相关性筛选角色/人物候选（完全相等优先，其次包含关系）。"""
+        scored: list[tuple[int, int, dict]] = []
+        for position, raw in enumerate(records):
+            if not isinstance(raw, dict):
+                continue
+            score = max(
+                bgm_fmt.entity_name_score(raw.get("name"), keyword),
+                bgm_fmt.entity_name_score(raw.get("name_cn"), keyword),
+            )
+            if score >= 2:
+                scored.append((score, position, raw))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return [raw for _score, _position, raw in scored]
+
+    async def _send_entity_candidates(
+        self,
+        event: AstrMessageEvent,
+        kind: str,
+        keyword: str,
+        records: list[dict],
+        *,
+        hint: str = "",
+    ):
+        """输出角色/人物候选卡；选中后由 /选择 展示对应档案。"""
+        items = [self._entity_selection_item(kind, raw) for raw in records]
+        source = f"Bangumi {ENTITY_KIND_LABELS.get(kind, '人物')}候选"
+        async for result in self._send_search_result(
+            event,
+            items,
+            keyword=keyword,
+            source=source,
+            raw_subjects=records,
+            hint=hint,
+        ):
+            yield result
+
+    async def _resolve_entity_name(
+        self,
+        event: AstrMessageEvent,
+        primary_kind: str,
+        keyword: str,
+        *,
+        candidate_hint: str = "",
+    ) -> tuple[str | None, dict | None, str, list[Any]]:
+        """按名称解析 Bangumi 角色/人物。
+
+        返回 ``(effective_kind, raw_entity, note, outputs)``：
+        - 唯一强匹配：返回实体，由调用方展示档案/作品；
+        - 多个强匹配：已发送候选卡，outputs 为待调用方 yield 的结果列表，kind 为 None；
+        - 两类均无强匹配：都返回空，由调用方给无结果提示。
+        主类型没有强匹配时会自动跨类型（人物↔角色）回退并给出 note。
+        """
+        if self.bangumi is None:
+            raise RuntimeError("Bangumi 查询已在插件配置中关闭")
+        limit = int(self._summary.get("option_limit", 10))
+
+        async def _search(kind: str) -> list[dict]:
+            if kind == "character":
+                return await self.bangumi.search_characters(keyword, limit=limit)
+            return await self.bangumi.search_persons(keyword, limit=limit)
+
+        effective_kind = primary_kind
+        strong = self._strong_entity_matches(await _search(primary_kind), keyword)
+        note = ""
+        if not strong:
+            other_kind = "person" if primary_kind == "character" else "character"
+            other_strong = self._strong_entity_matches(await _search(other_kind), keyword)
+            if other_strong:
+                effective_kind = other_kind
+                strong = other_strong
+                other_label = ENTITY_KIND_LABELS.get(other_kind, "角色")
+                note = f"「{keyword}」匹配到 Bangumi {other_label}，已切换为{other_label}搜索"
+        if not strong:
+            return None, None, "", []
+        if len(strong) == 1:
+            return effective_kind, strong[0], note, []
+
+        hint = candidate_hint
+        if note:
+            hint = f"{note}；{hint}" if hint else note
+        outputs = [
+            result
+            async for result in self._send_entity_candidates(
+                event, effective_kind, keyword, strong[:limit], hint=hint
+            )
+        ]
+        return None, None, note, outputs
+
+    async def _send_entity_profile(
+        self,
+        event: AstrMessageEvent,
+        kind: str,
+        entity_id: int,
+        *,
+        note: str = "",
+        remember: bool = False,
+    ):
+        """输出 Bangumi 角色/人物档案（图片卡片优先，失败回退文本）。"""
+        if self.bangumi is None:
+            yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
+            return
+        label = ENTITY_KIND_LABELS.get(kind, "人物")
+        try:
+            if kind == "character":
+                data = await self.bangumi.get_character(int(entity_id))
+                fallback = bgm_fmt.format_character_detail(data)
+            else:
+                data = await self.bangumi.get_person(int(entity_id))
+                fallback = bgm_fmt.format_person_detail(data)
+            if remember:
+                self.selection.set_current(
+                    self._scope(event), self._entity_selection_item(kind, data)
+                )
+                await self._persist_selection(self._scope(event))
+            rows = []
+            if data.get("gender"):
+                rows.append({"left": "性别", "main": to_text(data["gender"]), "right": ""})
+            if data.get("birthday"):
+                rows.append({"left": "生日", "main": to_text(data["birthday"]), "right": ""})
+            if data.get("career"):
+                rows.append({"left": "职业", "main": to_text(data["career"]), "right": ""})
+            if data.get("summary"):
+                rows.append({"left": "简介", "main": to_text(data["summary"]), "right": ""})
+            if note:
+                fallback = f"{note}\n\n{fallback}"
+            async for result in self._send_list_card(
+                event,
+                kind=f"{label}档案",
+                title=to_text(data.get("name")) or "（未知）",
+                subtitle=f"Bangumi {label} ID {entity_id}",
+                rows=rows,
+                url=to_text(data.get("url")),
+                note=note,
+                fallback=fallback,
+            ):
+                yield result
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
+            async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
+                yield result
+
+    async def _send_entity_works(
+        self,
+        event: AstrMessageEvent,
+        kind: str,
+        entity_id: int,
+        *,
+        limit: int = 20,
+        note: str = "",
+    ):
+        """输出人物参与作品 / 角色登场作品。"""
+        if self.bangumi is None:
+            yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
+            return
+        try:
+            limit = clamp(limit, 1, 50, 20)
+            if kind == "character":
+                profile = await self.bangumi.get_character(int(entity_id))
+                subjects = await self.bangumi.get_character_subjects(int(entity_id), limit=limit)
+                heading = "角色登场作品"
+                profile_kind = "characters"
+            else:
+                profile = await self.bangumi.get_person(int(entity_id))
+                subjects = await self.bangumi.get_person_subjects(int(entity_id), limit=limit)
+                heading = "人物参与作品"
+                profile_kind = "persons"
+            name = to_text(profile.get("name")) or f"ID {entity_id}"
+            fallback = bgm_fmt.format_person_subjects(subjects, name=name, kind=kind)
+            if note:
+                fallback = f"{note}\n\n{fallback}"
+            if not subjects:
+                async for result in self._send(event, fallback):
+                    yield result
+                return
+            rows = []
+            for item in subjects:
+                left = to_text(item.get("staff")) or to_text(item.get("type")) or "作品"
+                right = (
+                    f"{item.get('type')} · ID {item.get('id')}"
+                    if item.get("type")
+                    else f"ID {item.get('id')}"
+                )
+                rows.append(
+                    {"left": left, "main": f"《{to_text(item.get('name'))}》", "right": right}
+                )
+            async for result in self._send_list_card(
+                event,
+                kind=heading,
+                title=f"{name} · 作品",
+                subtitle=f"Bangumi {profile_kind} ID {entity_id} ｜ 显示前 {len(subjects)} 部",
+                rows=rows,
+                url=to_text(profile.get("url")),
+                note=note,
+                fallback=fallback,
+            ):
+                yield result
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 查询", exc)
+            async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
+                yield result
+
+    async def _send_subject_characters(
+        self, event: AstrMessageEvent, subject_id: int, *, hint: str = ""
+    ):
+        """输出某条目的角色与声优。"""
+        if self.bangumi is None:
+            yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
+            return
+        subject = await self.bangumi.get_subject(subject_id)
+        characters = await self.bangumi.get_characters(subject_id, limit=15)
+        fallback = bgm_fmt.format_characters(subject, characters)
+        if hint:
+            fallback = f"{hint}\n\n{fallback}"
+        rows = [
+            {
+                "left": to_text(ch.get("relation")) or "角色",
+                "main": to_text(ch.get("name")) or "（未知）",
+                "right": ("CV " + "、".join(ch.get("actors") or [])) if ch.get("actors") else "",
+            }
+            for ch in characters
+        ]
+        name = to_text(subject.get("name_cn") or subject.get("name"))
+        async for result in self._send_list_card(
+            event,
+            kind="角色与声优",
+            title=f"《{name}》" if name else "角色与声优",
+            subtitle=f"共 {len(characters)} 位角色",
+            rows=rows,
+            url=f"https://bgm.tv/subject/{subject_id}",
+            note=hint,
+            fallback=fallback,
+        ):
+            yield result
+
     async def _send_search_result(
         self,
         event: AstrMessageEvent,
@@ -314,14 +615,45 @@ class CommandsMixin:
             )
         return None, "请先搜索，例如  /冻鳗 搜索 命运石之门  或  /冻鳗 番组 命运石之门"
 
+    async def _resolve_subject_matches(
+        self,
+        event: AstrMessageEvent,
+        arg: str,
+        matches: list[dict],
+        *,
+        hint: str = "",
+    ) -> tuple[int | None, str, list[Any]]:
+        """处理条目搜索结果：唯一则返回 ID；多候选则保存候选并返回待发送结果。"""
+        if not matches:
+            raise HttpError(f"Bangumi 上没有找到「{arg}」")
+        items = [self._bangumi_item(raw) for raw in matches]
+        if len(items) == 1 and items[0].id:
+            self.selection.set_current(self._scope(event), items[0])
+            await self._persist_selection(self._scope(event))
+            return int(items[0].id), "", []
+        # 多候选：生成候选清单结果交给调用方 yield（不能在这里丢弃，否则用户收不到任何回复）
+        pending = [
+            result
+            async for result in self._send_search_result(
+                event,
+                items,
+                keyword=arg,
+                source="Bangumi",
+                raw_subjects=matches,
+                hint=hint,
+            )
+        ]
+        return None, "", pending
+
     async def _resolve_subject_arg(
         self, event: AstrMessageEvent, arg: str
-    ) -> tuple[int | None, str]:
+    ) -> tuple[int | None, str, list[Any]]:
         """把「ID 或名称」解析为条目 ID。
 
-        - 纯数字：直接当作 ID
-        - 名称：命中唯一则返回；命中多个则已向用户发出候选清单，返回 None
-        - 空：使用用户当前选中的条目
+        返回 ``(subject_id, hint, pending_results)``：
+        - 纯数字：直接当作 ID；
+        - 名称：命中唯一则返回；命中多个则返回候选卡结果列表（由调用方 yield）；
+        - 空：使用用户当前选中的条目。
         """
         if self.bangumi is None:
             raise RuntimeError("Bangumi 查询已在插件配置中关闭")
@@ -333,30 +665,26 @@ class CommandsMixin:
             current, hint = self._current_or_hint(event)
             if current is None:
                 raise ValueError(hint)
+            if current.kind in (KIND_BANGUMI_CHARACTER, KIND_BANGUMI_PERSON):
+                label = ENTITY_KIND_LABELS.get(
+                    "character" if current.kind == KIND_BANGUMI_CHARACTER else "person", "人物"
+                )
+                raise ValueError(
+                    f"你选中的是 Bangumi {label}，请用 /冻鳗 作品 查看其作品，"
+                    "或用 /冻鳗 角色 <作品名> 查看某部作品的角色与声优。"
+                )
             if current.kind != KIND_BANGUMI_SUBJECT or not current.id:
                 raise ValueError(
                     "你选中的是萌娘百科条目，请用 /冻鳗 萌百 查看，或先搜索 Bangumi 条目。"
                 )
-            return int(current.id), ""
+            return int(current.id), "", []
 
         number = parse_ascii_int(arg)
         if number is not None and number > 0:
-            return number, ""
+            return number, "", []
 
         matches = await self.bangumi.search(arg, limit=int(self._summary.get("option_limit", 10)))
-        if not matches:
-            raise HttpError(f"Bangumi 上没有找到「{arg}」")
-        items = [self._bangumi_item(raw) for raw in matches]
-        if len(items) == 1 and items[0].id:
-            self.selection.set_current(self._scope(event), items[0])
-            await self._persist_selection(self._scope(event))
-            return int(items[0].id), ""
-        # 多候选：发给用户让其选择
-        async for _ in self._send_search_result(
-            event, items, keyword=arg, source="Bangumi", raw_subjects=matches
-        ):
-            pass
-        return None, ""
+        return await self._resolve_subject_matches(event, arg, matches)
 
     def _moegirl_state_text(self) -> str:
         """萌娘百科数据源状态（匿名只读，无需登录）。"""
@@ -562,6 +890,14 @@ class CommandsMixin:
         )
         await self._persist_selection(scope)
 
+        if item.kind in (KIND_BANGUMI_CHARACTER, KIND_BANGUMI_PERSON) and item.id:
+            detail_hint = f"已选择 {number}. {item.title}"
+            kind = "character" if item.kind == KIND_BANGUMI_CHARACTER else "person"
+            async for result in self._send_entity_profile(
+                event, kind, int(item.id), note=detail_hint
+            ):
+                yield result
+            return
         if item.kind == KIND_MOEGIRL_PAGE:
             async for result in self._send_moegirl_page(event, item.title):
                 yield result
@@ -886,12 +1222,15 @@ class CommandsMixin:
         """查看 Bangumi 条目详情；不带参数时使用上次选中的条目"""
         event.stop_event()
         raw = "" if args is GreedyStr else to_text(args).strip()
+        pending: list[Any] = []
         try:
-            subject_id, hint = await self._resolve_subject_arg(event, raw)
+            subject_id, hint, pending = await self._resolve_subject_arg(event, raw)
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 查询", exc)
             yield event.plain_result(f"Bangumi 查询失败：{exc}")
             return
+        for result in pending:
+            yield result
         if subject_id is None:  # 已向用户发出候选清单
             return
         async for result in self._send_subject_detail(event, subject_id, hint=hint):
@@ -909,7 +1248,9 @@ class CommandsMixin:
             tokens = tokens[:-1]
         target = " ".join(tokens).strip()
         try:
-            subject_id, hint = await self._resolve_subject_arg(event, target)
+            subject_id, hint, pending = await self._resolve_subject_arg(event, target)
+            for result in pending:
+                yield result
             if subject_id is None:
                 return
             assert self.bangumi is not None
@@ -947,41 +1288,112 @@ class CommandsMixin:
                 yield result
 
     async def _impl_cmd_characters(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """查看角色与声优；不带参数时使用上次选中的条目"""
+        """查看角色与声优；输入作品名看作品角色表，输入角色名直接查角色档案。"""
         event.stop_event()
         raw = "" if args is GreedyStr else to_text(args).strip()
         try:
-            subject_id, hint = await self._resolve_subject_arg(event, raw)
-            if subject_id is None:
+            if self.bangumi is None:
+                yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
                 return
-            assert self.bangumi is not None
-            subject = await self.bangumi.get_subject(subject_id)
-            characters = await self.bangumi.get_characters(subject_id, limit=15)
-            fallback = bgm_fmt.format_characters(subject, characters)
-            if hint:
-                fallback = f"{hint}\n\n{fallback}"
-            rows = [
-                {
-                    "left": to_text(ch.get("relation")) or "角色",
-                    "main": to_text(ch.get("name")) or "（未知）",
-                    "right": ("CV " + "、".join(ch.get("actors") or []))
-                    if ch.get("actors")
-                    else "",
-                }
-                for ch in characters
+            number = parse_ascii_int(raw)
+            if not raw or (number is not None and number > 0):
+                subject_id, hint, pending = await self._resolve_subject_arg(event, raw)
+                for result in pending:
+                    yield result
+                if subject_id is None:
+                    return
+                async for result in self._send_subject_characters(event, subject_id, hint=hint):
+                    yield result
+                return
+
+            limit = int(self._summary.get("option_limit", 10))
+            matches = await self.bangumi.search(raw, limit=limit)
+            # 作品名优先匹配精确同名的作品（如「命运石之门」），保持原 /角色 <作品名> 语义
+            exact_subjects = [
+                item
+                for item in matches
+                if max(
+                    bgm_fmt.entity_name_score(item.get("name_cn"), raw),
+                    bgm_fmt.entity_name_score(item.get("name"), raw),
+                )
+                == 3
             ]
-            name = to_text(subject.get("name_cn") or subject.get("name"))
-            async for result in self._send_list_card(
+            if exact_subjects:
+                subject_id, hint, pending = await self._resolve_subject_matches(
+                    event,
+                    raw,
+                    exact_subjects,
+                    hint="回复 /冻鳗 选择 <序号> 选择作品，再发送 /冻鳗 角色 查看角色与声优",
+                )
+                for result in pending:
+                    yield result
+                if subject_id is None:
+                    return
+                async for result in self._send_subject_characters(event, subject_id, hint=hint):
+                    yield result
+                return
+
+            # 不是精确作品名：先按角色名搜角色库，再跨类型搜人物；都没有才考虑模糊作品
+            resolved_kind, raw_entity, note, outputs = await self._resolve_entity_name(
                 event,
-                kind="角色与声优",
-                title=f"《{name}》" if name else "角色与声优",
-                subtitle=f"共 {len(characters)} 位角色",
-                rows=rows,
-                url=f"https://bgm.tv/subject/{subject_id}",
-                note=hint,
-                fallback=fallback,
-            ):
+                "character",
+                raw,
+                candidate_hint=(
+                    "回复 /冻鳗 选择 <序号> 查看角色档案；"
+                    "选中后可发 /冻鳗 作品 角色 <名称或ID> 查看登场作品"
+                ),
+            )
+            for result in outputs:
                 yield result
+            if outputs:
+                return
+            if resolved_kind is not None and raw_entity is not None:
+                label = ENTITY_KIND_LABELS.get(resolved_kind, "角色")
+                extra = (
+                    "发送 /冻鳗 作品 角色 <名称或ID> 查看登场作品"
+                    if resolved_kind == "character"
+                    else "发送 /冻鳗 作品 <名称或ID> 查看参与作品"
+                )
+                profile_note = "；".join(p for p in (note, f"已按{label}名匹配", extra) if p)
+                async for result in self._send_entity_profile(
+                    event,
+                    resolved_kind,
+                    int(raw_entity["id"]),
+                    note=profile_note,
+                    remember=True,
+                ):
+                    yield result
+                return
+
+            partial_subjects = [
+                item
+                for item in matches
+                if max(
+                    bgm_fmt.entity_name_score(item.get("name_cn"), raw),
+                    bgm_fmt.entity_name_score(item.get("name"), raw),
+                )
+                >= 2
+            ]
+            if partial_subjects:
+                subject_id, hint, pending = await self._resolve_subject_matches(
+                    event,
+                    raw,
+                    partial_subjects,
+                    hint="回复 /冻鳗 选择 <序号> 选择作品，再发送 /冻鳗 角色 查看角色与声优",
+                )
+                for result in pending:
+                    yield result
+                if subject_id is None:
+                    return
+                async for result in self._send_subject_characters(event, subject_id, hint=hint):
+                    yield result
+                return
+
+            yield event.plain_result(
+                f"没有找到与「{raw}」匹配的作品、角色或人物。\n"
+                "用法：/冻鳗 角色 <作品名> 查看该作品的角色与声优；\n"
+                "或 /冻鳗 人物 角色 <角色名或ID> 直接查角色档案（如 /冻鳗 人物 角色 牧濑红莉栖）。"
+            )
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 查询", exc)
             async for result in self._send(event, f"Bangumi 查询失败：{exc}"):
@@ -992,7 +1404,9 @@ class CommandsMixin:
         event.stop_event()
         raw = "" if args is GreedyStr else to_text(args).strip()
         try:
-            subject_id, hint = await self._resolve_subject_arg(event, raw)
+            subject_id, hint, pending = await self._resolve_subject_arg(event, raw)
+            for result in pending:
+                yield result
             if subject_id is None:
                 return
             assert self.bangumi is not None
@@ -1067,12 +1481,13 @@ class CommandsMixin:
                 yield result
 
     async def _impl_cmd_person(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """查看 Bangumi 人物/角色资料，如 /冻鳗 人物 26106 或 /冻鳗 人物 角色 1"""
+        """查看 Bangumi 人物/角色资料；支持 ID 或名称，如 /冻鳗 人物 角色 牧濑红莉栖。"""
         event.stop_event()
         raw = "" if args is GreedyStr else to_text(args).strip()
-        if not raw:
-            yield event.plain_result("用法：/冻鳗 人物 <人物ID> 或 /冻鳗 人物 角色 <角色ID>")
-            return
+        usage = (
+            "用法：/冻鳗 人物 <人物ID|名称> 或 /冻鳗 人物 角色 <角色ID|名称>\n"
+            "例：/冻鳗 人物 花泽香菜 或 /冻鳗 人物 角色 牧濑红莉栖"
+        )
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
@@ -1081,35 +1496,58 @@ class CommandsMixin:
         if tokens and tokens[0].lower() in ("character", "char", "角色", "person", "人物"):
             kind = "character" if tokens[0].lower() in ("character", "char", "角色") else "person"
             tokens = tokens[1:]
-        target_id = parse_ascii_int(tokens[0]) if tokens else None
-        if target_id is None or target_id <= 0:
-            yield event.plain_result("用法：/冻鳗 人物 <人物ID> 或 /冻鳗 人物 角色 <角色ID>")
-            return
         try:
-            is_character = kind == "character"
-            if is_character:
-                data = await self.bangumi.get_character(target_id)
-                fallback = bgm_fmt.format_character_detail(data)
-            else:
-                data = await self.bangumi.get_person(target_id)
-                fallback = bgm_fmt.format_person_detail(data)
-            rows = []
-            if data.get("gender"):
-                rows.append({"left": "性别", "main": to_text(data["gender"]), "right": ""})
-            if data.get("birthday"):
-                rows.append({"left": "生日", "main": to_text(data["birthday"]), "right": ""})
-            if data.get("career"):
-                rows.append({"left": "职业", "main": to_text(data["career"]), "right": ""})
-            if data.get("summary"):
-                rows.append({"left": "简介", "main": to_text(data["summary"]), "right": ""})
-            async for result in self._send_list_card(
+            if not tokens:
+                yield event.plain_result(usage)
+                return
+            target_id = parse_ascii_int(tokens[0])
+            if target_id is not None:
+                if target_id <= 0:
+                    yield event.plain_result(usage)
+                    return
+                async for result in self._send_entity_profile(
+                    event, kind, target_id, remember=True
+                ):
+                    yield result
+                return
+
+            name = " ".join(tokens).strip()
+            if not name:
+                yield event.plain_result(usage)
+                return
+            resolved_kind, raw_entity, note, outputs = await self._resolve_entity_name(
                 event,
-                kind="角色档案" if is_character else "人物档案",
-                title=to_text(data.get("name")) or "（未知）",
-                subtitle=f"Bangumi ID {target_id}",
-                rows=rows,
-                url=to_text(data.get("url")),
-                fallback=fallback,
+                kind,
+                name,
+                candidate_hint=("回复 /冻鳗 选择 <序号> 查看档案；选中后可发 /冻鳗 作品 查看作品"),
+            )
+            for result in outputs:
+                yield result
+            if outputs:
+                return
+            if resolved_kind is None or raw_entity is None:
+                label = ENTITY_KIND_LABELS.get(kind, "人物")
+                other = "角色" if kind == "person" else "人物（声优/制作人员）"
+                yield event.plain_result(
+                    f"没有找到与「{name}」匹配的 Bangumi {label}，也没有匹配到{other}。\n"
+                    f"{usage}\n"
+                    "提示：声优/制作人员请用 /冻鳗 人物，角色请用 /冻鳗 人物 角色；"
+                    "/冻鳗 角色 <作品名> 可查看作品角色表。"
+                )
+                return
+            label = ENTITY_KIND_LABELS.get(resolved_kind, "人物")
+            extra = (
+                "发送 /冻鳗 作品 角色 <名称或ID> 查看登场作品"
+                if resolved_kind == "character"
+                else "发送 /冻鳗 作品 <名称或ID> 查看参与作品"
+            )
+            profile_note = f"{note}；{extra}" if note else f"已按{label}名匹配；{extra}"
+            async for result in self._send_entity_profile(
+                event,
+                resolved_kind,
+                int(raw_entity["id"]),
+                note=profile_note,
+                remember=True,
             ):
                 yield result
         except Exception as exc:  # noqa: BLE001
@@ -1118,13 +1556,13 @@ class CommandsMixin:
                 yield result
 
     async def _impl_cmd_works(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """查看 Bangumi 人物参与作品 / 角色登场作品，如 /冻鳗 作品 200 或 /冻鳗 作品 角色 12392"""
+        """查看 Bangumi 人物参与作品 / 角色登场作品；支持 ID 或名称。"""
         event.stop_event()
         raw = "" if args is GreedyStr else to_text(args).strip()
-        usage = "用法：/冻鳗 作品 <人物ID> 或 /冻鳗 作品 角色 <角色ID> [数量]"
-        if not raw:
-            yield event.plain_result(usage)
-            return
+        usage = (
+            "用法：/冻鳗 作品 <人物ID|名称> [数量] 或 /冻鳗 作品 角色 <角色ID|名称> [数量]\n"
+            "例：/冻鳗 作品 花泽香菜 5 或 /冻鳗 作品 角色 牧濑红莉栖"
+        )
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
@@ -1133,50 +1571,72 @@ class CommandsMixin:
         if tokens and tokens[0].lower() in ("character", "char", "角色", "person", "人物"):
             kind = "character" if tokens[0].lower() in ("character", "char", "角色") else "person"
             tokens = tokens[1:]
-        target_id = parse_ascii_int(tokens[0]) if tokens else None
-        if target_id is None or target_id <= 0:
+        if not tokens:
+            state = self._state(event)
+            current = state.current if state is not None else None
+            if (
+                current is not None
+                and current.id
+                and current.kind in (KIND_BANGUMI_CHARACTER, KIND_BANGUMI_PERSON)
+            ):
+                current_kind = "character" if current.kind == KIND_BANGUMI_CHARACTER else "person"
+                async for result in self._send_entity_works(
+                    event, current_kind, int(current.id), limit=20
+                ):
+                    yield result
+                return
             yield event.plain_result(usage)
             return
         try:
-            limit = 20
-            parsed_limit = parse_ascii_int(tokens[1]) if len(tokens) > 1 else None
-            if parsed_limit is not None and parsed_limit >= 0:
-                limit = max(1, min(parsed_limit, 50))
-            if kind == "character":
-                profile = await self.bangumi.get_character(target_id)
-                subjects = await self.bangumi.get_character_subjects(target_id, limit=limit)
-                heading = "角色登场作品"
-                profile_kind = "characters"
-            else:
-                profile = await self.bangumi.get_person(target_id)
-                subjects = await self.bangumi.get_person_subjects(target_id, limit=limit)
-                heading = "人物参与作品"
-                profile_kind = "persons"
-            name = to_text(profile.get("name")) or f"ID {target_id}"
-            fallback = bgm_fmt.format_person_subjects(subjects, name=name, kind=kind)
-            if not subjects:
-                async for result in self._send(event, fallback):
+            target_id = parse_ascii_int(tokens[0])
+            if target_id is not None:
+                if target_id <= 0:
+                    yield event.plain_result(usage)
+                    return
+                limit = 20
+                parsed_limit = parse_ascii_int(tokens[1]) if len(tokens) > 1 else None
+                if parsed_limit is not None and parsed_limit >= 0:
+                    limit = clamp(parsed_limit, 1, 50, 20)
+                async for result in self._send_entity_works(event, kind, target_id, limit=limit):
                     yield result
                 return
-            rows = []
-            for item in subjects:
-                left = to_text(item.get("staff")) or to_text(item.get("type")) or "作品"
-                right = (
-                    f"{item.get('type')} · ID {item.get('id')}"
-                    if item.get("type")
-                    else f"ID {item.get('id')}"
-                )
-                rows.append(
-                    {"left": left, "main": f"《{to_text(item.get('name'))}》", "right": right}
-                )
-            async for result in self._send_list_card(
+
+            name_tokens = list(tokens)
+            limit = 20
+            parsed_limit = parse_ascii_int(name_tokens[-1]) if len(name_tokens) > 1 else None
+            if parsed_limit is not None and parsed_limit >= 0:
+                limit = clamp(parsed_limit, 1, 50, 20)
+                name_tokens = name_tokens[:-1]
+            name = " ".join(name_tokens).strip()
+            if not name:
+                yield event.plain_result(usage)
+                return
+            resolved_kind, raw_entity, note, outputs = await self._resolve_entity_name(
                 event,
-                kind=heading,
-                title=f"{name} · 作品",
-                subtitle=f"Bangumi {profile_kind} ID {target_id} ｜ 显示前 {len(subjects)} 部",
-                rows=rows,
-                url=to_text(profile.get("url")),
-                fallback=fallback,
+                kind,
+                name,
+                candidate_hint=("回复 /冻鳗 选择 <序号> 查看档案，再发送 /冻鳗 作品 查看作品"),
+            )
+            for result in outputs:
+                yield result
+            if outputs:
+                return
+            if resolved_kind is None or raw_entity is None:
+                label = ENTITY_KIND_LABELS.get(kind, "人物")
+                yield event.plain_result(
+                    f"没有找到与「{name}」匹配的 Bangumi {label}（或其跨类型条目）。\n{usage}"
+                )
+                return
+            effective_label = ENTITY_KIND_LABELS.get(resolved_kind, "人物")
+            works_note = (
+                f"{note}；已按{effective_label}名匹配" if note else f"已按{effective_label}名匹配"
+            )
+            async for result in self._send_entity_works(
+                event,
+                resolved_kind,
+                int(raw_entity["id"]),
+                limit=limit,
+                note=works_note,
             ):
                 yield result
         except Exception as exc:  # noqa: BLE001

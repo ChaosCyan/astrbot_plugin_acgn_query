@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import urllib.parse
 from collections.abc import Iterable
 from html.parser import HTMLParser
@@ -91,6 +92,125 @@ SORT_ALIASES = {
     "score": "score",
     "评分": "score",
 }
+
+# 角色/人物名称常见日文旧字体、繁体与简体写法归一化（名称搜索匹配用）
+_ENTITY_NAME_VARIANTS = str.maketrans(
+    {
+        "瀬": "濑",
+        "瀨": "濑",
+        "紅": "红",
+        "澤": "泽",
+        "沢": "泽",
+        "櫻": "樱",
+        "桜": "樱",
+        "廣": "广",
+        "島": "岛",
+        "嶋": "岛",
+        "國": "国",
+        "學": "学",
+        "園": "园",
+        "氣": "气",
+        "龍": "龙",
+        "鳳": "凤",
+        "黒": "黑",
+        "貓": "猫",
+        "戰": "战",
+        "鬥": "斗",
+        "羅": "罗",
+        "蘭": "兰",
+        "亞": "亚",
+        "爾": "尔",
+        "絲": "丝",
+        "緋": "绯",
+        "蒼": "苍",
+        "優": "优",
+        "涼": "凉",
+        "宮": "宫",
+        "東": "东",
+        "葉": "叶",
+        "華": "华",
+        "橋": "桥",
+        "辺": "边",
+        "邊": "边",
+        "斎": "斋",
+        "齋": "斋",
+        "塚": "冢",
+        "姫": "姬",
+        "樂": "乐",
+        "夢": "梦",
+        "愛": "爱",
+        "戀": "恋",
+        "歲": "岁",
+        "聲": "声",
+        "藝": "艺",
+        "術": "术",
+        "獸": "兽",
+        "無": "无",
+        "雙": "双",
+        "變": "变",
+        "轉": "转",
+        "傳": "传",
+        "說": "说",
+        "記": "记",
+        "錄": "录",
+        "門": "门",
+        "間": "间",
+        "關": "关",
+        "陽": "阳",
+        "靜": "静",
+        "風": "风",
+        "飛": "飞",
+        "劍": "剑",
+        "體": "体",
+        "點": "点",
+        "臺": "台",
+        "灣": "湾",
+        "為": "为",
+        "與": "与",
+        "於": "于",
+        "裡": "里",
+        "裏": "里",
+        "從": "从",
+        "來": "来",
+        "時": "时",
+        "會": "会",
+        "車": "车",
+        "馬": "马",
+        "鳥": "鸟",
+        "魚": "鱼",
+        "書": "书",
+        "畫": "画",
+        "話": "话",
+        "語": "语",
+        "讀": "读",
+        "寫": "写",
+        "買": "买",
+        "賣": "卖",
+    }
+)
+_ENTITY_NAME_STRIP = re.compile(
+    r"[\s\u3000·・•.\-_/\\()（）\[\]【】「」『』:：,，。!?！？'\"“”‘’~～]+"
+)
+
+
+def normalize_entity_name(text: Any) -> str:
+    """归一化角色/人物名：统一常见日文/繁体字形，去掉空白与标点。"""
+    value = to_text(text).strip().casefold().translate(_ENTITY_NAME_VARIANTS)
+    return _ENTITY_NAME_STRIP.sub("", value)
+
+
+def entity_name_score(name: Any, keyword: Any) -> int:
+    """名称匹配分：3=归一化后完全相等，2=包含关系，0=无关。"""
+    target = normalize_entity_name(name)
+    query = normalize_entity_name(keyword)
+    if not target or not query:
+        return 0
+    if target == query:
+        return 3
+    if query in target or target in query:
+        return 2
+    return 0
+
 
 RANK_ORDER = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
 
@@ -337,6 +457,57 @@ class BangumiClient:
         type_id = resolve_subject_type(subject_type)
         results = await self._search_raw(keyword, type_id, resolve_sort(sort), count)
         return [self._brief_subject(item) for item in results[:count]]
+
+    def _brief_entity_search(self, kind: str, item: dict) -> dict:
+        """角色/人物搜索结果 -> 带封面与类型标签的 brief。"""
+        if kind == "character":
+            brief = self._brief_character(item)
+            brief["kind"] = "character"
+            brief["type_label"] = {1: "角色", 2: "机体", 3: "舰船", 4: "组织"}.get(
+                item.get("type"), "角色"
+            )
+        else:
+            brief = self._brief_person(item)
+            brief["kind"] = "person"
+            brief["type_label"] = {1: "人物", 2: "公司", 3: "组合"}.get(item.get("type"), "人物")
+        brief["image"] = pick(
+            item.get("images") or {}, "large", "common", "medium", "grid", "small", default=""
+        )
+        return brief
+
+    async def _search_entities(self, kind: str, keyword: str, *, limit: int) -> list[dict]:
+        keyword = to_text(keyword).strip()
+        if not keyword:
+            return []
+        count = clamp(limit, 1, 20, 10)
+        endpoint = "characters" if kind == "character" else "persons"
+        payload = await self._request(
+            "POST",
+            f"/v0/search/{endpoint}",
+            params={"limit": count, "offset": 0},
+            json_body={"keyword": keyword},
+            cache_key=f"bgm:search:{endpoint}:{keyword}:{count}",
+        )
+        data = (payload or {}).get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, list):
+            return []
+        return [
+            self._brief_entity_search(kind, item)
+            for item in data
+            if isinstance(item, dict) and item.get("id")
+        ]
+
+    async def search_characters(self, keyword: str, *, limit: int | None = None) -> list[dict]:
+        """搜索 Bangumi 角色（``POST /v0/search/characters``，实验性接口）。"""
+        return await self._search_entities(
+            "character", keyword, limit=limit if limit is not None else 10
+        )
+
+    async def search_persons(self, keyword: str, *, limit: int | None = None) -> list[dict]:
+        """搜索 Bangumi 人物/从业者（``POST /v0/search/persons``，实验性接口）。"""
+        return await self._search_entities(
+            "person", keyword, limit=limit if limit is not None else 10
+        )
 
     async def get_subject(self, subject_id: int) -> dict:
         """获取条目详情（原始结构）。"""
