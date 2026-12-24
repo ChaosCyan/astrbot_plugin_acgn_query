@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from .utils import to_text
+from .utils import parse_ascii_int, to_text
 
 LETTERS = "ABCDEFGH"
 
@@ -85,8 +85,9 @@ def parse_choice(text: Any, option_count: int = 4) -> int | None:
     if letter in LETTERS and len(raw) == 1:
         index = LETTERS.index(letter)
         return index if index < option_count else None
-    if raw.isdigit():
-        index = int(raw) - 1
+    number = parse_ascii_int(raw)
+    if number is not None:
+        index = number - 1
         return index if 0 <= index < option_count else None
     return None
 

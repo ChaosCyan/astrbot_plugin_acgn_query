@@ -1,3 +1,5 @@
+> **历史文档（v1.4.0–v1.4.1 时期）**：部分描述（如旧的同步模型、指令数、模板数）已过时；当前行为以 `docs/COMMANDS.md` / `CONFIGURATION.md` / `WEBUI.md` / `FAQ.md` 与 `CHANGELOG.md` 为准。
+
 # 插件优化审计（2026-12-23）
 
 对照 [AstrBot 插件开发文档](https://docs.astrbot.app/dev/star/plugin-new.html)、

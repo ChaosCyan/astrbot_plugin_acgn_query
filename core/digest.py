@@ -24,6 +24,117 @@ _KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
 WEEKDAY_NAMES_CN = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 MAX_DIGEST_ITEMS = 24
 
+# AstrBot unique_session 开启后，群聊 session_id 会改写为「发送者_群号」/「发送者%群号」。
+# 这些平台在按 UMO 反推群 scope 时需要剥掉隔离后缀（misskey 等未验证平台保持原样）。
+_UNIQUE_GROUP_SEPARATORS = {
+    "aiocqhttp": "_",
+    "slack": "_",
+    "matrix": "_",
+    "qq_official": "_",
+    "lark": "%",
+}
+_MESSAGE_TYPES = {"GroupMessage", "FriendMessage", "OtherMessage"}
+
+
+def is_valid_session_umo(session: Any) -> bool:
+    """校验 unified_msg_origin 形状：``平台id:消息类型:会话id``。"""
+    raw = to_text(session).strip()
+    parts = raw.split(":", 2)
+    return (
+        len(parts) == 3
+        and bool(parts[0].strip())
+        and parts[1] in _MESSAGE_TYPES
+        and bool(parts[2].strip())
+    )
+
+
+def canonical_scope_for_session(session: Any) -> str:
+    """由 UMO/会话串推导规范 scope：群聊 → ``group:{平台实例id}:{群号}``。
+
+    平台实例 id 是 UMO 第一段（也是 ``event.get_platform_id()`` 的返回值，默认常为
+    ``default``，并非平台类型 ``aiocqhttp``）；群号按平台剥离 unique_session 前缀。
+    私聊返回原 UMO；已是 scope 的字符串原样返回。
+    """
+    raw = to_text(session).strip()
+    if not raw:
+        return ""
+    if raw.startswith(("group:", "private:", "friend:")):
+        return raw
+    parts = raw.split(":", 2)
+    if len(parts) != 3:
+        return raw
+    platform_id, message_type, session_id = parts
+    if "group" not in message_type.lower() or not platform_id or not session_id:
+        return raw
+    group_id = session_id
+    if "%" in group_id:
+        # lark unique_session 形如 sender%group_id（即使平台实例 id 不是 "lark"）
+        candidate = group_id.rsplit("%", 1)[-1]
+        if candidate:
+            group_id = candidate
+    elif "_" in group_id:
+        prefix, suffix = group_id.rsplit("_", 1)
+        separator = _UNIQUE_GROUP_SEPARATORS.get(platform_id)
+        # 平台实例 id 不一定是类型名（常见 default）：QQ 群号纯数字，
+        # Slack 的 Uxxx_Cxxx、Matrix 的 @user_xxx_!room_xxx 也可识别。
+        looks_unique = bool(suffix) and (
+            separator == "_"
+            or suffix.isdigit()
+            or (prefix[:1] in ("U", "W", "@") and suffix[:1] in ("C", "G", "D", "!"))
+        )
+        if looks_unique:
+            group_id = suffix
+    return f"group:{platform_id}:{group_id}"
+
+
+async def migrate_subscription_scopes(store: Any) -> int:
+    """把旧版按平台类型/隔离后缀生成的重复订阅合并到规范 scope。
+
+    同一 canonical scope 若有多条记录（旧命令侧 + WebUI 侧），以 ``updated_at``
+    最新的一条为准（关闭/改时间以最后一次操作为准）；保留较新的 ``last_date``；
+    迁移成功后删除旧键。返回变更条数；幂等，可重复调用。
+    """
+    entries = await store.list_all(include_disabled=True)
+    pending: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for scope, record in entries:
+        if not isinstance(record, dict):
+            continue
+        session = record.get("session")
+        canonical = canonical_scope_for_session(session)
+        if not canonical or canonical == scope:
+            continue
+        pending.setdefault(canonical, []).append((scope, record))
+    changed = 0
+    for canonical, items in pending.items():
+        existing = await store.get(canonical)
+        group = list(items)
+        if isinstance(existing, dict):
+            group.append((canonical, existing))
+        group.sort(key=lambda pair: int(pair[1].get("updated_at") or 0))
+        _newest_scope, winner = group[-1]
+        merged = dict(winner)
+        merged["last_date"] = max(
+            (to_text(rec.get("last_date")) for _scope, rec in group), default=""
+        )
+        if not to_text(merged.get("owner")):
+            merged["owner"] = next(
+                (
+                    to_text(rec.get("owner"))
+                    for _scope, rec in reversed(group)
+                    if to_text(rec.get("owner"))
+                ),
+                "",
+            )
+        if not await store.save(canonical, merged):
+            continue
+        changed += 1
+        old_scopes = {scope for scope, _rec in items if scope != canonical}
+        for old_scope in old_scopes:
+            await store.delete(old_scope)
+            changed += 1
+    return changed
+
+
 # 「日漫」筛选：Bangumi 条目的 meta_tags / tags / 国家地区 infobox 里常见的国家标识。
 _JP_TOKENS = {"日本", "日漫", "日本动画", "日番", "日本动漫", "日系"}
 _NON_JP_HINTS = (
@@ -151,7 +262,12 @@ def is_due(record: dict[str, Any], now: dt.datetime | None = None) -> bool:
     if not isinstance(record, dict) or not record.get("enabled", True):
         return False
     moment = now or dt.datetime.now()
-    if record.get("last_date") == moment.date().isoformat():
+    today = moment.date().isoformat()
+    if record.get("last_date") == today:
+        return False
+    # 当天连续发送失败 3 次后停止重试，避免给不支持的平台每 30 秒刷日志；
+    # 不写 last_date，次日仍会正常重试/补发。
+    if record.get("retry_suppressed_date") == today:
         return False
     target = parse_digest_time(record.get("time"))
     if not target:

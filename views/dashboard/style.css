@@ -284,6 +284,10 @@ html[data-theme="dark"] .ambient-two {
   white-space: nowrap;
 }
 
+.badge[hidden] {
+  display: none !important;
+}
+
 .badge.accent {
   background: linear-gradient(135deg, var(--accent-soft), var(--pink-soft));
   color: var(--accent-deep);
@@ -399,14 +403,84 @@ html[data-theme="dark"] .ambient-two {
 
 .side-links {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 9px;
+  flex-direction: column;
+  gap: 5px;
   color: var(--faint);
   font-size: 11px;
 }
 
-.side-links a {
+.side-links-label {
+  margin-bottom: 1px;
+  color: var(--faint);
+}
+
+.side-link {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.side-link .url-text {
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--muted);
+  font-size: 10px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.copyable {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.url-text {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.copy-btn {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: nowrap;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.copy-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.copy-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.page-foot .copyable {
+  justify-content: center;
+}
+
+.page-foot .url-text {
+  font-size: 9.5px;
 }
 
 /* ------------------------------------------------------------ main */
@@ -1758,6 +1832,14 @@ html[data-theme="dark"] .banner.warn {
 
 .subscription-card.is-off {
   background: var(--surface-soft);
+}
+
+.subscription-card.has-draft {
+  border-color: rgba(243, 165, 47, 0.42);
+}
+
+.subscription-actions .dirty-pill {
+  margin-right: 2px;
 }
 
 .subscription-top {

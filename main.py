@@ -71,6 +71,7 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
         self._summary: dict[str, Any] = {}
         self._prefs: dict[str, str] = {}
         self._views_registered = False
+        self._terminated = False
         self._quiz_states: dict[str, dict[str, Any]] = {}
         self._digest_task: Any = None
         self._closing: Any = None
@@ -139,11 +140,10 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
             self.http.update_runtime(
                 proxy=network.get("proxy", ""),
                 timeout=timeout,
+                user_agent=user_agent,
                 max_concurrent=max_concurrent,
                 cache_ttl=cache_ttl,
             )
-            if user_agent:
-                self.http.user_agent = user_agent
 
         bangumi_enabled = enabled and bool(bangumi_cfg.get("enable", True))
         moegirl_enabled = enabled and bool(moegirl_cfg.get("enable", True))
@@ -260,6 +260,17 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
         """插件加载完成后的钩子。"""
         await self._load_prefs()
         await self._restore_selection()
+        try:
+            from .core.digest import SubscriptionStore, migrate_subscription_scopes
+
+            store = SubscriptionStore(
+                getattr(self, "storage", None) or getattr(self.context, "storage", None)
+            )
+            changed = await migrate_subscription_scopes(store)
+            if changed:
+                logger.info(f"{LOG_PREFIX} 订阅 scope 已迁移/合并（{changed} 项变更）")
+        except Exception as exc:  # noqa: BLE001 - 迁移失败不能阻断启动
+            logger.debug(f"{LOG_PREFIX} 订阅 scope 迁移跳过: {exc}")
         await self._refresh_feature_counts()
         self._start_digest_scheduler()
         logger.info(
@@ -273,6 +284,9 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
 
     async def terminate(self) -> None:
         """插件卸载/重载时释放资源。"""
+        self._terminated = True
+        with contextlib.suppress(Exception):
+            self._unregister_web_views()
         await self._stop_digest_scheduler()
         try:
             manager = self.context.get_llm_tool_manager()

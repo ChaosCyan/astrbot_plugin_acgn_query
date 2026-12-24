@@ -36,6 +36,7 @@ from .core.digest import (
     build_digest_payload,
     compose_digest,
     is_due,
+    migrate_subscription_scopes,
     parse_digest_time,
 )
 from .core.logging_utils import log_failure as _log_failure
@@ -56,7 +57,7 @@ from .core.shelf import (
     update_remote_collection,
     user_key_from_event,
 )
-from .core.utils import clamp, to_text
+from .core.utils import clamp, parse_ascii_int, to_text
 
 LOGIN_HELP = (
     "🔑 Bangumi 账号登录\n"
@@ -133,8 +134,8 @@ class FeatureCommandsMixin:
                 if current.kind != "bangumi_subject" or not current.id:
                     return None, [], "当前选中的不是 Bangumi 条目，请先搜索并选择一个条目。"
                 subject_id = int(current.id)
-            elif raw.isdigit():
-                subject_id = int(raw)
+            elif (numeric_id := parse_ascii_int(raw)) is not None and numeric_id > 0:
+                subject_id = numeric_id
             else:
                 matches = await self.bangumi.search(
                     raw, limit=int(getattr(self, "_summary", {}).get("option_limit", 10))
@@ -160,6 +161,17 @@ class FeatureCommandsMixin:
                     )
                 subject_id = int(matches[0]["id"])
             subject = await self.bangumi.get_subject(subject_id)
+            # /v0/subjects/{id} 是原始结构（type=int、rating=dict、tags=list、eps）；
+            # 合并客户端 brief（type 中文名、rating/rank/tags 文本、eps_count 等）供
+            # 对比/推荐/收藏写回等复用，避免把原始值直接当作展示字段。
+            normalizer = getattr(self.bangumi, "brief_subject", None)
+            if isinstance(subject, dict) and callable(normalizer):
+                try:
+                    brief = normalizer(subject, full=True)
+                    if isinstance(brief, dict):
+                        subject = {**subject, **brief}
+                except Exception:  # noqa: BLE001 - 归一化失败仍保留原始数据
+                    pass
         except Exception as exc:  # noqa: BLE001
             return None, [], f"Bangumi 查询失败：{exc}"
         if not subject or not subject.get("id"):
@@ -178,14 +190,80 @@ class FeatureCommandsMixin:
     def _need_login_text() -> str:
         return "还没有登录 Bangumi 账号。发送 /冻鳗 登录 查看登录方法（需在私聊中提交个人令牌）。"
 
+    @staticmethod
+    def _is_private_chat(event: AstrMessageEvent) -> bool:
+        try:
+            return bool(event.is_private_chat())
+        except Exception:  # noqa: BLE001 - 旧平台/测试事件可能没有该方法
+            return False
+
+    @staticmethod
+    def _without_private_entries(
+        shelf: dict[str, Any], is_private: bool
+    ) -> tuple[dict[str, Any], int]:
+        """群聊展示时隐藏 Bangumi 私密收藏（私聊保留）；返回 (过滤后的书架, 隐藏数)。"""
+        if is_private:
+            return shelf, 0
+        items = shelf.get("items") if isinstance(shelf.get("items"), dict) else {}
+        hidden = {
+            key for key, entry in items.items() if isinstance(entry, dict) and entry.get("private")
+        }
+        if not hidden:
+            return shelf, 0
+        return {**shelf, "items": {k: v for k, v in items.items() if k not in hidden}}, len(hidden)
+
+    def _user_lock(self, user_key: str) -> asyncio.Lock:
+        """按 AstrBot 用户串行化账号状态/收藏写入，避免登出与在途刷新互相覆盖。"""
+        loop = asyncio.get_running_loop()
+        if getattr(self, "_user_locks_loop", None) is not loop:
+            self._user_locks = {}
+            self._user_locks_loop = loop
+        locks = getattr(self, "_user_locks", None)
+        if locks is None:
+            locks = {}
+            self._user_locks = locks
+        lock = locks.get(user_key)
+        if lock is None:
+            lock = asyncio.Lock()
+            locks[user_key] = lock
+        return lock
+
+    async def _account_is_current(self, user_key: str, account: dict[str, Any]) -> bool:
+        """storage 中当前账号是否仍是本次操作使用的令牌/UID（防登出/换号竞态）。"""
+        current = await self.userdata.get_account(user_key)
+        if not isinstance(current, dict):
+            return False
+        return to_text(current.get("access_token")) == to_text(
+            account.get("access_token")
+        ) and current.get("user_id") == account.get("user_id")
+
     async def _refresh_remote_shelf(
-        self, user_key: str, account: dict[str, Any]
+        self, user_key: str, account: dict[str, Any], *, _locked: bool = False
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """每次需要书架信息：先从 Bangumi 重新拉取全部收藏，覆盖本地缓存快照。"""
+        if _locked:
+            return await self._refresh_remote_shelf_locked(user_key, account)
+        async with self._user_lock(user_key):
+            return await self._refresh_remote_shelf_locked(user_key, account)
+
+    async def _refresh_remote_shelf_locked(
+        self, user_key: str, account: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """按用户锁内执行：拉取 → 复核账号仍一致 → 写入缓存与 last_sync。"""
         shelf, meta = await fetch_remote_shelf(self.bangumi, account)
-        await self.userdata.save_shelf(user_key, shelf)
-        account["last_sync_at"] = int(time.time())
-        await self.userdata.save_account(user_key, account)
+        if not await self._account_is_current(user_key, account):
+            raise RuntimeError("Bangumi 登录状态已变更，已取消本次刷新")
+        if not await self.userdata.save_shelf(user_key, shelf):
+            raise RuntimeError("保存收藏缓存失败：插件存储不可用，请稍后重试")
+        current = await self.userdata.get_account(user_key)
+        if not isinstance(current, dict) or not await self._account_is_current(user_key, account):
+            # 极端情况下（外部直接操作 storage）写入间账号被清除：撤销刚写的缓存
+            await self.userdata.clear_shelf(user_key)
+            raise RuntimeError("Bangumi 登录状态已变更，已取消本次刷新")
+        current["last_sync_at"] = int(time.time())
+        if not await self.userdata.save_account(user_key, current):
+            raise RuntimeError("保存同步时间失败：插件存储不可用，请稍后重试")
+        account["last_sync_at"] = current["last_sync_at"]
         await self._refresh_feature_counts()
         return shelf, meta
 
@@ -197,14 +275,21 @@ class FeatureCommandsMixin:
         **updates: Any,
     ) -> dict[str, Any]:
         """直接写 Bangumi（先读远端现有收藏），成功后把最新条目写入缓存。"""
-        entry = await update_remote_collection(self.bangumi, account, subject, **updates)
-        shelf = await self.userdata.get_shelf(user_key)
-        shelf.setdefault("items", {})[str(entry["subject_id"])] = entry
-        shelf["version"] = SHELF_VERSION
-        shelf["updated_at"] = int(time.time())
-        await self.userdata.save_shelf(user_key, shelf)
-        await self._refresh_feature_counts()
-        return entry
+        async with self._user_lock(user_key):
+            if not await self._account_is_current(user_key, account):
+                raise RuntimeError("Bangumi 登录状态已变更，请重新登录后再试")
+            entry = await update_remote_collection(self.bangumi, account, subject, **updates)
+            shelf = await self.userdata.get_shelf(user_key)
+            shelf.setdefault("items", {})[str(entry["subject_id"])] = entry
+            shelf["version"] = SHELF_VERSION
+            shelf["updated_at"] = int(time.time())
+            if not await self.userdata.save_shelf(user_key, shelf):
+                raise RuntimeError(
+                    "Bangumi 已写入，但本地收藏缓存保存失败（插件存储不可用）；"
+                    "稍后可用 /冻鳗 书架 重新拉取"
+                )
+            await self._refresh_feature_counts()
+            return entry
 
     @staticmethod
     def _remote_error_text(action: str, exc: Exception) -> str:
@@ -287,7 +372,7 @@ class FeatureCommandsMixin:
                 {
                     "left": "排名",
                     "main": f"Bangumi {bgm_rank}",
-                    "right": f"AniList 第 {media.get('id')} 号条目",
+                    "right": "AniList 不提供排名",
                 }
             )
             rows.append(
@@ -746,40 +831,51 @@ class FeatureCommandsMixin:
             )
             return
         user_key = user_key_from_event(event)
-        old_account = await self.userdata.get_account(user_key)
-        account_changed = bool(
-            old_account
-            and old_account.get("user_id")
-            and old_account.get("user_id") != me.get("id")
-        )
-        if account_changed:
-            await self.userdata.clear_shelf(user_key)
-        account = {
-            "access_token": token,
-            "username": me.get("username") or "",
-            "nickname": me.get("nickname") or me.get("username") or "",
-            "user_id": me.get("id"),
-            "avatar": me.get("avatar") or "",
-            "sign": me.get("sign") or "",
-            "logged_in_at": int(time.time()),
-            "last_sync_at": int(old_account.get("last_sync_at") or 0)
-            if old_account and old_account.get("user_id") == me.get("id")
-            else 0,
-        }
-        await self.userdata.save_account(user_key, account)
         sync_note = ""
-        try:
-            shelf, meta = await self._refresh_remote_shelf(user_key, account)
-            sync_note = (
-                f"已从 Bangumi 拉取收藏：{len(shelf.get('items') or {})} 条"
-                f"（远端返回 {meta.get('remote_total', 0)} 条）"
+        save_failed = False
+        async with self._user_lock(user_key):
+            old_account = await self.userdata.get_account(user_key)
+            account_changed = bool(
+                old_account
+                and old_account.get("user_id")
+                and old_account.get("user_id") != me.get("id")
             )
-            if meta.get("truncated"):
-                limit = int(meta.get("limit") or MAX_USER_COLLECTIONS)
-                sync_note += f"；收藏超过 {limit} 条，仅缓存前 {limit} 条"
-        except Exception as exc:  # noqa: BLE001
-            sync_note = f"登录成功，但首次拉取收藏失败：{str(exc)[:160]}（稍后可 /冻鳗 同步 重试）"
-            await self._refresh_feature_counts()
+            if account_changed:
+                save_failed = not await self.userdata.clear_shelf(user_key)
+            account = {
+                "access_token": token,
+                "username": me.get("username") or "",
+                "nickname": me.get("nickname") or me.get("username") or "",
+                "user_id": me.get("id"),
+                "avatar": me.get("avatar") or "",
+                "sign": me.get("sign") or "",
+                "logged_in_at": int(time.time()),
+                "last_sync_at": int(old_account.get("last_sync_at") or 0)
+                if old_account and old_account.get("user_id") == me.get("id")
+                else 0,
+            }
+            if not save_failed:
+                save_failed = not await self.userdata.save_account(user_key, account)
+            if not save_failed:
+                try:
+                    shelf, meta = await self._refresh_remote_shelf(user_key, account, _locked=True)
+                    sync_note = (
+                        f"已从 Bangumi 拉取收藏：{len(shelf.get('items') or {})} 条"
+                        f"（远端返回 {meta.get('remote_total', 0)} 条）"
+                    )
+                    if meta.get("truncated"):
+                        limit = int(meta.get("limit") or MAX_USER_COLLECTIONS)
+                        sync_note += f"；收藏超过 {limit} 条，仅缓存前 {limit} 条"
+                except Exception as exc:  # noqa: BLE001
+                    sync_note = (
+                        f"登录成功，但首次拉取收藏失败：{str(exc)[:160]}（稍后可 /冻鳗 同步 重试）"
+                    )
+                    await self._refresh_feature_counts()
+        if save_failed:
+            yield event.plain_result(
+                "登录失败：插件存储不可用，无法保存 Bangumi 登录信息；请稍后重试。"
+            )
+            return
         yield event.plain_result(
             f"✅ 已登录 Bangumi：{account['nickname']}（@{account['username']}，UID {account['user_id']}）\n"
             f"{sync_note}\n"
@@ -805,6 +901,15 @@ class FeatureCommandsMixin:
         if not account:
             yield event.plain_result(self._need_login_text())
             return
+        if not self._is_private_chat(event):
+            yield event.plain_result(
+                "🔐 Bangumi 账号状态（群聊）\n"
+                f"昵称：{account.get('nickname') or '—'}（@{account.get('username') or '—'}，"
+                f"UID {account.get('user_id') or '—'}）\n"
+                "令牌：已保存（不显示）\n"
+                "群聊中不展示书架数量与个人收藏；请私聊发送 /冻鳗 账号 查看完整信息。"
+            )
+            return
         lines = [
             "🔐 Bangumi 账号状态",
             f"昵称：{account.get('nickname') or '—'}（@{account.get('username') or '—'}，UID {account.get('user_id') or '—'}）",
@@ -827,13 +932,28 @@ class FeatureCommandsMixin:
         """退出当前用户的 Bangumi 登录（清除账号与本地缓存，不影响其他用户）。"""
         event.stop_event()
         user_key = user_key_from_event(event)
-        account = await self.userdata.get_account(user_key)
+        ok_account = True
+        ok_shelf = True
+        async with self._user_lock(user_key):
+            account = await self.userdata.get_account(user_key)
+            if account:
+                ok_account = await self.userdata.clear_account(user_key)
+                ok_shelf = await self.userdata.clear_shelf(user_key)
         if not account:
             yield event.plain_result("当前没有登录 Bangumi 账号。")
             return
-        await self.userdata.clear_account(user_key)
-        await self.userdata.clear_shelf(user_key)
         await self._refresh_feature_counts()
+        if not ok_account and await self.userdata.get_account(user_key):
+            yield event.plain_result(
+                "退出登录失败：无法清除本地登录信息（插件存储不可用）；账号信息仍在，请稍后重试。"
+            )
+            return
+        if not ok_shelf:
+            yield event.plain_result(
+                f"已退出 Bangumi 登录（{account.get('nickname') or account.get('username') or '用户'}），"
+                "但本地收藏缓存清除失败；请稍后重试 /冻鳗 登出 清理缓存。"
+            )
+            return
         yield event.plain_result(
             f"已退出 Bangumi 登录（{account.get('nickname') or account.get('username') or '用户'}）。\n"
             "本地收藏缓存已清除（不再保留本地独立书架）；重新登录后会从 Bangumi 自动重新获取。"
@@ -911,10 +1031,11 @@ class FeatureCommandsMixin:
             return
         raw = "" if args is GreedyStr else to_text(args).strip()
         tokens = raw.split()
-        if not tokens or not tokens[-1].isdigit():
+        parsed_rate = parse_ascii_int(tokens[-1]) if tokens else None
+        if parsed_rate is None:
             yield event.plain_result(usage)
             return
-        rate = int(tokens[-1])
+        rate = parsed_rate
         if not (0 <= rate <= 10):
             yield event.plain_result(usage)
             return
@@ -959,7 +1080,8 @@ class FeatureCommandsMixin:
         raw_subject = ""
         comment = raw
         first, _, rest = raw.partition(" ")
-        if first.isdigit() and rest.strip():
+        first_id = parse_ascii_int(first)
+        if first_id is not None and first_id > 0 and rest.strip():
             raw_subject = first
             comment = rest.strip()
         comment = comment[:500]
@@ -995,10 +1117,10 @@ class FeatureCommandsMixin:
             return
         raw = "" if args is GreedyStr else to_text(args).strip()
         tokens = raw.split()
-        if not tokens or not tokens[-1].isdigit():
+        progress = parse_ascii_int(tokens[-1]) if tokens else None
+        if progress is None:
             yield event.plain_result(usage)
             return
-        progress = int(tokens[-1])
         raw_subject = " ".join(tokens[:-1]).strip()
         user_key, account, _shelf = await self._shelf_context(event)
         if not account:
@@ -1071,10 +1193,19 @@ class FeatureCommandsMixin:
                 f"从 Bangumi 获取书架失败：{str(exc)[:200]}\n请稍后重试；不会展示过期的本地缓存。"
             )
             return
+        shelf, hidden_private = self._without_private_entries(shelf, self._is_private_chat(event))
+        privacy_note = (
+            f"群聊已隐藏 {hidden_private} 条私密收藏（私聊 /冻鳗 书架 查看）"
+            if hidden_private
+            else ""
+        )
         entries = sorted_shelf_entries(shelf, filter_status)
         stats = shelf_stats(shelf)
         if not entries:
-            yield event.plain_result(format_shelf_text(entries, status_label=label))
+            empty_text = format_shelf_text(entries, status_label=label)
+            if privacy_note:
+                empty_text += f"\n{privacy_note}"
+            yield event.plain_result(empty_text)
             return
         rows = []
         for entry in entries[:18]:
@@ -1097,6 +1228,8 @@ class FeatureCommandsMixin:
         )
         subtitle = f"{account.get('nickname') or account.get('username') or ''} ｜ {stats['total']} 部 ｜ {status_summary}"
         note = f"还有 {max(0, len(entries) - 18)} 部未显示" if len(entries) > 18 else ""
+        if privacy_note:
+            note = f"{privacy_note}；{note}" if note else privacy_note
         if meta.get("truncated"):
             limit = int(meta.get("limit") or MAX_USER_COLLECTIONS)
             note = (note + "；" if note else "") + f"远端收藏超过 {limit} 条，仅显示前 {limit} 条"
@@ -1111,7 +1244,8 @@ class FeatureCommandsMixin:
             rows=rows,
             url="",
             note=note,
-            fallback=format_shelf_text(entries, status_label=label),
+            fallback=format_shelf_text(entries, status_label=label)
+            + (f"\n{privacy_note}" if privacy_note else ""),
         ):
             yield result
 
@@ -1136,7 +1270,12 @@ class FeatureCommandsMixin:
                 "请稍后重试；若令牌已过期请重新 /冻鳗 登录。"
             )
             return
+        shelf, hidden_private = self._without_private_entries(shelf, self._is_private_chat(event))
         stats = build_profile_stats(profile, shelf)
+        if hidden_private:
+            extra = f"群聊已隐藏 {hidden_private} 条私密收藏（私聊 /冻鳗 我的 查看）"
+            previous = to_text(stats.get("truncated_note"))
+            stats["truncated_note"] = f"{previous}；{extra}" if previous else extra
         avatar_url = to_text(profile.get("avatar_large") or profile.get("avatar") or "")
         if avatar_url:
             stats["avatar"] = await self.renderer.image_uri(avatar_url, max_width=260)
@@ -1187,7 +1326,42 @@ class FeatureCommandsMixin:
         )
         return card, text, payload
 
+    def _subscription_lock(self) -> asyncio.Lock:
+        """插件级订阅互斥锁：串行化调度发送与命令/WebUI 的订阅读改写。"""
+        loop = asyncio.get_running_loop()
+        if getattr(self, "_sub_lock_loop", None) is not loop:
+            self._sub_lock = asyncio.Lock()
+            self._sub_lock_loop = loop
+        lock = getattr(self, "_sub_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._sub_lock = lock
+        return lock
+
+    @staticmethod
+    def _mark_digest_failure(record: dict[str, Any], today: str) -> None:
+        retry_count = (
+            int(record.get("retry_count") or 0) + 1 if record.get("retry_date") == today else 1
+        )
+        record["retry_date"] = today
+        record["retry_count"] = retry_count
+        if retry_count >= 3:
+            record["retry_suppressed_date"] = today
+
+    @staticmethod
+    def _mark_digest_success(record: dict[str, Any], today: str) -> None:
+        record["last_date"] = today
+        for key in ("retry_date", "retry_count", "retry_suppressed_date"):
+            record.pop(key, None)
+
     async def _impl_cmd_subscribe(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        async with self._subscription_lock():
+            async for result in self._impl_cmd_subscribe_locked(event, args):
+                yield result
+
+    async def _impl_cmd_subscribe_locked(
+        self, event: AstrMessageEvent, args: GreedyStr = GreedyStr
+    ):
         """每个会话独立配置每日新番推送：开启 / 关闭 / 推送时间。"""
         event.stop_event()
         if not self._summary.get("subscriptions_enabled", True):
@@ -1196,6 +1370,7 @@ class FeatureCommandsMixin:
         store = SubscriptionStore(
             getattr(self, "storage", None) or getattr(self.context, "storage", None)
         )
+        await migrate_subscription_scopes(store)
         scope = self._scope(event)
         current = await store.get(scope)
         default_time = parse_digest_time(self._summary.get("digest_time") or "08:30") or "08:30"
@@ -1306,6 +1481,11 @@ class FeatureCommandsMixin:
         )
 
     async def _impl_cmd_today(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        async with self._subscription_lock():
+            async for result in self._impl_cmd_today_locked(event, args):
+                yield result
+
+    async def _impl_cmd_today_locked(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """手动立即查看/推送今日新番（名称 + 封面，一张图片）。"""
         event.stop_event()
         if self.bangumi is None:
@@ -1336,11 +1516,13 @@ class FeatureCommandsMixin:
         store = SubscriptionStore(
             getattr(self, "storage", None) or getattr(self.context, "storage", None)
         )
+        await migrate_subscription_scopes(store)
         record = await store.get(scope)
         if record and record.get("enabled", True):
             record["last_date"] = payload["now"].date().isoformat()
             record["updated_at"] = int(time.time())
-            await store.save(scope, record)
+            if not await store.save(scope, record):
+                logger.warning(f"{LOG_PREFIX} 手动今日新番后更新 last_date 失败（存储不可用）")
 
     async def _maybe_send_digests(self, now: dt.datetime | None = None) -> int:
         """检查所有已开启订阅，到点发送今日新番图；返回成功发送条数（便于测试）。"""
@@ -1350,6 +1532,7 @@ class FeatureCommandsMixin:
         store = SubscriptionStore(
             getattr(self, "storage", None) or getattr(self.context, "storage", None)
         )
+        await migrate_subscription_scopes(store)
         records = await store.list_all()
         due = [(scope, record) for scope, record in records if is_due(record, moment)]
         if not due:
@@ -1359,18 +1542,17 @@ class FeatureCommandsMixin:
         card: dict[str, Any] | None = None
         fallback = ""
         payload: dict[str, Any] = {}
+        content_error = ""
         try:
             card, fallback, payload = await self._build_digest_card(now=moment)
+            if payload.get("calendar_error"):
+                content_error = to_text(payload.get("calendar_error")) or "今日新番数据获取失败"
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"{LOG_PREFIX} 构建今日新番简报失败: {exc}")
-            fallback = compose_digest(
-                [],
-                now=moment,
-                calendar_error=f"今日新番数据生成失败：{str(exc)[:80]}",
-            )
+            content_error = f"今日新番数据生成失败：{str(exc)[:80]}"
 
         image_path: str | None = None
-        if card is not None and (payload.get("items") or []) and not payload.get("calendar_error"):
+        if not content_error and card is not None and (payload.get("items") or []):
             try:
                 image_path = await self.renderer.render("digest", card)
             except Exception as exc:  # noqa: BLE001
@@ -1378,30 +1560,68 @@ class FeatureCommandsMixin:
                 image_path = None
 
         sent_count = 0
-        for scope, record in due:
-            session = to_text(record.get("session"))
-            sent = False
-            try:
-                if session and callable(getattr(self.context, "send_message", None)):
-                    from astrbot.api.event import MessageChain
+        memory = getattr(self, "_digest_sent_memory", None)
+        if not isinstance(memory, dict):
+            memory = {}
+            self._digest_sent_memory = memory
 
-                    if image_path:
-                        chain = MessageChain().file_image(image_path)
+        async with self._subscription_lock():
+            # 构建可能耗时数秒：发送前在锁内重新读取，用户期间关闭/改时间不会被旧记录覆盖
+            records = await store.list_all()
+            due = [(scope, record) for scope, record in records if is_due(record, moment)]
+            if not due:
+                return 0
+            today = moment.date().isoformat()
+            if content_error:
+                logger.warning(
+                    f"{LOG_PREFIX} 今日新番内容生成失败，不发送且保留 last_date 以便重试: {content_error}"
+                )
+                for scope, record in due:
+                    self._mark_digest_failure(record, today)
+                    if not await store.save(scope, record):
+                        logger.warning(f"{LOG_PREFIX} 记录今日新番重试状态失败（存储不可用）")
+                return 0
+
+            for scope, record in due:
+                if memory.get(scope) == today:
+                    # 上次已发送但 last_date 落盘失败：只补写 last_date，不重复发送
+                    self._mark_digest_success(record, today)
+                    if await store.save(scope, record):
+                        memory.pop(scope, None)
+                    continue
+                session = to_text(record.get("session"))
+                sent = False
+                try:
+                    if session and callable(getattr(self.context, "send_message", None)):
+                        from astrbot.api.event import MessageChain
+
+                        if image_path:
+                            chain = MessageChain().file_image(image_path)
+                        else:
+                            chain = MessageChain().message(fallback)
+                        result = await self.context.send_message(session, chain)
+                        sent = result is not False
                     else:
-                        chain = MessageChain().message(fallback)
-                    await self.context.send_message(session, chain)
-                    sent = True
+                        logger.warning(
+                            f"{LOG_PREFIX} 无法主动发送今日新番（缺少 session 或 send_message）"
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(f"{LOG_PREFIX} 发送今日新番失败: {exc}")
+                if sent:
+                    self._mark_digest_success(record, today)
                 else:
+                    # 发送失败不写 last_date：下一个调度 tick 重试；最多 3 次/天
+                    self._mark_digest_failure(record, today)
+                saved = await store.save(scope, record)
+                if sent and not saved:
+                    memory[scope] = today
                     logger.warning(
-                        f"{LOG_PREFIX} 无法主动发送今日新番（缺少 session 或 send_message）"
+                        f"{LOG_PREFIX} 已发送今日新番，但保存 last_date 失败（存储不可用）；"
+                        "本进程内将避免同日重复发送"
                     )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(f"{LOG_PREFIX} 发送今日新番失败: {exc}")
-            record["last_date"] = moment.date().isoformat()
-            await store.save(scope, record)
-            if sent:
-                sent_count += 1
-        return sent_count
+                if sent:
+                    sent_count += 1
+            return sent_count
 
     async def _digest_loop(self) -> None:
         closing = self._closing
@@ -1458,6 +1678,16 @@ class FeatureCommandsMixin:
         if states is None:
             states = {}
             self._quiz_states = states
+        now_ts = int(time.time())
+        # 猜番状态加 TTL（6h）与 512 会话上限，避免长期运行后无限累积
+        for stale_scope in [
+            sc for sc, st in states.items() if now_ts - int(st.get("updated_at") or 0) > 6 * 3600
+        ]:
+            states.pop(stale_scope, None)
+        if len(states) > 512:
+            oldest = sorted(states.items(), key=lambda kv: int(kv[1].get("updated_at") or 0))
+            for stale_scope, _st in oldest[: len(states) - 512]:
+                states.pop(stale_scope, None)
         session_state = states.get(scope) or {"round": 0, "correct": 0, "current": None}
         raw = "" if args is GreedyStr else to_text(args).strip()
         lower = raw.lower()
@@ -1484,6 +1714,7 @@ class FeatureCommandsMixin:
                 "round": round_no,
                 "correct": int(current_state.get("correct") or 0),
                 "current": current,
+                "updated_at": int(time.time()),
             }
             return states[scope], ""
 
@@ -1540,6 +1771,7 @@ class FeatureCommandsMixin:
                 "round": session_state.get("round", 1),
                 "correct": session_state.get("correct", 0),
                 "current": None,
+                "updated_at": int(time.time()),
             }
             yield event.plain_result(
                 f"⏭️ 答案是：{answer_text}（{'ABCD'[answer]}）。发送 /冻鳗 猜番 继续下一题。"
@@ -1569,6 +1801,7 @@ class FeatureCommandsMixin:
                 "round": session_state.get("round", 1),
                 "correct": correct,
                 "current": None,
+                "updated_at": int(time.time()),
             }
             answer_text = options[choice]
             async for result in self._send(

@@ -209,6 +209,14 @@ PASS = 0
 FAIL = 0
 
 
+class _CallContext:
+    """最小 ContextWrapper：FunctionTool.call(context) 只需要 context.context.event。"""
+
+    def __init__(self, event):
+        self.event = event
+        self.context = self
+
+
 def check(label: str, ok: bool, detail: str = "") -> None:
     global PASS, FAIL
     if ok:
@@ -271,9 +279,9 @@ def main() -> int:
     import inspect
 
     for tool in tools:
-        check(f"{tool.name}: has handler", callable(tool.handler))
-        # handler is functools.partial(_handler, ctx) -> underlying signature (ctx, event, **args)
-        func = tool.handler.func if isinstance(tool.handler, functools.partial) else tool.handler
+        check(f"{tool.name}: has handler", callable(tool.tool_handler))
+        # tool_handler signature: (ctx, event, **args); 通过 call() 由执行器调用
+        func = tool.tool_handler
         sig = inspect.signature(func)
         params = list(sig.parameters)
         check(
@@ -328,24 +336,24 @@ def main() -> int:
         bare_ctx = ToolContext()
         bare_tools = build_tools(bare_ctx)
         t = next(x for x in bare_tools if x.name == "moegirl_search")
-        out = await t.handler(_Ev(), keyword="test")
+        out = await t.call(_CallContext(_Ev()), keyword="test")
         check("unbound client returns message", isinstance(out, str) and "关闭" in out, out)
 
         t2 = next(t for t in tools if t.name == "moegirl_article")
-        out2 = await t2.handler(_Ev(), title="")
+        out2 = await t2.call(_CallContext(_Ev()), title="")
         check("empty title handled", isinstance(out2, str) and "请提供" in out2, out2)
 
         t3 = next(t for t in tools if t.name == "bangumi_subject")
-        out3 = await t3.handler(_Ev(), subject_id=0, name="")
+        out3 = await t3.call(_CallContext(_Ev()), subject_id=0, name="")
         check("missing args handled", "需要提供" in out3, out3)
 
         t4 = next(t for t in tools if t.name == "bangumi_person")
-        out4 = await t4.handler(_Ev(), id=0)
+        out4 = await t4.call(_CallContext(_Ev()), id=0)
         check("missing id handled", "请提供" in out4, out4)
 
         # missing title must not raise even when a client exists
         t5 = next(t for t in tools if t.name == "moegirl_search")
-        out5 = await t5.handler(_Ev(), keyword="")
+        out5 = await t5.call(_CallContext(_Ev()), keyword="")
         check("empty keyword handled", "请提供" in out5, out5)
 
     asyncio.run(guarded())
@@ -404,7 +412,7 @@ def main() -> int:
         )
         tools2 = build_tools(ctx2)
         moe_article = next(t for t in tools2 if t.name == "moegirl_article")
-        out = await moe_article.handler(_Ev(), title="一方通行")
+        out = await moe_article.call(_CallContext(_Ev()), title="一方通行")
         check(
             "moegirl_article 注入基本信息",
             "【基本信息】" in out and "本名：姓是两个字" in out,
@@ -417,13 +425,13 @@ def main() -> int:
         check("moegirl_article 保留正文", "一方通行是《魔法禁书目录》的登场角色。" in out)
 
         person_tool = next(t for t in tools2 if t.name == "bangumi_person")
-        out2 = await person_tool.handler(_Ev(), id=200, kind="person")
+        out2 = await person_tool.call(_CallContext(_Ev()), id=200, kind="person")
         check(
             "bangumi_person 附带人物参与作品",
             "人物参与作品：佐藤卓哉" in out2 and "魔神坛斗士" in out2,
             out2[:200],
         )
-        out3 = await person_tool.handler(_Ev(), id=12392, kind="character")
+        out3 = await person_tool.call(_CallContext(_Ev()), id=12392, kind="character")
         check(
             "bangumi_person 附带角色登场作品",
             "角色登场作品：冈部伦太郎" in out3 and "命运石之门" in out3,

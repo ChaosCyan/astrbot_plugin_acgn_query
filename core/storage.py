@@ -14,7 +14,6 @@ AstrBot 4.30.5 的 ``Context`` 没有 ``storage`` 属性；插件通过 Star 继
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from typing import Any
 
 _INDEX_KEY = "__acgn_storage_index_v1"
@@ -39,18 +38,18 @@ class PluginKVStorage:
     async def _load_index(self) -> set[str]:
         if self._index is not None:
             return self._index
-        try:
-            raw = await self.plugin.get_kv_data(_INDEX_KEY, [])
-        except Exception:  # noqa: BLE001
-            raw = []
+        # 读失败必须向上抛：否则会把空集缓存下来，下一次 set 用「只有新键」的索引
+        # 覆盖旧索引，导致账号/书架/订阅等旧键永久无法被 keys() 枚举。
+        raw = await self.plugin.get_kv_data(_INDEX_KEY, [])
         keys = {key for key in raw if isinstance(key, str)} if isinstance(raw, list) else set()
         self._index = keys
         return keys
 
     async def _save_index(self, keys: set[str]) -> None:
-        self._index = keys
-        with contextlib.suppress(Exception):
-            await self.plugin.put_kv_data(_INDEX_KEY, sorted(keys))
+        # 先更新内存索引再写：写失败时向上抛给调用方，同时后续 set/delete/keys
+        # 会带着完整内存索引再次尝试落盘（自愈），不会静默丢失旧键。
+        self._index = set(keys)
+        await self.plugin.put_kv_data(_INDEX_KEY, sorted(keys))
 
     async def get(self, key: str, default: Any = None) -> Any:
         try:
@@ -63,17 +62,16 @@ class PluginKVStorage:
         async with self._get_lock():
             keys = set(await self._load_index())
             await self.plugin.put_kv_data(key, value)
-            if key not in keys:
-                keys.add(key)
-                await self._save_index(keys)
+            keys.add(key)
+            # 总是写索引：若上一次索引写失败，本次会自动补写完整索引
+            await self._save_index(keys)
 
     async def delete(self, key: str) -> None:
         async with self._get_lock():
             keys = set(await self._load_index())
             await self.plugin.delete_kv_data(key)
-            if key in keys:
-                keys.discard(key)
-                await self._save_index(keys)
+            keys.discard(key)
+            await self._save_index(keys)
 
     async def keys(self) -> list[str]:
         async with self._get_lock():

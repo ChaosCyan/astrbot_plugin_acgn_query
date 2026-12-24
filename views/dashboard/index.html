@@ -26,7 +26,7 @@
         </div>
 
         <nav class="nav" aria-label="面板导航">
-          <button type="button" class="nav-item active" data-tab="overview">
+          <button type="button" class="nav-item active" data-tab="overview" aria-current="page">
             <span class="nav-icon" aria-hidden="true">📊</span>
             <span class="nav-copy"><strong>总览</strong><small>运行状态与数据源</small></span>
           </button>
@@ -50,11 +50,23 @@
             <p>所有配置均可在此面板修改并立即热生效；用户令牌只保存在插件存储中，不显示、不导出。</p>
           </div>
           <div class="side-links">
-            <span>数据来源</span>
-            <a id="link-moegirl" href="https://zh.moegirl.org.cn/" target="_blank" rel="noreferrer">萌娘百科</a>
-            <a id="link-bangumi" href="https://bgm.tv/" target="_blank" rel="noreferrer">Bangumi</a>
-            <a id="link-anilist" href="https://anilist.co/" target="_blank" rel="noreferrer">AniList</a>
-            <a id="link-trace" href="https://trace.moe/" target="_blank" rel="noreferrer">trace.moe</a>
+            <span class="side-links-label">数据来源（点击复制地址）</span>
+            <span class="side-link">
+              <code class="url-text" id="link-moegirl">https://zh.moegirl.org.cn/</code>
+              <button type="button" class="copy-btn" data-copy-target="link-moegirl" aria-label="复制萌娘百科地址">复制</button>
+            </span>
+            <span class="side-link">
+              <code class="url-text" id="link-bangumi">https://bgm.tv/</code>
+              <button type="button" class="copy-btn" data-copy-target="link-bangumi" aria-label="复制 Bangumi 地址">复制</button>
+            </span>
+            <span class="side-link">
+              <code class="url-text" id="link-anilist">https://anilist.co/</code>
+              <button type="button" class="copy-btn" data-copy-target="link-anilist" aria-label="复制 AniList 地址">复制</button>
+            </span>
+            <span class="side-link">
+              <code class="url-text" id="link-trace">https://trace.moe/</code>
+              <button type="button" class="copy-btn" data-copy-target="link-trace" aria-label="复制 trace.moe 地址">复制</button>
+            </span>
           </div>
         </div>
       </aside>
@@ -254,10 +266,10 @@
                 <span class="form-hint">服务器本地时间 HH:MM；到点后若当天未推送会自动补发。</span>
               </label>
               <label class="form-field">
-                <span class="form-label">作用域 scope <em class="optional">可选</em></span>
-                <input id="subscription-scope" type="text" placeholder="留空自动推导（群聊 → group:平台:群号）" />
+                <span class="form-label">作用域 scope <em class="optional">可选 · 仅定位已有订阅</em></span>
+                <input id="subscription-scope" type="text" placeholder="可选；仅用于定位已有订阅，新增按会话标识自动推导" />
                 <span class="form-hint">
-                  若 AstrBot 开启会话隔离导致群聊 scope 与默认推导不同，可在此手动填写。
+                  可选，仅用于定位已有订阅；新增时按会话标识自动推导（群聊 → group:平台实例:群号），填写不会覆盖自动推导结果。
                 </span>
               </label>
               <div class="form-field">
@@ -326,15 +338,18 @@
                 <input id="account-user-key" name="user_key" type="text" placeholder="aiocqhttp:123456789" required />
                 <span class="form-hint">平台名与用户 ID 用英文冒号分隔，需与聊天事件中的一致。</span>
               </label>
-              <label class="form-field">
-                <span class="form-label">Bangumi 个人令牌 <em>必填</em></span>
+              <div class="form-field">
+                <label class="form-label" for="account-token">Bangumi 个人令牌 <em>必填</em></label>
                 <input id="account-token" name="token" type="password" placeholder="粘贴个人令牌（仅本次提交，不保存到浏览器）" required autocomplete="new-password" />
                 <span class="form-hint">
                   在
-                  <a href="https://next.bgm.tv/demo/access-token" target="_blank" rel="noreferrer">next.bgm.tv/demo/access-token</a>
+                  <span class="copyable inline">
+                    <code class="url-text" id="token-url">https://next.bgm.tv/demo/access-token</code>
+                    <button type="button" class="copy-btn" data-copy-target="token-url" aria-label="复制 Bangumi 令牌申请地址">复制</button>
+                  </span>
                   生成；提交后经 Bangumi 校验并立即拉取收藏，令牌仅写入插件存储。
                 </span>
-              </label>
+              </div>
               <div class="account-form-actions">
                 <button type="submit" id="account-bind" class="btn primary">校验并绑定</button>
                 <span id="account-form-msg" class="inline-msg" role="status"></span>
@@ -344,7 +359,7 @@
 
           <div id="accounts-stats" class="accounts-stats">
             <div class="mini-stat"><span>已登录用户</span><strong id="accounts-total">—</strong></div>
-            <div class="mini-stat"><span>收藏条目（缓存）</span><strong id="accounts-shelf">—</strong></div>
+            <div class="mini-stat"><span>收藏总数</span><strong id="accounts-shelf">—</strong></div>
             <div class="mini-stat"><span>书架来源</span><strong id="accounts-mode">Bangumi 实时</strong></div>
             <div class="mini-stat"><span>安全提示</span><strong>令牌不显示</strong></div>
           </div>
@@ -372,7 +387,10 @@
           <span class="dot-sep">·</span>
           <span>配置与账号数据均保存在本机插件存储中</span>
           <span class="dot-sep">·</span>
-          <a href="https://github.com/ChaosCyan/astrbot_plugin_acgn_query" target="_blank" rel="noreferrer">GitHub</a>
+          <span class="copyable inline">
+            <code class="url-text" id="github-url">https://github.com/ChaosCyan/astrbot_plugin_acgn_query</code>
+            <button type="button" class="copy-btn" data-copy-target="github-url" aria-label="复制 GitHub 仓库地址">复制</button>
+          </span>
         </footer>
       </main>
     </div>

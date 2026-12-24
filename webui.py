@@ -127,7 +127,7 @@ class WebUIMixin:
                 f"/{PLUGIN_NAME}/accounts/action",
                 self.web_api_account_action,
                 ["POST"],
-                "管理用户登录信息（绑定/退出/清空书架/同步）",
+                "管理用户登录信息（绑定/退出/清除缓存/刷新收藏）",
             )
             register(
                 f"/{PLUGIN_NAME}/subscriptions",
@@ -145,6 +145,28 @@ class WebUIMixin:
             logger.debug(f"{LOG_PREFIX} 注册插件 Web API 失败（旧版 AstrBot？）: {exc}")
             return
         self._views_registered = True
+
+    def _unregister_web_views(self) -> None:
+        """停用/重载时从宿主路由表移除本插件 Web API（4.30.5 无官方反注册接口）。"""
+        apis = getattr(self.context, "registered_web_apis", None)
+        if not isinstance(apis, list):
+            return
+        prefix = f"/{PLUGIN_NAME}/"
+        try:
+            apis[:] = [
+                api
+                for api in apis
+                if not (isinstance(api, (tuple, list)) and api and str(api[0]).startswith(prefix))
+            ]
+            self._views_registered = False
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(f"{LOG_PREFIX} 移除插件 Web API 失败: {exc}")
+
+    def _terminated_response(self) -> Any | None:
+        """已 terminate 的旧实例即使仍被宿主路由引用也不再处理请求。"""
+        if getattr(self, "_terminated", False):
+            return _error_response("插件已停用或正在重载，请刷新页面后重试", status_code=503)
+        return None
 
     @staticmethod
     def _web_method() -> str:
@@ -167,10 +189,16 @@ class WebUIMixin:
 
     async def web_api_status(self, **_kwargs: Any) -> Any:
         """GET status：Dashboard 面板首屏数据。"""
+        dead = self._terminated_response()
+        if dead is not None:
+            return dead
         return _json_response(self.dashboard_status())
 
     async def web_api_check(self, **_kwargs: Any) -> Any:
         """POST check：对四个数据源各做一次轻量探测，返回耗时与结果。"""
+        dead = self._terminated_response()
+        if dead is not None:
+            return dead
 
         async def probe(kind: str) -> dict[str, Any]:
             started = time.perf_counter()
@@ -220,6 +248,9 @@ class WebUIMixin:
 
     async def web_api_config(self, **_kwargs: Any) -> Any:
         """GET / POST config：读取全部配置表单（secret 不回传明文）或校验并保存。"""
+        dead = self._terminated_response()
+        if dead is not None:
+            return dead
         from .core import console
 
         if self._web_method() == "POST":
@@ -238,6 +269,9 @@ class WebUIMixin:
 
     async def web_api_accounts(self, **_kwargs: Any) -> Any:
         """GET accounts：列出所有已登录用户的公开信息（永不含 access_token）。"""
+        dead = self._terminated_response()
+        if dead is not None:
+            return dead
         from .core import console
 
         try:
@@ -249,7 +283,10 @@ class WebUIMixin:
         return _json_response(data)
 
     async def web_api_account_action(self, **_kwargs: Any) -> Any:
-        """POST accounts/action：绑定/更新令牌、退出登录、清空书架、立即同步。"""
+        """POST accounts/action：绑定/更新令牌、退出登录、清除缓存、刷新收藏。"""
+        dead = self._terminated_response()
+        if dead is not None:
+            return dead
         from .core import console
 
         payload = await self._web_json_payload()
@@ -285,6 +322,9 @@ class WebUIMixin:
 
     async def web_api_subscriptions(self, **_kwargs: Any) -> Any:
         """GET subscriptions：逐会话订阅列表（含关闭记录、全局开关与默认时间）。"""
+        dead = self._terminated_response()
+        if dead is not None:
+            return dead
         from .core import console
 
         try:
@@ -296,6 +336,9 @@ class WebUIMixin:
 
     async def web_api_subscription_action(self, **_kwargs: Any) -> Any:
         """POST subscriptions/action：save（更新/新增）、delete（移除整条记录）。"""
+        dead = self._terminated_response()
+        if dead is not None:
+            return dead
         from .core import console
 
         payload = await self._web_json_payload()

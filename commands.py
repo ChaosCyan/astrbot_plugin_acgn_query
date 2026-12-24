@@ -30,7 +30,7 @@ from .core.selection import (
     SessionState,
     format_option_list,
 )
-from .core.utils import clamp, to_text
+from .core.utils import clamp, parse_ascii_int, to_text
 from .texts import HELP_TEXT, HELP_TEXT_EN
 
 
@@ -39,8 +39,8 @@ class CommandsMixin:
 
     def _delta_message(self) -> str:
         return (
-            "插件配置已更新，正在生效。\n"
-            "注意：LLM 工具列表的变更需要重载插件（或重启 AstrBot）后才会对模型生效。"
+            "插件配置已更新并立即生效（数据源、工具注册、订阅调度）。\n"
+            "若当前会话的 LLM 工具列表未刷新，可重载插件（或重启 AstrBot）。"
         )
 
     async def _send(self, event: AstrMessageEvent, text: str):
@@ -135,7 +135,7 @@ class CommandsMixin:
     @staticmethod
     def _parse_int(text: str) -> int:
         text = to_text(text).strip()
-        return int(text) if text.isdigit() else 0
+        return parse_ascii_int(text, 0) or 0
 
     @staticmethod
     def _scope(event: AstrMessageEvent) -> str:
@@ -151,8 +151,16 @@ class CommandsMixin:
         except Exception:
             group_id = ""
         if group_id:
+            # UMO 第一段是平台实例 id（默认常为 "default"），不是平台类型名；
+            # WebUI 订阅按 UMO 推导 scope，因此这里必须用 get_platform_id()，
+            # 否则群命令与 WebUI 会各写一条、重复推送且「关闭」关不掉另一条。
+            platform = ""
             try:
-                platform = str(event.get_platform_name() or "")
+                getter = getattr(event, "get_platform_id", None)
+                if callable(getter):
+                    platform = str(getter() or "")
+                if not platform:
+                    platform = str(event.get_platform_name() or "")
             except Exception:
                 platform = ""
             return f"group:{platform}:{group_id}"
@@ -320,8 +328,9 @@ class CommandsMixin:
                 )
             return int(current.id), ""
 
-        if arg.isdigit():
-            return int(arg), ""
+        number = parse_ascii_int(arg)
+        if number is not None and number > 0:
+            return number, ""
 
         matches = await self.bangumi.search(arg, limit=int(self._summary.get("option_limit", 10)))
         if not matches:
@@ -501,6 +510,12 @@ class CommandsMixin:
         """重新读取配置（仅管理员）"""
         event.stop_event()
         self._apply_config()
+        starter = getattr(self, "_start_digest_scheduler", None)
+        if callable(starter):
+            starter()
+        refresh = getattr(self, "_refresh_feature_counts", None)
+        if callable(refresh):
+            await refresh()
         async for result in self._send(event, self._delta_message()):
             yield result
 
@@ -846,8 +861,9 @@ class CommandsMixin:
         raw = "" if args is GreedyStr else to_text(args).strip()
         tokens = raw.split()
         limit = 20
-        if len(tokens) > 1 and tokens[-1].isdigit():
-            limit = clamp(tokens[-1], 1, 100, 20)
+        parsed_limit = parse_ascii_int(tokens[-1]) if len(tokens) > 1 else None
+        if parsed_limit is not None and parsed_limit >= 0:
+            limit = clamp(parsed_limit, 1, 100, 20)
             tokens = tokens[:-1]
         target = " ".join(tokens).strip()
         try:
@@ -976,7 +992,7 @@ class CommandsMixin:
             return
         try:
             days = await self.bangumi.get_calendar()
-            fallback = bgm_fmt.format_calendar(days, weekday or None)
+            fallback = bgm_fmt.format_calendar(days, weekday or None, max_items=18)
             target = bgm_fmt.resolve_weekday(weekday)
             rows: list[dict] = []
             total = 0
@@ -1023,11 +1039,11 @@ class CommandsMixin:
         if tokens and tokens[0].lower() in ("character", "char", "角色", "person", "人物"):
             kind = "character" if tokens[0].lower() in ("character", "char", "角色") else "person"
             tokens = tokens[1:]
-        if not tokens or not tokens[0].isdigit():
+        target_id = parse_ascii_int(tokens[0]) if tokens else None
+        if target_id is None or target_id <= 0:
             yield event.plain_result("用法：/冻鳗 人物 <人物ID> 或 /冻鳗 人物 角色 <角色ID>")
             return
         try:
-            target_id = int(tokens[0])
             is_character = kind == "character"
             if is_character:
                 data = await self.bangumi.get_character(target_id)
@@ -1075,14 +1091,15 @@ class CommandsMixin:
         if tokens and tokens[0].lower() in ("character", "char", "角色", "person", "人物"):
             kind = "character" if tokens[0].lower() in ("character", "char", "角色") else "person"
             tokens = tokens[1:]
-        if not tokens or not tokens[0].isdigit():
+        target_id = parse_ascii_int(tokens[0]) if tokens else None
+        if target_id is None or target_id <= 0:
             yield event.plain_result(usage)
             return
         try:
-            target_id = int(tokens[0])
             limit = 20
-            if len(tokens) > 1 and tokens[1].isdigit():
-                limit = max(1, min(int(tokens[1]), 50))
+            parsed_limit = parse_ascii_int(tokens[1]) if len(tokens) > 1 else None
+            if parsed_limit is not None and parsed_limit >= 0:
+                limit = max(1, min(parsed_limit, 50))
             if kind == "character":
                 profile = await self.bangumi.get_character(target_id)
                 subjects = await self.bangumi.get_character_subjects(target_id, limit=limit)
@@ -1139,4 +1156,4 @@ class CommandsMixin:
         except Exception as exc:  # pragma: no cover
             logger.warning(f"{LOG_PREFIX} 保存配置失败: {exc}")
         self._apply_config()
-        yield event.plain_result(f"代理已设置为：{self.http.proxy or '（直连）'}")
+        yield event.plain_result(f"代理已设置为：{self._mask_proxy(self.http.proxy) or '（直连）'}")

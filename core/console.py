@@ -10,12 +10,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import time
 from pathlib import Path
 from typing import Any
 
-from .digest import SubscriptionStore, parse_digest_time
+from .digest import (
+    SubscriptionStore,
+    canonical_scope_for_session,
+    is_valid_session_umo,
+    migrate_subscription_scopes,
+    parse_digest_time,
+)
 from .shelf import UserDataStore, fetch_remote_shelf, shelf_stats
 from .utils import to_text
 
@@ -187,6 +194,12 @@ def validate_config_updates(
         return {}, ["请求体格式错误"]
     raw_values = payload.get("values")
     raw_clear = payload.get("clear")
+    if "values" not in payload and "clear" not in payload:
+        return {}, ["请求体缺少 values 或 clear"]
+    if "values" in payload and not isinstance(raw_values, dict):
+        return {}, ["values 必须是对象"]
+    if "clear" in payload and not isinstance(raw_clear, list):
+        return {}, ["clear 必须是数组"]
     values = raw_values if isinstance(raw_values, dict) else {}
     clear = raw_clear if isinstance(raw_clear, list) else []
     flat = _flatten_schema(load_schema())
@@ -344,6 +357,7 @@ def account_summary(
         "logged_in_at": int(account.get("logged_in_at") or 0),
         "last_sync_at": int(account.get("last_sync_at") or 0),
         "shelf_total": stats["total"],
+        "remote_total": stats["total"],
         "by_status": stats["by_status"],
         "dirty": 0,  # 兼容字段：v1.4.5 起取消双向同步，不再有本地待推送条目
         "has_token": bool(to_text(account.get("access_token"))),
@@ -356,46 +370,57 @@ def account_summary(
 async def list_accounts(plugin: Any, *, refresh: bool = False) -> dict[str, Any]:
     """列出所有已登录用户的公开摘要（不含令牌）。
 
-    ``refresh=True``（WebUI 账号页）会先逐个从 Bangumi 拉取最新收藏并覆盖缓存；
-    拉取失败时保留缓存并标记 ``sync_error``，不会伪造数据。
+    ``refresh=True``（WebUI 账号页）对每个账号只发 1 次轻量请求读取 Bangumi
+    收藏总数（不翻页、不覆盖缓存，避免 1000+ 收藏账号打开面板要等数十秒）；
+    失败时保留缓存计数并标记 ``sync_error``。需要全量同步请调用
+    ``sync_account``（WebUI「刷新收藏」）或用户查看 /书架、/我的。
     """
     userdata: UserDataStore = plugin.userdata
     bangumi = getattr(plugin, "bangumi", None)
     rows: list[dict[str, Any]] = []
-    refreshed = False
+    failed_count = 0
     for user_key in await userdata.list_account_keys():
         account = await userdata.get_account(user_key)
         if not account:
             continue
         shelf = await userdata.get_shelf(user_key)
+        summary = account_summary(user_key, account, shelf)
         sync_error = ""
         if refresh:
             if bangumi is None:
                 sync_error = "Bangumi 查询已在插件配置中关闭"
+                failed_count += 1
             else:
                 try:
-                    shelf, _meta = await fetch_remote_shelf(bangumi, account)
-                    account["last_sync_at"] = int(time.time())
-                    await userdata.save_account(user_key, account)
-                    await userdata.save_shelf(user_key, shelf)
-                    refreshed = True
+                    total = await bangumi.get_user_collection_total(
+                        to_text(account.get("username")), to_text(account.get("access_token"))
+                    )
+                    summary["shelf_total"] = max(0, int(total))
+                    summary["remote_total"] = max(0, int(total))
                 except Exception as exc:  # noqa: BLE001 - 单用户拉取失败不影响列表
                     sync_error = str(exc)[:200]
-        summary = account_summary(user_key, account, shelf)
+                    failed_count += 1
         summary["sync_error"] = sync_error
         rows.append(summary)
-    if refreshed:
-        count_refresh = getattr(plugin, "_refresh_feature_counts", None)
-        if callable(count_refresh):
-            await count_refresh()
     rows.sort(key=lambda item: item.get("logged_in_at") or 0, reverse=True)
+    ok_count = len(rows) - failed_count
     return {
         "accounts": rows,
         "total": len(rows),
         "shelf_total": sum(row["shelf_total"] for row in rows),
         "dirty_total": 0,
-        "live": bool(refresh),
+        "live": bool(refresh) and failed_count == 0,
+        "failed_count": failed_count,
+        "ok_count": ok_count,
     }
+
+
+def _account_lock(plugin: Any, user_key: str) -> Any:
+    """账号写操作统一使用插件按用户锁；离线下无该 helper 时退化为无锁。"""
+    factory = getattr(plugin, "_user_lock", None)
+    if callable(factory):
+        return factory(user_key)
+    return contextlib.nullcontext()
 
 
 def _validate_user_key(user_key: Any) -> str:
@@ -420,43 +445,52 @@ async def bind_account(plugin: Any, user_key: Any, token: Any) -> dict[str, Any]
     if bangumi is None:
         raise ValueError("Bangumi 查询已在插件配置中关闭")
     me = await bangumi.get_me(token_text)
-    userdata: UserDataStore = plugin.userdata
-    old = await userdata.get_account(key)
-    if old and old.get("user_id") and old.get("user_id") != me.get("id"):
-        await userdata.clear_shelf(key)
-    account = {
-        "access_token": token_text,
-        "username": to_text(me.get("username")),
-        "nickname": to_text(me.get("nickname")) or to_text(me.get("username")),
-        "user_id": me.get("id"),
-        "avatar": to_text(me.get("avatar")),
-        "sign": to_text(me.get("sign")),
-        "logged_in_at": int(time.time()),
-        "last_sync_at": int(old.get("last_sync_at") or 0)
-        if old and old.get("user_id") == me.get("id")
-        else 0,
-    }
-    await userdata.save_account(key, account)
-    shelf = await userdata.get_shelf(key)
-    sync_error = ""
-    outcome: dict[str, Any] = {"remote_total": 0, "truncated": False}
-    try:
-        shelf, meta = await fetch_remote_shelf(bangumi, account)
-        await userdata.save_shelf(key, shelf)
-        account["last_sync_at"] = int(time.time())
-        await userdata.save_account(key, account)
-        outcome = {
-            "remote_total": int(meta.get("remote_total") or 0),
-            "truncated": bool(meta.get("truncated")),
+    async with _account_lock(plugin, key):
+        userdata: UserDataStore = plugin.userdata
+        old = await userdata.get_account(key)
+        if (
+            old
+            and old.get("user_id")
+            and old.get("user_id") != me.get("id")
+            and not await userdata.clear_shelf(key)
+        ):
+            raise ValueError("清除旧收藏缓存失败：插件存储不可用，未切换账号")
+        account = {
+            "access_token": token_text,
+            "username": to_text(me.get("username")),
+            "nickname": to_text(me.get("nickname")) or to_text(me.get("username")),
+            "user_id": me.get("id"),
+            "avatar": to_text(me.get("avatar")),
+            "sign": to_text(me.get("sign")),
+            "logged_in_at": int(time.time()),
+            "last_sync_at": int(old.get("last_sync_at") or 0)
+            if old and old.get("user_id") == me.get("id")
+            else 0,
         }
-    except Exception as exc:  # noqa: BLE001
-        sync_error = str(exc)
+        if not await userdata.save_account(key, account):
+            raise ValueError("保存 Bangumi 登录信息失败：插件存储不可用，请稍后重试")
         shelf = await userdata.get_shelf(key)
-    refresh = getattr(plugin, "_refresh_feature_counts", None)
-    if callable(refresh):
-        await refresh()
-    summary = account_summary(key, account, shelf)
-    summary["sync_error"] = sync_error
+        sync_error = ""
+        outcome: dict[str, Any] = {"remote_total": 0, "truncated": False}
+        try:
+            shelf, meta = await fetch_remote_shelf(bangumi, account)
+            if not await userdata.save_shelf(key, shelf):
+                raise RuntimeError("保存收藏缓存失败：插件存储不可用")
+            account["last_sync_at"] = int(time.time())
+            if not await userdata.save_account(key, account):
+                raise RuntimeError("保存同步时间失败：插件存储不可用")
+            outcome = {
+                "remote_total": int(meta.get("remote_total") or 0),
+                "truncated": bool(meta.get("truncated")),
+            }
+        except Exception as exc:  # noqa: BLE001
+            sync_error = str(exc)
+            shelf = await userdata.get_shelf(key)
+        refresh = getattr(plugin, "_refresh_feature_counts", None)
+        if callable(refresh):
+            await refresh()
+        summary = account_summary(key, account, shelf)
+        summary["sync_error"] = sync_error
     message = f"已为 {key} 绑定 Bangumi 账号：{account['nickname']}"
     if sync_error:
         message += "（首次拉取收藏失败，稍后可在账号页点「刷新」重试）"
@@ -473,15 +507,18 @@ async def bind_account(plugin: Any, user_key: Any, token: Any) -> dict[str, Any]
 async def logout_account(plugin: Any, user_key: Any) -> dict[str, Any]:
     """退出指定用户的 Bangumi 登录，并清除本地收藏缓存。"""
     key = _validate_user_key(user_key)
-    userdata: UserDataStore = plugin.userdata
-    account = await userdata.get_account(key)
-    if not account:
-        raise ValueError("未找到该用户的登录信息")
-    await userdata.clear_account(key)
-    await userdata.clear_shelf(key)
-    refresh = getattr(plugin, "_refresh_feature_counts", None)
-    if callable(refresh):
-        await refresh()
+    async with _account_lock(plugin, key):
+        userdata: UserDataStore = plugin.userdata
+        account = await userdata.get_account(key)
+        if not account:
+            raise ValueError("未找到该用户的登录信息")
+        if not await userdata.clear_account(key):
+            raise ValueError("退出登录失败：无法清除本地登录信息（插件存储不可用），请稍后重试")
+        if not await userdata.clear_shelf(key):
+            raise ValueError("账号已退出，但本地收藏缓存清除失败：插件存储不可用，请稍后重试")
+        refresh = getattr(plugin, "_refresh_feature_counts", None)
+        if callable(refresh):
+            await refresh()
     return {
         "message": f"已退出 {key} 的 Bangumi 登录（本地收藏缓存已清除）",
         "user_key": key,
@@ -491,13 +528,15 @@ async def logout_account(plugin: Any, user_key: Any) -> dict[str, Any]:
 async def clear_user_shelf(plugin: Any, user_key: Any) -> dict[str, Any]:
     """清除指定用户的本地收藏缓存（不影响 Bangumi 账号/远端收藏）。"""
     key = _validate_user_key(user_key)
-    userdata: UserDataStore = plugin.userdata
-    shelf = await userdata.get_shelf(key)
-    total = len(shelf.get("items") or {})
-    await userdata.clear_shelf(key)
-    refresh = getattr(plugin, "_refresh_feature_counts", None)
-    if callable(refresh):
-        await refresh()
+    async with _account_lock(plugin, key):
+        userdata: UserDataStore = plugin.userdata
+        shelf = await userdata.get_shelf(key)
+        total = len(shelf.get("items") or {})
+        if not await userdata.clear_shelf(key):
+            raise ValueError("清除收藏缓存失败：插件存储不可用，请稍后重试")
+        refresh = getattr(plugin, "_refresh_feature_counts", None)
+        if callable(refresh):
+            await refresh()
     return {
         "message": f"已清除 {key} 的本地收藏缓存（{total} 条）；下次查看会从 Bangumi 重新拉取",
         "user_key": key,
@@ -507,23 +546,26 @@ async def clear_user_shelf(plugin: Any, user_key: Any) -> dict[str, Any]:
 async def sync_account(plugin: Any, user_key: Any) -> dict[str, Any]:
     """管理员触发：从 Bangumi 重新拉取该用户全部收藏（单向刷新，远端为准）。"""
     key = _validate_user_key(user_key)
-    userdata: UserDataStore = plugin.userdata
-    account = await userdata.get_account(key)
-    if not account:
-        raise ValueError("该用户尚未登录 Bangumi")
-    bangumi = getattr(plugin, "bangumi", None)
-    if bangumi is None:
-        raise ValueError("Bangumi 查询已在插件配置中关闭")
-    try:
-        shelf, meta = await fetch_remote_shelf(bangumi, account)
-    except Exception as exc:  # noqa: BLE001
-        raise ValueError(f"从 Bangumi 刷新收藏失败：{str(exc)[:200]}") from exc
-    await userdata.save_shelf(key, shelf)
-    account["last_sync_at"] = int(time.time())
-    await userdata.save_account(key, account)
-    refresh = getattr(plugin, "_refresh_feature_counts", None)
-    if callable(refresh):
-        await refresh()
+    async with _account_lock(plugin, key):
+        userdata: UserDataStore = plugin.userdata
+        account = await userdata.get_account(key)
+        if not account:
+            raise ValueError("该用户尚未登录 Bangumi")
+        bangumi = getattr(plugin, "bangumi", None)
+        if bangumi is None:
+            raise ValueError("Bangumi 查询已在插件配置中关闭")
+        try:
+            shelf, meta = await fetch_remote_shelf(bangumi, account)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"从 Bangumi 刷新收藏失败：{str(exc)[:200]}") from exc
+        if not await userdata.save_shelf(key, shelf):
+            raise ValueError("刷新收藏失败：保存本地收藏缓存失败（插件存储不可用）")
+        account["last_sync_at"] = int(time.time())
+        if not await userdata.save_account(key, account):
+            raise ValueError("刷新收藏失败：保存同步时间失败（插件存储不可用）")
+        refresh = getattr(plugin, "_refresh_feature_counts", None)
+        if callable(refresh):
+            await refresh()
     summary = account_summary(key, account, shelf)
     return {
         "message": f"已从 Bangumi 刷新收藏（{len(shelf.get('items') or {})} 条）",
@@ -551,16 +593,12 @@ def _default_digest_time(plugin: Any) -> str:
 
 
 def derive_scope_from_session(session: Any) -> str:
-    """从 unified_msg_origin 推导订阅 scope（群聊 → group:平台:群号；私聊 → 原会话串）。"""
-    raw = to_text(session).strip()
-    if not raw:
-        return ""
-    if raw.startswith(("group:", "private:", "friend:")):
-        return raw
-    parts = raw.split(":")
-    if len(parts) >= 3 and "group" in parts[1].lower():
-        return f"group:{parts[0]}:{':'.join(parts[2:])}"
-    return raw
+    """从 unified_msg_origin 推导订阅 scope（群聊 → group:平台实例id:群号；私聊 → 原会话串）。
+
+    与 ``CommandsMixin._scope(event)`` 使用同一规则：UMO 第一段是平台实例 id
+    （不是类型名）；unique_session 的群会话后缀会按平台剥离。
+    """
+    return canonical_scope_for_session(session)
 
 
 def _session_meta(scope: Any, record: dict[str, Any]) -> dict[str, str]:
@@ -618,6 +656,7 @@ def subscription_summary(
 async def list_subscriptions(plugin: Any) -> dict[str, Any]:
     """列出全部逐会话订阅（含已关闭记录），供 WebUI 管理。"""
     store = SubscriptionStore(_digest_storage(plugin))
+    await migrate_subscription_scopes(store)
     default_time = _default_digest_time(plugin)
     rows: list[dict[str, Any]] = []
     for scope, record in await store.list_all(include_disabled=True):
@@ -636,7 +675,7 @@ async def list_subscriptions(plugin: Any) -> dict[str, Any]:
     }
 
 
-async def save_subscription(plugin: Any, payload: Any) -> dict[str, Any]:
+async def _save_subscription_unlocked(plugin: Any, payload: Any) -> dict[str, Any]:
     """WebUI 保存单个会话的订阅开关与时间；也支持按 unified_msg_origin 新增订阅。"""
     if not isinstance(payload, dict):
         raise ValueError("请求参数错误")
@@ -644,27 +683,32 @@ async def save_subscription(plugin: Any, payload: Any) -> dict[str, Any]:
     if storage is None:
         raise ValueError("当前宿主没有可用的插件存储（storage / KV），无法保存订阅")
     store = SubscriptionStore(storage)
+    await migrate_subscription_scopes(store)
     default_time = _default_digest_time(plugin)
     scope = to_text(payload.get("scope")).strip()
     session = to_text(payload.get("session")).strip()
+    if session and not is_valid_session_umo(session):
+        raise ValueError("会话标识格式应为 unified_msg_origin，例如 default:GroupMessage:123456789")
     existing: dict[str, Any] | None = None
     if scope:
         existing = await store.get(scope)
     if existing is None and session:
-        candidate = scope or derive_scope_from_session(session)
-        found = await store.get(candidate)
-        if found is not None:
-            scope = candidate
-            existing = found
+        derived = derive_scope_from_session(session)
+        for candidate in dict.fromkeys((scope, derived)):
+            if not candidate:
+                continue
+            found = await store.get(candidate)
+            if found is not None:
+                scope = candidate
+                existing = found
+                break
     is_new = existing is None
+    original_scope = ""
     if is_new:
         if not session:
             raise ValueError("未找到该订阅记录；新增订阅请填写会话标识（unified_msg_origin）")
-        if ":" not in session:
-            raise ValueError(
-                "会话标识格式应为 unified_msg_origin，例如 aiocqhttp:GroupMessage:123456789"
-            )
-        scope = scope or derive_scope_from_session(session)
+        # 新增订阅不信任客户端任意 scope：统一由 session 推导，避免重复订阅
+        scope = derive_scope_from_session(session)
         record: dict[str, Any] = {
             "session": session,
             "time": default_time,
@@ -675,8 +719,12 @@ async def save_subscription(plugin: Any, payload: Any) -> dict[str, Any]:
         }
     else:
         record = dict(existing)
+        original_scope = scope
         if session:
             record["session"] = session
+            canonical = derive_scope_from_session(session)
+            if canonical:
+                scope = canonical
         if scope == "":
             scope = derive_scope_from_session(record.get("session"))
 
@@ -704,6 +752,8 @@ async def save_subscription(plugin: Any, payload: Any) -> dict[str, Any]:
         scope = derive_scope_from_session(record["session"])
     if not await store.save(scope, record):
         raise ValueError("保存订阅失败")
+    if not is_new and original_scope and original_scope != scope:
+        await store.delete(original_scope)
     refresh = getattr(plugin, "_refresh_feature_counts", None)
     if callable(refresh):
         await refresh()
@@ -716,7 +766,7 @@ async def save_subscription(plugin: Any, payload: Any) -> dict[str, Any]:
     }
 
 
-async def delete_subscription(plugin: Any, scope: Any) -> dict[str, Any]:
+async def _delete_subscription_unlocked(plugin: Any, scope: Any) -> dict[str, Any]:
     """移除某会话的整条订阅记录（与「仅关闭」不同，会丢失时间设置）。"""
     key = to_text(scope).strip()
     if not key:
@@ -730,6 +780,26 @@ async def delete_subscription(plugin: Any, scope: Any) -> dict[str, Any]:
     if callable(refresh):
         await refresh()
     return {"message": "已移除该会话的订阅记录", "scope": key}
+
+
+def _subscription_lock(plugin: Any) -> Any:
+    """与调度器/命令共用的订阅互斥锁（无该 helper 的旧实例退化为无锁）。"""
+    factory = getattr(plugin, "_subscription_lock", None)
+    if callable(factory):
+        return factory()
+    return contextlib.nullcontext()
+
+
+async def save_subscription(plugin: Any, payload: Any) -> dict[str, Any]:
+    """WebUI 保存/新增订阅（在插件级订阅锁内执行，避免与调度发送/命令互相覆盖）。"""
+    async with _subscription_lock(plugin):
+        return await _save_subscription_unlocked(plugin, payload)
+
+
+async def delete_subscription(plugin: Any, scope: Any) -> dict[str, Any]:
+    """WebUI 移除订阅（与调度发送/命令共用订阅锁）。"""
+    async with _subscription_lock(plugin):
+        return await _delete_subscription_unlocked(plugin, scope)
 
 
 __all__ = [

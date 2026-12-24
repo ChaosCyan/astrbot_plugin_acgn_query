@@ -336,10 +336,8 @@ class MoegirlClient:
         ):
             if not probe:
                 continue
-            try:
-                results = await self.search(probe, limit=limit)
-            except HttpError:
-                continue
+            # 网络/HTTP 故障直接向上抛，不能吞掉后假装「没有建议」
+            results = await self.search(probe, limit=limit)
             titles = [item.get("title") or "" for item in results if item.get("title")]
             if titles:
                 return titles
@@ -473,10 +471,9 @@ class MoegirlClient:
             if candidate in tried:
                 continue
             tried.append(candidate)
-            try:
-                ok, _reason, page = await self._fetch_extract(candidate, intro_only=intro_only)
-            except HttpError:
-                continue
+            # 标题不存在会返回 (False, "条目不存在", ...)；HttpError 是网络/服务故障，
+            # 换标题变体不会解决，直接抛出，避免 4 个变体 + 4 个搜索建议串行等待超时。
+            ok, _reason, page = await self._fetch_extract(candidate, intro_only=intro_only)
             if not ok:
                 continue
             if candidate == original:

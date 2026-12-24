@@ -218,6 +218,7 @@ class HttpClient:
         *,
         proxy: str | None = None,
         timeout: int | None = None,
+        user_agent: str | None = None,
         max_concurrent: int | None = None,
         cache_ttl: int | None = None,
     ) -> None:
@@ -225,6 +226,8 @@ class HttpClient:
         self.proxy = normalize_proxy(proxy)
         if timeout:
             self.timeout = max(3, int(timeout))
+        if user_agent is not None and str(user_agent).strip():
+            self.user_agent = str(user_agent).strip()
         if max_concurrent:
             self._semaphore = asyncio.Semaphore(max(1, int(max_concurrent)))
         if cache_ttl is not None:
@@ -306,6 +309,9 @@ class HttpClient:
 
         attempts = 1 + self.max_429_retries
         retry_delay: float | None = None
+        request_headers = {"User-Agent": self.user_agent}
+        if headers:
+            request_headers.update(dict(headers))
         for attempt in range(1, attempts + 1):
             await self._throttle(url)
             retry_delay = None
@@ -318,7 +324,8 @@ class HttpClient:
                         params=dict(params) if params else None,
                         json=json_body,
                         data=data,
-                        headers=dict(headers) if headers else None,
+                        headers=request_headers,
+                        timeout=aiohttp.ClientTimeout(total=self.timeout),
                         proxy=self.proxy,
                     ) as response,
                 ):
@@ -408,7 +415,13 @@ class HttpClient:
         try:
             async with (
                 self._semaphore,
-                session.request(method="GET", url=url, proxy=self.proxy) as response,
+                session.request(
+                    method="GET",
+                    url=url,
+                    proxy=self.proxy,
+                    headers={"User-Agent": self.user_agent},
+                    timeout=aiohttp.ClientTimeout(total=self.timeout),
+                ) as response,
             ):
                 if response.status >= 400:
                     raise HttpError(f"HTTP {response.status}", status=response.status, url=url)

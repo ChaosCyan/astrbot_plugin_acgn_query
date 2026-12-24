@@ -25,7 +25,7 @@ from typing import Any
 
 from .bangumi import MAX_USER_COLLECTIONS, BangumiClient
 from .http import HttpError
-from .utils import clamp, to_text
+from .utils import clamp, parse_ascii_int, to_text
 
 SHELF_VERSION = 1
 ACCOUNT_PREFIX = "bangumi:account:v1:"
@@ -78,10 +78,26 @@ def parse_status(value: Any) -> int | None:
     if isinstance(value, int):
         return value if value in STATUS_NAMES else None
     text = to_text(value).strip()
-    if text.isdigit():
-        number = int(text)
+    number = parse_ascii_int(text)
+    if number is not None:
         return number if number in STATUS_NAMES else None
     return STATUS_ALIASES.get(text.lower()) or STATUS_ALIASES.get(text)
+
+
+def parse_subject_type(value: Any) -> int:
+    """解析条目类型：兼容真实 v0 的整数 ``type``、字符串数字、中文/英文名称。"""
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, int):
+        return value if value in SUBJECT_TYPE_LABELS else 0
+    if isinstance(value, float) and value.is_integer():
+        number = int(value)
+        return number if number in SUBJECT_TYPE_LABELS else 0
+    text = to_text(value).strip()
+    number = parse_ascii_int(text)
+    if number is not None:
+        return number if number in SUBJECT_TYPE_LABELS else 0
+    return TYPE_NAME_TO_ID.get(text.lower()) or TYPE_NAME_TO_ID.get(text) or 0
 
 
 def user_key_from_event(event: Any) -> str:
@@ -210,6 +226,13 @@ def _parse_score(value: Any, rating_text: Any = None) -> float | None:
             return round(float(value), 1)
     except (TypeError, ValueError):
         pass
+    if isinstance(rating_text, dict):
+        # 真实 /v0/subjects/{id} 的 rating 是对象 {"score": 8.8, ...}
+        try:
+            score = rating_text.get("score")
+            return round(float(score), 1) if score is not None else None
+        except (TypeError, ValueError):
+            return None
     match = re.search(r"\d+(?:\.\d+)?", to_text(rating_text))
     if match:
         try:
@@ -231,13 +254,12 @@ def entry_from_subject(subject: dict[str, Any], **overrides: Any) -> dict[str, A
     subject_id = _safe_int(
         overrides.pop("subject_id", None) or subject.get("subject_id") or subject.get("id")
     )
-    raw_type = overrides.pop("subject_type", None) or subject.get("subject_type")
+    raw_type = overrides.pop("subject_type", None)
     if raw_type is None:
-        raw_type = TYPE_NAME_TO_ID.get(to_text(subject.get("type")).strip(), 0)
-    try:
-        subject_type = int(raw_type or 0)
-    except (TypeError, ValueError):
-        subject_type = 0
+        raw_type = subject.get("subject_type")
+    if raw_type is None:
+        raw_type = subject.get("type")
+    subject_type = parse_subject_type(raw_type)
     original = to_text(subject.get("original")) or to_text(subject.get("name"))
     title = to_text(subject.get("title")) or to_text(subject.get("name_cn")) or original
     image = to_text(subject.get("image"))
@@ -259,6 +281,7 @@ def entry_from_subject(subject: dict[str, Any], **overrides: Any) -> dict[str, A
         "tags": [],
         "ep_status": 0,
         "vol_status": 0,
+        "private": False,
         "updated_at": int(time.time()),
         "remote_updated_at": "",
     }
@@ -303,6 +326,7 @@ def normalize_remote_collection(item: dict[str, Any]) -> dict[str, Any] | None:
         "tags": tags,
         "ep_status": max(0, _safe_int(item.get("ep_status"))),
         "vol_status": max(0, _safe_int(item.get("vol_status"))),
+        "private": bool(item.get("private")),
         "updated_at": int(time.time()),
         "remote_updated_at": to_text(item.get("updated_at")),
     }
@@ -317,6 +341,8 @@ def collection_payload(entry: dict[str, Any]) -> dict[str, Any]:
     }
     tags = [to_text(tag) for tag in (entry.get("tags") or []) if to_text(tag)]
     payload["tags"] = tags
+    # 保留条目的私密标记，避免直接写评分/进度时把私密收藏意外公开
+    payload["private"] = bool(entry.get("private"))
     if _safe_int(entry.get("subject_type")) == 1:
         # Bangumi 只允许通过条目收藏接口修改书籍的 ep_status / vol_status
         payload["ep_status"] = max(0, _safe_int(entry.get("ep_status")))
@@ -357,26 +383,35 @@ async def fetch_remote_shelf(
     token = to_text(account.get("access_token"))
     if not username or not token:
         raise HttpError("尚未登录 Bangumi 账号")
-    rows = await bgm.fetch_all_user_collections(
-        username, token, max_items=max_items, page_size=page_size
-    )
+    total_fetcher = getattr(bgm, "fetch_all_user_collections_with_total", None)
+    total_known = callable(total_fetcher)
+    if callable(total_fetcher):
+        rows, remote_total = await total_fetcher(
+            username, token, max_items=max_items, page_size=page_size
+        )
+        remote_total = max(int(remote_total or 0), len(rows))
+    else:
+        rows = await bgm.fetch_all_user_collections(
+            username, token, max_items=max_items, page_size=page_size
+        )
+        remote_total = len(rows)
     items: dict[str, dict[str, Any]] = {}
     for row in rows:
         entry = normalize_remote_collection(row)
         if entry is not None:
             items[str(entry["subject_id"])] = entry
     now = int(time.time())
-    truncated = len(rows) >= max_items
+    truncated = remote_total > max_items or (not total_known and len(rows) >= max_items)
     shelf = {
         "version": SHELF_VERSION,
         "items": items,
         "updated_at": now,
-        "remote_total": len(rows),
+        "remote_total": remote_total,
         "truncated": truncated,
         "limit": max_items,
     }
     return shelf, {
-        "remote_total": len(rows),
+        "remote_total": remote_total,
         "truncated": truncated,
         "fetched_at": now,
         "limit": max_items,
@@ -554,6 +589,7 @@ __all__ = [
     "format_shelf_text",
     "normalize_remote_collection",
     "parse_status",
+    "parse_subject_type",
     "push_episode_progress",
     "shelf_stats",
     "sorted_shelf_entries",

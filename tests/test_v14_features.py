@@ -107,6 +107,8 @@ class FakeContext:
         self.added = []
         self.locale = "zh-CN"
         self.sent: list[tuple[str, object]] = []
+        self.send_attempts = 0
+        self.fail_next_sends = 0
         self.cron_manager = None
 
     async def get_locale(self, umo=None):
@@ -124,6 +126,10 @@ class FakeContext:
         self.routes[route] = {"handler": handler, "methods": list(methods), "desc": desc}
 
     async def send_message(self, session, chain):
+        self.send_attempts += 1
+        if self.fail_next_sends > 0:
+            self.fail_next_sends -= 1
+            raise RuntimeError("模拟主动消息发送失败")
         self.sent.append((session, chain))
         return True
 
@@ -141,6 +147,9 @@ class VEvent:
         self.images: list[str] = []
 
     def get_platform_name(self):
+        return "aiocqhttp"
+
+    def get_platform_id(self):
         return "aiocqhttp"
 
     def get_sender_id(self):
@@ -223,6 +232,8 @@ class FakeBgm:
         self.search_calls = []
         self.fail_writes = False
         self.fetch_limits = []
+        self.fetch_all_calls = 0
+        self.collection_total_calls = 0
 
     def _brief(self, sid: int) -> dict:
         s = self.subjects[sid]
@@ -243,7 +254,7 @@ class FakeBgm:
             "url": f"https://bgm.tv/subject/{sid}",
         }
 
-    def _raw(self, sid: int, *, status=2, rate=0, comment="", ep_status=0) -> dict:
+    def _raw(self, sid: int, *, status=2, rate=0, comment="", ep_status=0, private=False) -> dict:
         s = self.subjects[sid]
         return {
             "subject_id": sid,
@@ -255,7 +266,7 @@ class FakeBgm:
             "ep_status": ep_status,
             "vol_status": 0,
             "updated_at": "2026-12-24T00:00:00+08:00",
-            "private": False,
+            "private": bool(private),
             "subject": {
                 "id": sid,
                 "type": 2,
@@ -300,13 +311,44 @@ class FakeBgm:
             "user_group": 1,
         }
 
-    async def fetch_all_user_collections(
+    async def fetch_all_user_collections_with_total(
         self, username, access_token, *, max_items=3000, page_size=50
     ):
         if access_token != "valid-token":
             raise HttpError("HTTP 401", status=401)
+        self.fetch_all_calls += 1
         self.fetch_limits.append(max_items)
-        return [copy.deepcopy(item) for item in self.collections.values()][:max_items]
+        rows = [copy.deepcopy(item) for item in self.collections.values()]
+        return rows[:max_items], len(rows)
+
+    async def fetch_all_user_collections(
+        self, username, access_token, *, max_items=3000, page_size=50
+    ):
+        rows, _total = await self.fetch_all_user_collections_with_total(
+            username, access_token, max_items=max_items, page_size=page_size
+        )
+        return rows
+
+    async def get_user_collections(
+        self,
+        username,
+        access_token,
+        *,
+        limit=30,
+        offset=0,
+        subject_type=None,
+        collection_type=None,
+    ):
+        if access_token != "valid-token":
+            raise HttpError("HTTP 401", status=401)
+        rows = [copy.deepcopy(item) for item in self.collections.values()]
+        return {"data": rows[int(offset) : int(offset) + int(limit)], "total": len(rows)}
+
+    async def get_user_collection_total(self, username, access_token):
+        if access_token != "valid-token":
+            raise HttpError("HTTP 401", status=401)
+        self.collection_total_calls += 1
+        return len(self.collections)
 
     async def get_user_collection(self, username, subject_id, access_token):
         if access_token != "valid-token":
@@ -324,6 +366,8 @@ class FakeBgm:
         raw["rate"] = int(payload.get("rate") or 0)
         raw["comment"] = payload.get("comment", "")
         raw["tags"] = list(payload.get("tags") or [])
+        if "private" in payload:
+            raw["private"] = bool(payload["private"])
         if "ep_status" in payload:
             raw["ep_status"] = int(payload["ep_status"])
         self.collections[sid] = raw
@@ -995,15 +1039,27 @@ def test_shelf_unit() -> None:
         and bgm.fetch_limits[-1] == 3000,
         str(meta),
     )
+    exact, exact_meta = run(shelf_mod.fetch_remote_shelf(bgm, account, max_items=1))
+    check(
+        "恰好等于上限（total==1）不误报超过",
+        len(exact["items"]) == 1
+        and exact_meta["truncated"] is False
+        and exact_meta["remote_total"] == 1
+        and exact_meta["limit"] == 1,
+        str(exact_meta),
+    )
+    bgm.collections[60001] = bgm._raw(60001, status=1, rate=0)
     limited, limited_meta = run(shelf_mod.fetch_remote_shelf(bgm, account, max_items=1))
     check(
-        "拉取上限可调并正确标记 truncated",
+        "远端 total 大于上限才标记 truncated",
         len(limited["items"]) == 1
         and limited_meta["truncated"] is True
+        and limited_meta["remote_total"] == 2
         and limited_meta["limit"] == 1
         and limited.get("limit") == 1,
         str(limited_meta),
     )
+    del bgm.collections[60001]
     stale = {"version": 1, "items": {"99999": {"subject_id": 99999, "title": "旧缓存幽灵"}}}
     fresh, _meta = run(shelf_mod.fetch_remote_shelf(bgm, account))
     check(
@@ -1156,6 +1212,969 @@ def test_shelf_unit() -> None:
     check(
         "书架文本含标题",
         "追番动画" in listing and "待同步" not in listing and "dirty" not in listing,
+    )
+
+
+def test_real_api_shapes() -> None:
+    print("\n[2c] 真实 Bangumi v0 原始结构回归（type=int / rating=dict / tags=list / eps）")
+    shelf_mod = importlib.import_module(f"{PACKAGE}.core.shelf")
+    bgm_mod = importlib.import_module(f"{PACKAGE}.core.bangumi")
+    http_mod = importlib.import_module(f"{PACKAGE}.core.http")
+
+    raw_anime = {
+        "id": 12345,
+        "type": 2,
+        "name": "STEINS;GATE",
+        "name_cn": "命运石之门",
+        "summary": "<p>测试简介 &amp; 更多</p>",
+        "date": "2011-04-06",
+        "platform": "TV",
+        "eps": 3,
+        "total_episodes": 3,
+        "images": {
+            "large": "https://example.invalid/l.jpg",
+            "common": "https://example.invalid/c.jpg",
+            "medium": "https://example.invalid/m.jpg",
+        },
+        "rating": {"rank": 8, "total": 1000, "score": 8.8, "count": {"10": 5}},
+        "tags": [{"name": "科幻", "count": 10}, {"name": "剧情", "count": 5}],
+        "meta_tags": ["日本", "TV"],
+    }
+    raw_book = {
+        "id": 60002,
+        "type": 1,
+        "name": "Book B",
+        "name_cn": "测试书",
+        "summary": "<p>书</p>",
+        "date": "2020-01-01",
+        "platform": "小说",
+        "eps": 0,
+        "images": {"common": "https://example.invalid/book.jpg"},
+        "rating": {"rank": 100, "total": 20, "score": 7.5, "count": {}},
+        "tags": [{"name": "小说", "count": 3}],
+        "meta_tags": ["日本"],
+    }
+
+    # 1) 类型解析：真实 int、字符串数字、中文/英文名都支持
+    for value, expected in [
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 4),
+        (5, 5),
+        (6, 6),
+        ("2", 2),
+        ("动画", 2),
+        ("书籍", 1),
+        ("anime", 2),
+        (True, 0),
+        ("999", 0),
+        (None, 0),
+    ]:
+        check(
+            f"parse_subject_type({value!r}) == {expected}",
+            shelf_mod.parse_subject_type(value) == expected,
+            str(shelf_mod.parse_subject_type(value)),
+        )
+
+    # 2) 原始 subject → entry_from_subject：不再产生 subject_type=0 / 荒谬 score
+    entry = shelf_mod.entry_from_subject(raw_anime)
+    check(
+        "原始 subject 的 int type 正确进入条目",
+        entry["subject_type"] == 2 and entry["title"] == "命运石之门" and entry["eps"] == 3,
+        str({k: entry[k] for k in ("subject_type", "title", "eps", "score")}),
+    )
+    check(
+        "原始 subject 的 rating dict 正确解析评分",
+        entry["score"] == 8.8 and entry["image"].endswith("/c.jpg"),
+        str((entry["score"], entry["image"])),
+    )
+    book_entry = shelf_mod.entry_from_subject(raw_book)
+    check(
+        "原始 subject 书籍类型正确", book_entry["subject_type"] == 1 and book_entry["score"] == 7.5
+    )
+
+    # 3) 客户端 brief 归一化：type 中文、rating/rank/tags 文本、eps_count、url
+    real_client = bgm_mod.BangumiClient(http_mod.HttpClient(cache_ttl=0), summary_max_chars=300)
+    brief = real_client.brief_subject(raw_anime, full=True)
+    check(
+        "brief_subject 归一化 type/rating/rank/tags/eps",
+        brief["type"] == "动画"
+        and "8.8" in brief["rating"]
+        and "排名" in brief["rank"]
+        and "科幻" in brief["tags"]
+        and brief["eps_count"] == 3
+        and brief["url"].endswith("/subject/12345"),
+        str(brief)[:260],
+    )
+    check(
+        "brief_subject 保留摘要并去 HTML",
+        "测试简介" in brief["summary"] and "<p>" not in brief["summary"],
+    )
+
+    # 4) _resolve_bangumi_target 合并 brief；/对比 用上真实格式字段
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+
+    class RealShapeBgm(FakeBgm):
+        async def get_subject(self, subject_id):
+            sid = int(subject_id)
+            if sid == 12345:
+                return copy.deepcopy(raw_anime)
+            if sid == 60002:
+                return copy.deepcopy(raw_book)
+            raise HttpError("HTTP 404", status=404)
+
+        def brief_subject(self, subject, **kwargs):
+            return real_client.brief_subject(subject, **kwargs)
+
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm = RealShapeBgm()
+    plugin.bangumi = bgm
+    plugin.anilist = FakeAniList()
+    plugin.tracemoe = FakeTrace()
+    ev0 = VEvent(private=True, sender="shape")
+    subject, pending, error = run(plugin._resolve_bangumi_target(ev0, "12345"))
+    check(
+        "_resolve_bangumi_target 输出归一化 brief",
+        subject is not None
+        and subject.get("type") == "动画"
+        and subject.get("eps_count") == 3
+        and isinstance(subject.get("rating"), str)
+        and isinstance(subject.get("tags"), str)
+        and isinstance(subject.get("rank"), str)
+        and subject.get("url", "").endswith("/subject/12345"),
+        str({k: subject.get(k) for k in ("type", "eps_count", "rating", "tags", "rank", "url")})
+        if subject
+        else error,
+    )
+
+    ev_cmp = VEvent(private=True, sender="shape")
+    run(_collect(plugin.cmd_compare(ev_cmp, "12345")))
+    cmp_text = "\n".join(ev_cmp.outputs)
+    # 只检查 fallback 文本（render 不可用时）或渲染调用前的文本；此处 renderer.render 无浏览器返回 None
+    check(
+        "真实结构 /对比 正确显示类型/年份/集数/排名/标签",
+        "动画 ｜ 2011" in cmp_text
+        and "3 集" in cmp_text
+        and "8.8" in cmp_text
+        and "排名 #8" in cmp_text
+        and "科幻" in cmp_text
+        and "剧情" in cmp_text,
+        cmp_text[:360],
+    )
+
+    # 5) /进度：真实 raw subject（int type）不再被误判为「不支持进度」
+    run(
+        plugin.userdata.save_account(
+            "aiocqhttp:shape",
+            {
+                "access_token": "valid-token",
+                "username": "tester",
+                "nickname": "测试员",
+                "user_id": 200,
+            },
+        )
+    )
+    ev_prog = VEvent(private=True, sender="shape")
+    run(_collect(plugin.cmd_progress(ev_prog, "12345 2")))
+    prog_text = "\n".join(ev_prog.outputs)
+    check(
+        "真实结构动画进度可写入",
+        "进度更新为 2/3 集" in prog_text and "不支持进度" not in prog_text,
+        prog_text[:240],
+    )
+    check(
+        "真实结构动画进度：status=在看 + 剧集 PATCH",
+        any(call[0] == 12345 for call in bgm.patch_calls)
+        and bgm.collections.get(12345, {}).get("type") == 3,
+        str(bgm.patch_calls),
+    )
+
+    ev_book = VEvent(private=True, sender="shape")
+    run(_collect(plugin.cmd_progress(ev_book, "60002 5")))
+    book_text = "\n".join(ev_book.outputs)
+    book_posts = [call for call in bgm.post_calls if call[0] == 60002]
+    check(
+        "真实结构书籍进度写入 ep_status（不误判类型）",
+        "进度更新为 5 集" in book_text
+        and "不支持进度" not in book_text
+        and bool(book_posts)
+        and book_posts[-1][1].get("ep_status") == 5,
+        f"{book_text[:120]} | {book_posts[-1][1] if book_posts else None}",
+    )
+    check("书籍进度不走动画章节 PATCH", not any(call[0] == 60002 for call in bgm.patch_calls))
+
+
+def test_concurrency_safety() -> None:
+    print("\n[2d] 并发安全：登出/在途刷新竞态、并发评分/短评读改写")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm = FakeBgm()
+    plugin.bangumi = bgm
+    account = {
+        "access_token": "valid-token",
+        "username": "tester",
+        "nickname": "测试员",
+        "user_id": 200,
+        "last_sync_at": 0,
+    }
+    run(plugin.userdata.save_account("aiocqhttp:u1", account))
+
+    original_fetch = bgm.fetch_all_user_collections_with_total
+
+    async def slow_fetch(*args, **kwargs):
+        await asyncio.sleep(0.08)
+        return await original_fetch(*args, **kwargs)
+
+    bgm.fetch_all_user_collections_with_total = slow_fetch
+
+    async def logout_during_refresh():
+        acct = await plugin.userdata.get_account("aiocqhttp:u1")
+        task_refresh = asyncio.create_task(plugin._refresh_remote_shelf("aiocqhttp:u1", acct))
+        await asyncio.sleep(0.01)
+        ev = VEvent(private=True, sender="u1")
+        task_logout = asyncio.create_task(_collect(plugin.cmd_logout(ev)))
+        return await asyncio.gather(task_refresh, task_logout, return_exceptions=True)
+
+    results = run(logout_during_refresh())
+    account_after = run(plugin.userdata.get_account("aiocqhttp:u1"))
+    shelf_after = run(plugin.userdata.get_shelf("aiocqhttp:u1"))
+    check(
+        "登出与在途全量刷新并发后账号不会复活",
+        account_after is None and not (shelf_after.get("items") or {}),
+        f"account={account_after!r} shelf={len(shelf_after.get('items') or {})}",
+    )
+    check(
+        "并发刷新/登出无未处理异常",
+        not any(isinstance(item, Exception) for item in results),
+        str([type(item).__name__ for item in results]),
+    )
+
+    # 账号已登出后，用旧账号快照发起刷新必须被拒绝且不能写回
+    stale_acct = dict(account)
+    rejected = False
+    try:
+        run(plugin._refresh_remote_shelf("aiocqhttp:u1", stale_acct))
+    except RuntimeError as exc:
+        rejected = "登录状态已变更" in str(exc)
+    check(
+        "过期账号快照刷新被拒绝（不复活账号/缓存）",
+        rejected
+        and run(plugin.userdata.get_account("aiocqhttp:u1")) is None
+        and not (run(plugin.userdata.get_shelf("aiocqhttp:u1")).get("items") or {}),
+    )
+    bgm.fetch_all_user_collections_with_total = original_fetch
+
+    # 并发 /评分 与 /短评：远端读取/写回产生真实交错时，按用户锁保证不丢字段
+    class YieldBgm(FakeBgm):
+        async def get_user_collection(self, username, subject_id, access_token):
+            await asyncio.sleep(0.02)
+            return await super().get_user_collection(username, subject_id, access_token)
+
+        async def post_user_collection(self, subject_id, payload, access_token):
+            await asyncio.sleep(0.02)
+            return await super().post_user_collection(subject_id, payload, access_token)
+
+    bgm2 = YieldBgm()
+    plugin.bangumi = bgm2
+    run(plugin.userdata.save_account("aiocqhttp:u1", dict(account)))
+
+    async def concurrent_rate_comment():
+        ev_rate = VEvent(private=True, sender="u1")
+        ev_comment = VEvent(private=True, sender="u1")
+        await asyncio.gather(
+            _collect(plugin.cmd_rate(ev_rate, "12345 9")),
+            _collect(plugin.cmd_comment(ev_comment, "12345 并发短评")),
+        )
+        return ev_rate, ev_comment
+
+    ev_rate, ev_comment = run(concurrent_rate_comment())
+    final = bgm2.collections.get(12345) or {}
+    check(
+        "并发 /评分 + /短评 两处修改都保留（无 lost update）",
+        final.get("rate") == 9 and final.get("comment") == "并发短评" and final.get("type") == 2,
+        str({k: final.get(k) for k in ("type", "rate", "comment")}),
+    )
+    check(
+        "并发写指令均返回成功",
+        any("9/10" in m for m in ev_rate.outputs)
+        and any("保存短评" in m for m in ev_comment.outputs),
+        f"{ev_rate.outputs} | {ev_comment.outputs}",
+    )
+
+    # 清理：避免影响后续测试的 user_key（本函数使用独立 plugin 实例，无全局状态）
+    run(plugin.userdata.clear_account("aiocqhttp:u1"))
+
+
+def test_group_privacy() -> None:
+    print("\n[2e] 群聊隐私：私密收藏默认隐藏、写操作保留 private 标记")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm = FakeBgm()
+    plugin.bangumi = bgm
+    run(
+        plugin.userdata.save_account(
+            "aiocqhttp:u1",
+            {
+                "access_token": "valid-token",
+                "username": "tester",
+                "nickname": "测试员",
+                "user_id": 200,
+            },
+        )
+    )
+    bgm.collections[50001] = bgm._raw(50001, status=3)
+    bgm.collections[60001] = bgm._raw(60001, status=3, private=True)
+
+    async def _no_render(*args, **kwargs):
+        return None
+
+    async def _no_uri(*args, **kwargs):
+        return ""
+
+    plugin.renderer.render = _no_render
+    plugin.renderer.image_uri = _no_uri
+
+    group_shelf_ev = VEvent(private=False, sender="u1", group="g1")
+    run(_collect(plugin.cmd_shelf(group_shelf_ev, "")))
+    group_shelf_text = "\n".join(group_shelf_ev.outputs)
+    check(
+        "群聊 /书架 隐藏私密收藏并提示",
+        "追番动画" in group_shelf_text
+        and "作品甲" not in group_shelf_text
+        and "群聊已隐藏 1 条私密收藏" in group_shelf_text,
+        group_shelf_text[:300],
+    )
+    private_shelf_ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_shelf(private_shelf_ev, "")))
+    private_shelf_text = "\n".join(private_shelf_ev.outputs)
+    check(
+        "私聊 /书架 正常显示私密收藏",
+        "作品甲" in private_shelf_text and "群聊已隐藏" not in private_shelf_text,
+        private_shelf_text[:260],
+    )
+
+    group_stats_ev = VEvent(private=False, sender="u1", group="g1")
+    run(_collect(plugin.cmd_stats(group_stats_ev)))
+    group_stats_text = "\n".join(group_stats_ev.outputs)
+    check(
+        "群聊 /我的 统计排除私密并提示",
+        "收藏总数 1" in group_stats_text and "群聊已隐藏 1 条私密收藏" in group_stats_text,
+        group_stats_text[:360],
+    )
+    private_stats_ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_stats(private_stats_ev)))
+    private_stats_text = "\n".join(private_stats_ev.outputs)
+    check(
+        "私聊 /我的 包含全部收藏",
+        "收藏总数 2" in private_stats_text and "群聊已隐藏" not in private_stats_text,
+        private_stats_text[:260],
+    )
+
+    group_account_ev = VEvent(private=False, sender="u1", group="g1")
+    run(_collect(plugin.cmd_account(group_account_ev)))
+    group_account_text = "\n".join(group_account_ev.outputs)
+    check(
+        "群聊 /账号 不展示书架数量",
+        "群聊中不展示书架数量" in group_account_text and "书架：" not in group_account_text,
+        group_account_text[:260],
+    )
+    private_account_ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_account(private_account_ev)))
+    private_account_text = "\n".join(private_account_ev.outputs)
+    check(
+        "私聊 /账号 正常展示书架",
+        "书架：2 部" in private_account_text,
+        private_account_text[:260],
+    )
+
+    rate_ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_rate(rate_ev, "60001 9")))
+    check(
+        "对私密收藏评分后 private 标记仍为 True（payload 保留）",
+        bgm.collections[60001].get("private") is True
+        and any(call[0] == 60001 and call[1].get("private") is True for call in bgm.post_calls),
+        str({k: bgm.collections[60001].get(k) for k in ("private", "rate")}),
+    )
+
+
+def test_safe_int_parsing() -> None:
+    print("\n[2f] 安全数字解析：Unicode 上标/圈号不再触发 int() ValueError")
+    utils_mod = importlib.import_module(f"{PACKAGE}.core.utils")
+    quiz_mod = importlib.import_module(f"{PACKAGE}.core.quiz")
+    shelf_mod = importlib.import_module(f"{PACKAGE}.core.shelf")
+    bgm_mod = importlib.import_module(f"{PACKAGE}.core.bangumi")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    check(
+        "parse_ascii_int 只接受 ASCII 十进制",
+        utils_mod.parse_ascii_int("²") is None
+        and utils_mod.parse_ascii_int("①") is None
+        and utils_mod.parse_ascii_int("１２") is None
+        and utils_mod.parse_ascii_int(" 42 ") == 42
+        and utils_mod.parse_ascii_int("-3") == -3
+        and utils_mod.parse_ascii_int("+5") == 5
+        and utils_mod.parse_ascii_int("abc", 7) == 7,
+    )
+    check(
+        "各解析器面对 ²/① 不再抛异常",
+        quiz_mod.parse_choice("²") is None
+        and shelf_mod.parse_status("²") is None
+        and shelf_mod.parse_subject_type("²") == 0
+        and bgm_mod.resolve_subject_type("²") is None
+        and bgm_mod.resolve_weekday("²") is None,
+    )
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    check("commands._parse_int('²') == 0", plugin._parse_int("²") == 0)
+    ev_select = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_select(ev_select, "²")))
+    check("cmd_select 收到 ² 给可读提示", bool(ev_select.outputs), str(ev_select.outputs)[:120])
+
+    plugin.bangumi = FakeBgm()
+    ev_rate = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_rate(ev_rate, "²")))
+    check(
+        "cmd_rate 收到 ² 给用法提示",
+        "用法" in "\n".join(ev_rate.outputs),
+        str(ev_rate.outputs)[:160],
+    )
+
+    run(
+        plugin.userdata.save_account(
+            "aiocqhttp:u1",
+            {
+                "access_token": "valid-token",
+                "username": "tester",
+                "nickname": "测试员",
+                "user_id": 200,
+            },
+        )
+    )
+    ev_progress = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_progress(ev_progress, "12345 ²")))
+    check(
+        "cmd_progress 收到 ² 给用法提示",
+        "用法" in "\n".join(ev_progress.outputs),
+        str(ev_progress.outputs)[:160],
+    )
+
+
+def test_subscription_scope_unification() -> None:
+    print("\n[2g] 订阅 scope 统一：平台实例 id / unique_session / 旧记录迁移合并")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    digest_mod = importlib.import_module(f"{PACKAGE}.core.digest")
+    console_mod = importlib.import_module(f"{PACKAGE}.core.console")
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    ctx = plugin.context
+    store = digest_mod.SubscriptionStore(ctx.storage)
+
+    class DefaultPlatformEvent(VEvent):
+        def get_platform_name(self):
+            return "aiocqhttp"
+
+        def get_platform_id(self):
+            return "default"
+
+    group_ev = DefaultPlatformEvent(
+        private=False, sender="u1", group="987654321", umo="default:GroupMessage:987654321"
+    )
+    check(
+        "群聊 scope 使用平台实例 id（与 UMO 第一段一致）",
+        plugin._scope(group_ev) == "group:default:987654321",
+        plugin._scope(group_ev),
+    )
+    unique_ev = DefaultPlatformEvent(
+        private=False,
+        sender="u1",
+        group="987654321",
+        umo="default:GroupMessage:123456789_987654321",
+    )
+    check(
+        "unique_session 下命令 scope 仍为真实群号",
+        plugin._scope(unique_ev) == "group:default:987654321",
+        plugin._scope(unique_ev),
+    )
+    check(
+        "由隔离群 UMO 推导 scope 与命令一致",
+        console_mod.derive_scope_from_session("default:GroupMessage:123456789_987654321")
+        == "group:default:987654321",
+    )
+    check(
+        "lark % 隔离会话 / slack _ 隔离会话归一",
+        console_mod.derive_scope_from_session("lark:GroupMessage:123%oc_abc") == "group:lark:oc_abc"
+        and console_mod.derive_scope_from_session("slack:GroupMessage:U123_C456")
+        == "group:slack:C456",
+    )
+    check(
+        "非法会话标识被拒绝（非 Message 类型）",
+        not digest_mod.is_valid_session_umo("aiocqhttp:BadType:123")
+        and not digest_mod.is_valid_session_umo("no-colon"),
+    )
+
+    # 旧命令记录（平台类型 scope）与 WebUI 记录（平台 id scope）迁移合并：以后一次操作（09:00 关闭）为准
+    run(
+        store.save(
+            "group:aiocqhttp:987654321",
+            {
+                "session": "default:GroupMessage:987654321",
+                "time": "08:30",
+                "enabled": True,
+                "last_date": "2026-12-24",
+                "owner": "aiocqhttp:u1",
+                "updated_at": 100,
+            },
+        )
+    )
+    run(
+        store.save(
+            "group:default:987654321",
+            {
+                "session": "default:GroupMessage:987654321",
+                "time": "09:00",
+                "enabled": False,
+                "last_date": "",
+                "owner": "default:u1",
+                "updated_at": 200,
+            },
+        )
+    )
+    changed = run(digest_mod.migrate_subscription_scopes(store))
+    after_migrate = run(store.list_all(include_disabled=True))
+    check(
+        "旧 scope 迁移并与 WebUI 记录合并（保留最新关闭/时间）",
+        changed >= 2
+        and len(after_migrate) == 1
+        and after_migrate[0][0] == "group:default:987654321"
+        and after_migrate[0][1].get("enabled") is False
+        and after_migrate[0][1].get("time") == "09:00"
+        and after_migrate[0][1].get("last_date") == "2026-12-24",
+        str(after_migrate)[:300],
+    )
+
+    # 命令 /订阅 开启、关闭 命中同一条记录，不再重复/关不掉
+    enable_ev = DefaultPlatformEvent(
+        private=False,
+        sender="u1",
+        group="987654321",
+        umo="default:GroupMessage:123456789_987654321",
+    )
+    run(_collect(plugin.cmd_subscribe(enable_ev, "开启 09:15")))
+    records_after_enable = run(store.list_all(include_disabled=True))
+    check(
+        "命令 /订阅 开启命中 WebUI 记录（不重复、更新为 09:15）",
+        len(records_after_enable) == 1
+        and records_after_enable[0][0] == "group:default:987654321"
+        and records_after_enable[0][1].get("enabled") is True
+        and records_after_enable[0][1].get("time") == "09:15",
+        str(records_after_enable)[:300],
+    )
+    close_ev = DefaultPlatformEvent(
+        private=False, sender="u1", group="987654321", umo="default:GroupMessage:987654321"
+    )
+    run(_collect(plugin.cmd_subscribe(close_ev, "关闭")))
+    records_after_close = run(store.list_all(include_disabled=True))
+    check(
+        "命令 /订阅 关闭真正关闭 WebUI 创建的记录",
+        len(records_after_close) == 1 and records_after_close[0][1].get("enabled") is False,
+        str(records_after_close)[:300],
+    )
+
+    # 反向：旧命令记录更新更晚（开启）→ 以开启为准
+    run(
+        store.save(
+            "group:aiocqhttp:111",
+            {
+                "session": "default:GroupMessage:111",
+                "time": "07:00",
+                "enabled": True,
+                "last_date": "",
+                "updated_at": 300,
+            },
+        )
+    )
+    run(
+        store.save(
+            "group:default:111",
+            {
+                "session": "default:GroupMessage:111",
+                "time": "08:00",
+                "enabled": False,
+                "last_date": "",
+                "updated_at": 200,
+            },
+        )
+    )
+    run(digest_mod.migrate_subscription_scopes(store))
+    rec111 = run(store.get("group:default:111"))
+    check(
+        "反向合并：较新的命令记录（开启/07:00）胜出",
+        rec111 is not None and rec111.get("enabled") is True and rec111.get("time") == "07:00",
+        str(rec111),
+    )
+
+    # WebUI 新增/保存不能信任任意 scope；按 session（含隔离后缀）推导 canonical
+    saved = run(
+        console_mod.save_subscription(
+            plugin,
+            {
+                "session": "default:GroupMessage:555_222",
+                "scope": "group:evil:999",
+                "time": "10:00",
+                "enabled": True,
+            },
+        )
+    )
+    check(
+        "WebUI 保存忽略任意 scope，按隔离 UMO 推导规范 scope",
+        saved.get("subscription", {}).get("scope") == "group:default:222"
+        and run(store.get("group:evil:999")) is None,
+        str(saved)[:260],
+    )
+    try:
+        run(console_mod.save_subscription(plugin, {"session": "bad:NotMessage:1", "time": "08:00"}))
+        check("WebUI 拒绝非法 UMO", False, "no error")
+    except ValueError as exc:
+        check("WebUI 拒绝非法 UMO", "unified_msg_origin" in str(exc), str(exc))
+
+    listed = run(console_mod.list_subscriptions(plugin))
+    check(
+        "WebUI 列表只看到 canonical 记录（无重复）",
+        all(not row["scope"].startswith("group:aiocqhttp:") for row in listed["subscriptions"])
+        and listed["total"] == len(run(store.list_all(include_disabled=True))),
+        str([row["scope"] for row in listed["subscriptions"]]),
+    )
+
+
+def test_storage_failure_semantics() -> None:
+    print("\n[2h] 存储失败语义：登出/登录/绑定不假成功；KV 索引失败不丢旧键")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    console_mod = importlib.import_module(f"{PACKAGE}.core.console")
+    storage_mod = importlib.import_module(f"{PACKAGE}.core.storage")
+
+    class FailingStorage:
+        def __init__(self, base):
+            self.base = base
+            self.fail_delete = False
+            self.fail_set_prefixes: tuple[str, ...] = ()
+
+        async def get(self, key, default=None):
+            return await self.base.get(key, default)
+
+        async def set(self, key, value):
+            if any(str(key).startswith(prefix) for prefix in self.fail_set_prefixes):
+                raise RuntimeError("模拟存储写入失败")
+            return await self.base.set(key, value)
+
+        async def delete(self, key):
+            if self.fail_delete:
+                raise RuntimeError("模拟存储删除失败")
+            return await self.base.delete(key)
+
+        async def keys(self):
+            return await self.base.keys()
+
+    # A) 命令 /冻鳗 登出：删除失败必须报失败，令牌不能仍被当作已退出
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    plugin.bangumi = FakeBgm()
+    key = "aiocqhttp:u1"
+    run(
+        plugin.userdata.save_account(
+            key,
+            {
+                "access_token": "valid-token",
+                "username": "tester",
+                "nickname": "测试员",
+                "user_id": 200,
+            },
+        )
+    )
+    base = plugin.userdata.storage
+    failing = FailingStorage(base)
+    failing.fail_delete = True
+    plugin.userdata.storage = failing
+    ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_logout(ev)))
+    logout_text = "\n".join(ev.outputs)
+    check(
+        "命令登出删除失败不假成功（账号/令牌仍在）",
+        "已退出" not in logout_text
+        and "失败" in logout_text
+        and run(plugin.userdata.get_account(key)) is not None,
+        logout_text[:240],
+    )
+    plugin.userdata.storage = base
+
+    # B) WebUI logout 删除失败抛 ValueError
+    failing.fail_delete = True
+    plugin.userdata.storage = failing
+    failed_msg = ""
+    try:
+        run(console_mod.logout_account(plugin, key))
+    except ValueError as exc:
+        failed_msg = str(exc)
+    check(
+        "WebUI 登出删除失败抛可读错误且账号保留",
+        "失败" in failed_msg and run(plugin.userdata.get_account(key)) is not None,
+        failed_msg,
+    )
+    plugin.userdata.storage = base
+
+    # C) 登录 save_account 失败：不回复登录成功、不发起拉取
+    plugin2 = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm2 = FakeBgm()
+    plugin2.bangumi = bgm2
+    base2 = plugin2.userdata.storage
+    failing2 = FailingStorage(base2)
+    failing2.fail_set_prefixes = ("bangumi:account:v1:",)
+    plugin2.userdata.storage = failing2
+    login_ev = VEvent(private=True, sender="u2")
+    run(_collect(plugin2.cmd_login(login_ev, "valid-token")))
+    login_text = "\n".join(login_ev.outputs)
+    check(
+        "登录保存失败不报成功、不拉取",
+        "登录失败" in login_text
+        and "已登录 Bangumi" not in login_text
+        and run(plugin2.userdata.get_account("aiocqhttp:u2")) is None
+        and bgm2.fetch_all_calls == 0,
+        login_text[:220],
+    )
+    plugin2.userdata.storage = base2
+
+    # D) WebUI bind 保存失败抛错
+    plugin3 = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    plugin3.bangumi = FakeBgm()
+    base3 = plugin3.userdata.storage
+    failing3 = FailingStorage(base3)
+    failing3.fail_set_prefixes = ("bangumi:account:v1:",)
+    plugin3.userdata.storage = failing3
+    bind_err = ""
+    try:
+        run(console_mod.bind_account(plugin3, "aiocqhttp:u3", "valid-token"))
+    except ValueError as exc:
+        bind_err = str(exc)
+    check(
+        "WebUI 绑定保存失败不假成功",
+        "保存" in bind_err
+        and "失败" in bind_err
+        and run(plugin3.userdata.get_account("aiocqhttp:u3")) is None,
+        bind_err,
+    )
+    plugin3.userdata.storage = base3
+
+    # E) 清除缓存失败抛错；缓存保留
+    plugin4 = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    run(
+        plugin4.userdata.save_shelf(
+            "aiocqhttp:u4", {"version": 2, "items": {"1": {"subject_id": 1, "title": "x"}}}
+        )
+    )
+    base4 = plugin4.userdata.storage
+    failing4 = FailingStorage(base4)
+    failing4.fail_delete = True
+    plugin4.userdata.storage = failing4
+    clear_err = ""
+    try:
+        run(console_mod.clear_user_shelf(plugin4, "aiocqhttp:u4"))
+    except ValueError as exc:
+        clear_err = str(exc)
+    check(
+        "清除缓存失败抛错且缓存保留",
+        "失败" in clear_err and len(run(plugin4.userdata.get_shelf("aiocqhttp:u4"))["items"]) == 1,
+        clear_err,
+    )
+    plugin4.userdata.storage = base4
+
+    # F) PluginKVStorage：索引读一次失败不能缓存空集覆盖旧索引
+    class FlakyKV:
+        def __init__(self):
+            self.data = {
+                "__acgn_storage_index_v1": ["bangumi:account:v1:old:1", "shelf:v1:old:1"],
+                "bangumi:account:v1:old:1": {"access_token": "tok"},
+                "shelf:v1:old:1": {"items": {}},
+            }
+            self.fail_index_read = True
+            self.fail_index_write = False
+
+        async def get_kv_data(self, key, default=None):
+            if key == "__acgn_storage_index_v1" and self.fail_index_read:
+                self.fail_index_read = False
+                raise RuntimeError("模拟索引读失败")
+            return self.data.get(key, default)
+
+        async def put_kv_data(self, key, value):
+            if key == "__acgn_storage_index_v1" and self.fail_index_write:
+                raise RuntimeError("模拟索引写失败")
+            self.data[key] = value
+
+        async def delete_kv_data(self, key):
+            self.data.pop(key, None)
+
+    fake = FlakyKV()
+    kv = storage_mod.PluginKVStorage(fake)
+    first_failed = False
+    try:
+        run(kv.set("pref:render_mode:new:1", "纯文本"))
+    except RuntimeError:
+        first_failed = True
+    check(
+        "KV 索引读失败：写入报错且不覆盖旧索引",
+        first_failed
+        and fake.data["__acgn_storage_index_v1"] == ["bangumi:account:v1:old:1", "shelf:v1:old:1"]
+        and "pref:render_mode:new:1" not in fake.data,
+        str(fake.data["__acgn_storage_index_v1"]),
+    )
+    run(kv.set("pref:render_mode:new:1", "纯文本"))
+    check(
+        "KV 索引读恢复后：旧键保留且新键入库",
+        set(fake.data["__acgn_storage_index_v1"])
+        == {"bangumi:account:v1:old:1", "shelf:v1:old:1", "pref:render_mode:new:1"}
+        and sorted(run(kv.keys())) == sorted(fake.data["__acgn_storage_index_v1"]),
+        str(fake.data["__acgn_storage_index_v1"]),
+    )
+
+    # G) 索引写失败：set 抛错；下次 set 自动补写完整索引（自愈）
+    fake2 = FlakyKV()
+    fake2.fail_index_read = False
+    kv2 = storage_mod.PluginKVStorage(fake2)
+    run(kv2.set("pref:a:1", "1"))
+    fake2.fail_index_write = True
+    index_failed = False
+    try:
+        run(kv2.set("pref:b:2", "2"))
+    except RuntimeError:
+        index_failed = True
+    check(
+        "KV 索引写失败：set 报错而非静默",
+        index_failed and fake2.data.get("pref:b:2") == "2",
+    )
+    fake2.fail_index_write = False
+    run(kv2.set("pref:b:2", "2"))
+    check(
+        "KV 索引写失败后：下一次 set 自愈补写完整索引",
+        {"bangumi:account:v1:old:1", "shelf:v1:old:1", "pref:a:1", "pref:b:2"}
+        <= set(fake2.data["__acgn_storage_index_v1"]),
+        str(fake2.data["__acgn_storage_index_v1"]),
+    )
+
+
+def test_digest_content_failure_and_close_race() -> None:
+    print("\n[2i] 日报内容生成失败重试 + 发送窗口内关闭订阅不被旧记录覆盖")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    digest_mod = importlib.import_module(f"{PACKAGE}.core.digest")
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    bgm = FakeBgm()
+    plugin.bangumi = bgm
+    ctx = plugin.context
+    store = digest_mod.SubscriptionStore(ctx.storage)
+    scope = "group:aiocqhttp:g1"
+    record = {
+        "session": "aiocqhttp:GroupMessage:g1",
+        "time": "08:30",
+        "enabled": True,
+        "last_date": "",
+        "owner": "aiocqhttp:u1",
+        "updated_at": 100,
+    }
+    run(store.save(scope, record))
+    rendered = {"calls": []}
+
+    async def render(kind, card, **kwargs):
+        rendered["calls"].append(kind)
+        return "E:/fake/digest.jpg"
+
+    async def image_uri(url, **kwargs):
+        return "data:image/jpeg;base64,COVER" if url else ""
+
+    plugin.renderer.render = render
+    plugin.renderer.image_uri = image_uri
+    original_calendar = bgm.get_calendar
+
+    async def boom_calendar(*args, **kwargs):
+        raise HttpError("模拟日历超时")
+
+    bgm.get_calendar = boom_calendar
+    sent = run(plugin._maybe_send_digests(dt.datetime(2026, 12, 24, 9, 0)))
+    rec_failed = run(store.get(scope)) or {}
+    check(
+        "内容生成失败：不发送、不写 last_date、计一次重试",
+        sent == 0
+        and len(ctx.sent) == 0
+        and rec_failed.get("last_date") == ""
+        and rec_failed.get("retry_count") == 1,
+        f"sent={sent} sent_ctx={len(ctx.sent)} rec={rec_failed}",
+    )
+    bgm.get_calendar = original_calendar
+    sent_recovered = run(plugin._maybe_send_digests(dt.datetime(2026, 12, 24, 9, 1)))
+    rec_ok = run(store.get(scope)) or {}
+    check(
+        "内容恢复后同日重试成功并写 last_date",
+        sent_recovered == 1
+        and len(ctx.sent) == 1
+        and rec_ok.get("last_date") == "2026-12-24"
+        and "retry_count" not in rec_ok,
+        f"sent={sent_recovered} rec={rec_ok}",
+    )
+
+    # 发送窗口竞态：调度器正在构建内容时用户关闭订阅 → 不应发送/复活 enabled
+    record2 = {
+        **record,
+        "last_date": "",
+        "enabled": True,
+        "updated_at": 200,
+    }
+    run(store.save(scope, record2))
+
+    async def slow_calendar(*args, **kwargs):
+        await asyncio.sleep(0.08)
+        return await original_calendar(*args, **kwargs)
+
+    bgm.get_calendar = slow_calendar
+
+    async def close_during_build():
+        ev = VEvent(private=False, sender="u1", group="g1")
+        task = asyncio.create_task(plugin._maybe_send_digests(dt.datetime(2026, 12, 25, 9, 0)))
+        await asyncio.sleep(0.01)
+        await _collect(plugin.cmd_subscribe(ev, "关闭"))
+        return await task
+
+    sent_closed = run(close_during_build())
+    rec_closed = run(store.get(scope)) or {}
+    check(
+        "构建期间关闭订阅：调度器重新读取后不发送、不覆盖 enabled=False",
+        sent_closed == 0
+        and len(ctx.sent) == 1
+        and rec_closed.get("enabled") is False
+        and rec_closed.get("last_date") == "",
+        f"sent={sent_closed} ctx_sent={len(ctx.sent)} rec={rec_closed}",
+    )
+
+
+def test_webapi_lifecycle_guard() -> None:
+    print("\n[2j] 停用/重载后的旧 Web API 清理与实例守卫")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    prefix = "/astrbot_plugin_acgn_query/"
+    plugin.context.registered_web_apis = [
+        (prefix + "status", plugin.web_api_status, ["GET"], "status"),
+        (prefix + "accounts", plugin.web_api_accounts, ["GET"], "accounts"),
+        ("/other_plugin/x", lambda: None, ["GET"], "other"),
+    ]
+    before = list(plugin.context.registered_web_apis)
+    run(plugin.terminate())
+    after = list(plugin.context.registered_web_apis)
+    check(
+        "terminate 清理本插件 Web API 路由、保留其他插件",
+        len(before) == 3
+        and len(after) == 1
+        and after[0][0] == "/other_plugin/x"
+        and plugin._terminated is True,
+        str([a[0] for a in after]),
+    )
+    stale = run(plugin.web_api_status())
+    message = stale.get("message") if isinstance(stale, dict) else str(stale)
+    check(
+        "已 terminate 的旧实例 handler 拒绝继续服务",
+        isinstance(stale, dict) and stale.get("status") == "error" and "停用" in str(message),
+        str(stale)[:160],
     )
 
 
@@ -1980,6 +2999,62 @@ def test_commands() -> None:
         str(getattr(ctx.sent[2][1], "images", None)) if len(ctx.sent) > 2 else "no send",
     )
 
+    # 发送失败：不写 last_date；同一天重试；连续 3 次失败当天抑制；次日恢复
+    ctx.fail_next_sends = 1
+    attempts_before = ctx.send_attempts
+    sent_failed = run(plugin._maybe_send_digests(dt.datetime(2026, 12, 26, 9, 15)))
+    rec_failed = run(store.get(scope1)) or {}
+    check(
+        "发送失败不写 last_date，记录 retry_count=1",
+        sent_failed == 0
+        and ctx.send_attempts == attempts_before + 1
+        and rec_failed.get("last_date") == "2026-12-25"
+        and rec_failed.get("retry_count") == 1
+        and rec_failed.get("retry_date") == "2026-12-26",
+        str({k: rec_failed.get(k) for k in ("last_date", "retry_count", "retry_date")}),
+    )
+    sent_before_retry = len(ctx.sent)
+    sent_retry = run(plugin._maybe_send_digests(dt.datetime(2026, 12, 26, 9, 16)))
+    rec_retried = run(store.get(scope1)) or {}
+    check(
+        "同一天下一个 tick 重试成功并清除 retry 状态",
+        sent_retry == 1
+        and len(ctx.sent) == sent_before_retry + 1
+        and rec_retried.get("last_date") == "2026-12-26"
+        and "retry_count" not in rec_retried
+        and "retry_date" not in rec_retried,
+        str({k: rec_retried.get(k) for k in ("last_date", "retry_count", "retry_date")}),
+    )
+
+    ctx.fail_next_sends = 5
+    attempts_before = ctx.send_attempts
+    outcomes = [
+        run(plugin._maybe_send_digests(dt.datetime(2026, 12, 27, 9, 15 + i))) for i in range(4)
+    ]
+    rec_suppressed = run(store.get(scope1)) or {}
+    check(
+        "连续 3 次失败后当天抑制重试（第 4 次不再尝试）",
+        outcomes == [0, 0, 0, 0]
+        and ctx.send_attempts == attempts_before + 3
+        and ctx.fail_next_sends == 2
+        and rec_suppressed.get("last_date") == "2026-12-26"
+        and rec_suppressed.get("retry_count") == 3
+        and rec_suppressed.get("retry_suppressed_date") == "2026-12-27",
+        f"outcomes={outcomes} attempts={ctx.send_attempts - attempts_before} rec={rec_suppressed}",
+    )
+    ctx.fail_next_sends = 0
+    sent_recovered = run(plugin._maybe_send_digests(dt.datetime(2026, 12, 28, 9, 15)))
+    rec_recovered = run(store.get(scope1)) or {}
+    check(
+        "次日恢复重试并成功发送（失败抑制不跨天）",
+        sent_recovered == 1
+        and rec_recovered.get("last_date") == "2026-12-28"
+        and "retry_suppressed_date" not in rec_recovered,
+        str(
+            {k: rec_recovered.get(k) for k in ("last_date", "retry_count", "retry_suppressed_date")}
+        ),
+    )
+
     # 猜番
     async def empty_uri(url, **kwargs):
         return ""
@@ -2130,6 +3205,14 @@ def main() -> int:
     print("=" * 60)
     test_anilist_unit()
     test_shelf_unit()
+    test_real_api_shapes()
+    test_concurrency_safety()
+    test_group_privacy()
+    test_safe_int_parsing()
+    test_subscription_scope_unification()
+    test_storage_failure_semantics()
+    test_digest_content_failure_and_close_race()
+    test_webapi_lifecycle_guard()
     test_profile_unit()
     test_commands()
     test_quiz_card_render()

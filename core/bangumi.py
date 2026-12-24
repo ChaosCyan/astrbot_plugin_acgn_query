@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import urllib.parse
 from collections.abc import Iterable
+from html.parser import HTMLParser
 from typing import Any
 
 from astrbot.api import logger
@@ -29,6 +30,7 @@ from .utils import (
     join_sections,
     join_tags,
     normalize,
+    parse_ascii_int,
     pick,
     section,
     to_text,
@@ -102,8 +104,8 @@ def resolve_subject_type(value: Any) -> int | None:
     if isinstance(value, int):
         return value if value in SUBJECT_TYPE_NAMES else None
     text = to_text(value).strip().lower()
-    if text.isdigit():
-        number = int(text)
+    number = parse_ascii_int(text)
+    if number is not None:
         return number if number in SUBJECT_TYPE_NAMES else None
     return TYPE_ALIASES.get(text)
 
@@ -114,16 +116,47 @@ def resolve_sort(value: Any) -> str:
     return SORT_ALIASES.get(text, "match")
 
 
+class _SummaryHTMLParser(HTMLParser):
+    """把 Bangumi 简介中的 HTML 片段转为可读纯文本（保留换行、解码实体）。"""
+
+    _BLOCK_TAGS = {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        if tag.lower() in self._BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_startendtag(self, tag: str, attrs: Any) -> None:
+        if tag.lower() in self._BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
 def strip_html_tags(raw: str) -> str:
-    """Bangumi 简介中可能内嵌 <br> 等标签。"""
-    return to_text(raw).replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")
+    """Bangumi 简介可能是 HTML 片段：去标签、解码实体，并保留段落/换行。"""
+    text = to_text(raw)
+    if not text:
+        return ""
+    parser = _SummaryHTMLParser()
+    try:
+        parser.feed(text)
+        parser.close()
+    except Exception:  # noqa: BLE001 - 解析异常时退回原文，避免丢简介
+        return text.strip()
+    lines = [line.strip() for line in "".join(parser.parts).splitlines()]
+    return "\n".join(line for line in lines if line)
 
 
 class BangumiClient:
     """封装 Bangumi v0 API。"""
 
-    # 网关/限流类错误值得重试（Bangumi 走代理时常见 nginx 500/502）
-    RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+    # 网关错误值得换基址/重试；429 由 HttpClient 统一按 Retry-After 重试，这里不再放大。
+    RETRYABLE_STATUS = {500, 502, 503, 504}
 
     def __init__(
         self,
@@ -190,7 +223,7 @@ class BangumiClient:
     ) -> Any:
         """带重试与备用地址的请求。
 
-        - 5xx/429 按指数退避重试 ``retry_times`` 次；
+          - 5xx 按指数退避重试 ``retry_times`` 次；429 由 HttpClient 统一重试，这里直接抛出；
         - 主地址仍失败时尝试 ``fallback_api_base``；
         - 全部失败时抛出**可读**的 HttpError（不再把整页 HTML 丢给用户）；
         - ``access_token`` 非 None 时覆盖默认 token（用于每用户 Bangumi 登录）；
@@ -232,7 +265,13 @@ class BangumiClient:
                 except HttpError as exc:
                     last_error = exc
                     status = getattr(exc, "status", None)
-                    # 5xx/429 重试；超时/网络错误（status 为 None）只额外重试一次，
+                    if status == 429:
+                        # HttpClient 已按 Retry-After 做过限流重试；再叠加 BangumiClient
+                        # 重试 × 主备地址会放大成最多 18 次请求并等待数分钟。
+                        raise HttpError(
+                            self._friendly(exc), status=429, url=getattr(exc, "url", "")
+                        ) from exc
+                    # 5xx 重试；超时/网络错误（status 为 None）只额外重试一次，
                     # 避免把用户等待时间放大到 timeout × (retry_times+1)。
                     retryable = status in self.RETRYABLE_STATUS or (
                         status is None and attempt == 0 and self.retry_times > 0
@@ -543,6 +582,59 @@ class BangumiClient:
             raise
         return payload if isinstance(payload, dict) else None
 
+    async def get_user_collection_total(self, username: str, access_token: str) -> int:
+        """轻量获取用户收藏总数（仅 1 次请求，供 WebUI 账号页展示，不翻页）。"""
+        payload = await self.get_user_collections(username, access_token, limit=1, offset=0)
+        try:
+            total = int(payload.get("total") or 0)
+        except (TypeError, ValueError):
+            total = 0
+        if total <= 0:
+            data = payload.get("data")
+            total = len(data) if isinstance(data, list) else 0
+        return max(0, total)
+
+    async def fetch_all_user_collections_with_total(
+        self,
+        username: str,
+        access_token: str,
+        *,
+        max_items: int = MAX_USER_COLLECTIONS,
+        page_size: int = 50,
+    ) -> tuple[list[dict], int]:
+        """分页拉取用户全部收藏，返回 ``(items, remote_total)``。
+
+        只取前 ``max_items`` 条；``remote_total`` 为 Bangumi 返回的真实总数，
+        用于准确判断是否真的超过上限（恰好 3000 条不应误报）。``page_size``
+        按 API 上限 clamp 到 50，避免传 100 时只拿第一页 50 条就误判结束。
+        """
+        items: list[dict] = []
+        offset = 0
+        remote_total = 0
+        size_limit = clamp(int(page_size or 50), 1, 50, 50)
+        while len(items) < max_items:
+            size = min(size_limit, max_items - len(items))
+            payload = await self.get_user_collections(
+                username, access_token, limit=size, offset=offset
+            )
+            data = payload.get("data")
+            try:
+                total = int(payload.get("total") or 0)
+            except (TypeError, ValueError):
+                total = 0
+            if total > 0:
+                remote_total = max(remote_total, total)
+            if not isinstance(data, list) or not data:
+                break
+            items.extend(item for item in data if isinstance(item, dict))
+            if total > 0 and len(items) >= total:
+                break
+            if len(data) < size:
+                break
+            offset += len(data)
+        items = items[:max_items]
+        return items, max(remote_total, len(items))
+
     async def fetch_all_user_collections(
         self,
         username: str,
@@ -552,22 +644,10 @@ class BangumiClient:
         page_size: int = 50,
     ) -> list[dict]:
         """分页拉取用户全部收藏（最多 ``max_items`` 条）。"""
-        items: list[dict] = []
-        offset = 0
-        while len(items) < max_items:
-            size = min(page_size, max_items - len(items))
-            payload = await self.get_user_collections(
-                username, access_token, limit=size, offset=offset
-            )
-            data = payload.get("data")
-            total = int(payload.get("total") or 0)
-            if not isinstance(data, list) or not data:
-                break
-            items.extend(item for item in data if isinstance(item, dict))
-            if len(items) >= total or len(data) < size:
-                break
-            offset += len(data)
-        return items[:max_items]
+        items, _total = await self.fetch_all_user_collections_with_total(
+            username, access_token, max_items=max_items, page_size=page_size
+        )
+        return items
 
     async def post_user_collection(
         self, subject_id: int, payload: dict[str, Any], access_token: str
@@ -604,7 +684,8 @@ class BangumiClient:
         access_token: str,
     ) -> None:
         """批量设置条目某些章节的收藏状态（2=看过，0=未收藏）。"""
-        ids = [int(item) for item in episode_ids if str(item).isdigit()]
+        parsed_ids = [parse_ascii_int(item) for item in episode_ids]
+        ids = [item for item in parsed_ids if item is not None and item > 0]
         if not ids:
             return
         await self._request(
@@ -742,6 +823,10 @@ class BangumiClient:
             brief["collection"] = self._format_collection(item.get("collection"))
             brief["url"] = f"https://bgm.tv/subject/{item.get('id')}"
         return brief
+
+    def brief_subject(self, subject: dict[str, Any], *, full: bool = True) -> dict[str, Any]:
+        """把 ``/v0/subjects/{id}`` 原始结构归一化为展示 brief（type/rating/tags 等）。"""
+        return self._brief_subject(subject, full=full)
 
     @staticmethod
     def _format_collection(collection: Any) -> str:
@@ -963,8 +1048,8 @@ def resolve_weekday(value: Any) -> int | None:
     if value in (None, "", "全部", "all"):
         return None
     text = to_text(value).strip()
-    if text.isdigit():
-        number = int(text)
+    number = parse_ascii_int(text)
+    if number is not None:
         return number if number in WEEKDAY_NAMES else None
     for key, name in WEEKDAY_NAMES.items():
         if text in (name, name.replace("星期", "周"), str(key)):
@@ -972,24 +1057,41 @@ def resolve_weekday(value: Any) -> int | None:
     return None
 
 
-def format_calendar(days: list[dict], weekday: Any = None) -> str:
-    """格式化每日放送，可指定星期。"""
+def format_calendar(days: list[dict], weekday: Any = None, *, max_items: int | None = None) -> str:
+    """格式化每日放送，可指定星期；max_items 限制总条数（与图卡一致，避免文本刷屏）。"""
     if not days:
         return "暂无每日放送数据。"
     target_id = resolve_weekday(weekday)
-    lines: list[str] = []
+    selected: list[tuple[dict, list[dict]]] = []
     for day in days:
         if target_id is not None and day.get("weekday_id") != target_id:
             continue
-        header = f"{day.get('weekday', '')} 更新（{len(day.get('items') or [])} 部）"
-        lines.append(header)
-        for item in day.get("items") or []:
+        items = [item for item in (day.get("items") or []) if isinstance(item, dict)]
+        selected.append((day, items))
+    total_items = sum(len(items) for _day, items in selected)
+    limit = max_items if isinstance(max_items, int) and max_items > 0 else None
+    lines: list[str] = []
+    remaining = limit
+    for day, items in selected:
+        if limit is not None:
+            if remaining <= 0:
+                break
+            shown = items[:remaining]
+            remaining -= len(shown)
+        else:
+            shown = items
+        if limit is not None and not shown:
+            continue
+        lines.append(f"{day.get('weekday', '')} 更新（{len(items)} 部）")
+        for item in shown:
             rating = f"  {item['rating']}" if item.get("rating") else ""
             date = f"  {item['air_date']}" if item.get("air_date") else ""
             lines.append(f"- {item.get('name', '')}（ID {item.get('id')}）{date}{rating}")
         lines.append("")
     if not lines:
         return f"没有找到{weekday}的放送数据。"
+    if limit is not None and total_items > limit:
+        lines.append(f"（还有 {total_items - limit} 部未显示；可指定星期缩小范围）")
     return "\n".join(lines).strip()
 
 

@@ -133,3 +133,21 @@ def clamp(value: Any, low: int, high: int, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(low, min(high, number))
+
+
+def parse_ascii_int(value: Any, default: int | None = None) -> int | None:
+    """安全解析十进制整数：仅接受可选符号 + ASCII 数字。
+
+    ``str.isdigit()`` 对 ``²``、``①`` 等也为 True，直接 ``int()`` 会抛
+    ValueError；统一用本函数，非法时返回 ``default``。
+    """
+    text = to_text(value).strip()
+    if not text:
+        return default
+    body = text[1:] if text[:1] in ("+", "-") else text
+    if not body or not body.isascii() or not body.isdecimal():
+        return default
+    try:
+        return int(text, 10)
+    except ValueError:
+        return default

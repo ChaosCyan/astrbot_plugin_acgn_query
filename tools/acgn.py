@@ -26,11 +26,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from functools import partial
 from typing import Any
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 try:  # AstrBot >= 4.30 官方公开 API
     from astrbot.api import FunctionTool
@@ -72,6 +72,24 @@ class ToolContext:
         if self.show_source_link and url:
             return f"{text}\n\n链接：{url}"
         return text
+
+
+@pydantic_dataclass
+class ContextFunctionTool(FunctionTool):
+    """归属本插件的 FunctionTool：通过 ``call`` 调用绑定了 ToolContext 的 handler。
+
+    使用普通 ``FunctionTool(handler=partial(...))`` 时，实例 ``__module__`` 是
+    astrbot 自带模块，AstrBot 会把工具归属/权限/资源身份都算到 astrbot 自己，
+    且重载时可能错误重绑 partial。这里改为插件模块内定义的子类 + ``call``，
+    由 AstrBot 官方执行器按 ``call(context, **kwargs)`` 调用。
+    """
+
+    tool_ctx: Any = None
+    tool_handler: Any = None
+
+    async def call(self, context: Any, **kwargs: Any) -> str:
+        event = getattr(getattr(context, "context", None), "event", None)
+        return await self.tool_handler(self.tool_ctx, event, **kwargs)
 
 
 def _error(exc: Exception, what: str) -> str:
@@ -297,11 +315,12 @@ def _make_tool(
     handler: Handler,
 ) -> FunctionTool:
     """构造一个绑定了运行时依赖的 FunctionTool。"""
-    return FunctionTool(
+    return ContextFunctionTool(
         name=name,
         description=description,
         parameters=parameters,
-        handler=partial(handler, ctx),
+        tool_ctx=ctx,
+        tool_handler=handler,
     )
 
 

@@ -402,6 +402,28 @@ def mock_bridge_script() -> str:
     )
 
 
+def open_isolated_page(
+    browser,
+    base_url: str,
+    *,
+    init_extra: str = "",
+    reduced_motion: str | None = None,
+    wait_until: str = "networkidle",
+):
+    """新建隔离页面（独立 context），用于竞态 / 慢响应 / 焦点等场景。"""
+    context = browser.new_context(
+        viewport={"width": 1180, "height": 1000},
+        reduced_motion=reduced_motion,
+    )
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.add_init_script(mock_bridge_script() + init_extra)
+    page.goto(base_url + "/index.html", wait_until=wait_until)
+    page.wait_for_function("document.getElementById('version').textContent !== 'v—'")
+    return context, page, errors
+
+
 def main() -> int:
     print("=" * 60)
     print("astrbot_plugin_acgn_query :: dashboard browser E2E")
@@ -451,6 +473,11 @@ def main() -> int:
             )
             check("四标签导航", page.locator(".nav-item").count() == 4)
             check(
+                "初始激活导航项带 aria-current=page",
+                page.get_attribute(".nav-item.active", "aria-current") == "page",
+                str(page.get_attribute(".nav-item.active", "aria-current")),
+            )
+            check(
                 "四标签名称",
                 page.locator(".nav-item .nav-copy strong").all_text_contents()
                 == ["总览", "配置", "订阅", "用户账号"],
@@ -493,12 +520,77 @@ def main() -> int:
             )
             check("扩展功能：扩展源计数", "2 / 2 已启用" in features_text, features_text)
             check(
-                "链接写入",
-                page.get_attribute("#link-moegirl", "href") == "https://zh.moegirl.org.cn/",
+                "数据源 URL 文本写入（非跳转链接）",
+                page.text_content("#link-moegirl") == "https://zh.moegirl.org.cn/"
+                and page.evaluate("document.getElementById('link-moegirl').tagName === 'CODE'"),
             )
             check(
-                "新增数据源链接",
-                page.get_attribute("#link-anilist", "href") == "https://anilist.co/",
+                "新增数据源 URL 文本",
+                page.text_content("#link-anilist") == "https://anilist.co/",
+            )
+            check(
+                "外部链接不依赖 target=_blank（真实 iframe 会拦截新窗口）",
+                page.locator('a[target="_blank"]').count() == 0
+                and page.locator("#token-url").text_content()
+                == "https://next.bgm.tv/demo/access-token"
+                and page.locator("#github-url").text_content()
+                == "https://github.com/ChaosCyan/astrbot_plugin_acgn_query",
+            )
+            page.evaluate(
+                """() => {
+                  window.__clipboardWrites = [];
+                  try {
+                    Object.defineProperty(navigator, "clipboard", {
+                      configurable: true,
+                      value: { writeText: async (text) => { window.__clipboardWrites.push(String(text)); } },
+                    });
+                  } catch (err) { window.__clipboardStubError = String(err); }
+                }"""
+            )
+            page.click('button[data-copy-target="link-moegirl"]')
+            page.wait_for_function("window.__clipboardWrites.length === 1")
+            check(
+                "复制按钮写入完整地址",
+                page.evaluate("window.__clipboardWrites[0]") == "https://zh.moegirl.org.cn/",
+                str(page.evaluate("window.__clipboardWrites")),
+            )
+            check(
+                "复制成功 toast",
+                "已复制" in (page.text_content("#toast-root") or ""),
+                page.text_content("#toast-root") or "",
+            )
+            page.evaluate(
+                """() => {
+                  window.__execCopied = [];
+                  try {
+                    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+                  } catch (err) {}
+                  window.__origExecCommand = document.execCommand.bind(document);
+                  document.execCommand = (cmd) => {
+                    if (cmd === "copy") {
+                      const active = document.activeElement;
+                      window.__execCopied.push(active && typeof active.value === "string" ? active.value : "");
+                      return true;
+                    }
+                    return window.__origExecCommand(cmd);
+                  };
+                }"""
+            )
+            page.click('button[data-copy-target="link-bangumi"]')
+            page.wait_for_function("window.__execCopied.length >= 1")
+            check(
+                "剪贴板 API 不可用时 textarea 兜底复制",
+                page.evaluate("window.__execCopied[0]") == "https://bgm.tv/",
+                str(page.evaluate("window.__execCopied")),
+            )
+            page.evaluate(
+                """() => {
+                  document.execCommand = window.__origExecCommand;
+                  Object.defineProperty(navigator, "clipboard", {
+                    configurable: true,
+                    value: { writeText: async (text) => { (window.__clipboardWrites ||= []).push(String(text)); } },
+                  });
+                }"""
             )
             check("初始无错误横幅", page.locator("#banner.hidden").count() == 1)
             calls = page.evaluate("window.__calls")
@@ -538,6 +630,20 @@ def main() -> int:
             check("切到配置页", page.text_content("#page-title") == "配置")
             check("配置分组 8 个", page.locator("#config-form .group-card").count() == 8)
             check("配置字段 29 个", page.locator("#config-form .field").count() == 29)
+            unnamed_controls = page.evaluate(
+                """() => {
+                  const bad = [];
+                  for (const el of document.querySelectorAll('#config-form input, #config-form select')) {
+                    const name = el.getAttribute('aria-label')
+                      || el.getAttribute('aria-labelledby')
+                      || (el.labels && el.labels.length ? [...el.labels].map(l => l.textContent.trim()).join(' ') : '')
+                      || el.getAttribute('title') || '';
+                    if (!name.trim()) bad.push(el.closest('.field') ? el.closest('.field').dataset.path : el.tagName);
+                  }
+                  return bad;
+                }"""
+            )
+            check("配置表单所有控件都有可访问名称", unnamed_controls == [], str(unnamed_controls))
             check("配置计数文案", page.text_content("#config-count") == "29")
             check(
                 "全部关键分组标题",
@@ -639,6 +745,10 @@ def main() -> int:
             check("保存后无未保存提示", page.locator("#config-dirty.hidden").count() == 1)
             page.wait_for_function(
                 "document.getElementById('banner').textContent.includes('配置已保存并生效')"
+            )
+            check(
+                "配置保存后清空旧连通性结果",
+                page.locator("#sources .source-result").count() == 0,
             )
 
             # 修改 secret + 时间 → 保存
@@ -868,15 +978,15 @@ def main() -> int:
                 "aiocqhttp:10001" in accounts_text and "telegram:20002" in accounts_text,
             )
             check(
-                "登录时间/上次拉取展示",
+                "登录时间/上次完整拉取展示",
                 "登录时间" in accounts_text
-                and "上次拉取" in accounts_text
+                and "上次完整拉取" in accounts_text
                 and "尚未同步" not in accounts_text[: accounts_text.find("telegram:20002")],
             )
             check(
-                "收藏条目实时拉取展示",
-                "5 条 · 已从 Bangumi 实时拉取" in accounts_text
-                and "2 条 · 已从 Bangumi 实时拉取" in accounts_text,
+                "收藏条目实时总数展示",
+                "5 条 · 总数已从 Bangumi 实时获取" in accounts_text
+                and "2 条 · 总数已从 Bangumi 实时获取" in accounts_text,
             )
             check(
                 "账号统计条 4 项",
@@ -884,6 +994,7 @@ def main() -> int:
                 and page.text_content("#accounts-total") == "2"
                 and page.text_content("#accounts-shelf") == "7"
                 and page.text_content("#accounts-mode") == "Bangumi 实时"
+                and "收藏总数" in (page.text_content("#accounts-stats") or "")
                 and page.locator("#accounts-dirty").count() == 0,
             )
             check(
@@ -909,6 +1020,15 @@ def main() -> int:
             check(
                 "绑定表单展开",
                 page.is_visible("#account-form-wrap") and page.is_visible("#account-user-key"),
+            )
+            page.click('button[data-copy-target="token-url"]')
+            page.wait_for_function(
+                "window.__clipboardWrites.some((text) => text === 'https://next.bgm.tv/demo/access-token')"
+            )
+            check(
+                "令牌申请页复制按钮可用",
+                page.evaluate("window.__clipboardWrites[window.__clipboardWrites.length - 1]")
+                == "https://next.bgm.tv/demo/access-token",
             )
             page.fill("#account-user-key", "aiocqhttp:88888")
             page.fill("#account-token", "fake-token-e2e")
@@ -1040,6 +1160,646 @@ def main() -> int:
                 err_banner,
             )
             check("无未捕获的页面 JS 错误", not page_errors, str(page_errors))
+
+            # ============================================================ 新增回归
+            print("\n  -- 新增回归：未保存配置 / 请求竞态 / 弹窗 / 草稿 / 复制 --")
+
+            # 1) 未保存配置：刷新确认、取消保留、确认放弃、beforeunload
+            ctx2, p2, err2 = open_isolated_page(browser, base_url)
+            try:
+                p2.click('.nav-item[data-tab="config"]')
+                p2.wait_for_function(
+                    "document.querySelectorAll('#config-form .field').length === 29"
+                )
+                timeout_input = p2.locator(
+                    '#config-form .field[data-path="network.timeout"] .num-input'
+                )
+                timeout_input.fill("25")
+                timeout_input.dispatch_event("input")
+                p2.wait_for_function(
+                    "!document.getElementById('config-dirty').classList.contains('hidden')"
+                )
+                check(
+                    "未保存配置触发 beforeunload 提醒",
+                    p2.evaluate(
+                        "() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })) === false"
+                    ),
+                )
+                status_before = p2.evaluate("window.__calls.filter(c => c[1] === 'status').length")
+                p2.click("#refresh")
+                p2.wait_for_selector("#confirm-modal:not(.hidden)")
+                check(
+                    "刷新脏配置先弹确认框",
+                    "放弃未保存的修改" in (p2.text_content("#confirm-title") or ""),
+                    p2.text_content("#confirm-title") or "",
+                )
+                p2.click("#confirm-cancel")
+                p2.wait_for_selector("#confirm-modal.hidden", state="attached")
+                check(
+                    "取消确认后保留未保存配置",
+                    timeout_input.input_value() == "25" and p2.is_visible("#config-dirty"),
+                    timeout_input.input_value(),
+                )
+                check(
+                    "取消确认后未发起新的 status 刷新",
+                    p2.evaluate("window.__calls.filter(c => c[1] === 'status').length")
+                    == status_before,
+                )
+                p2.click("#refresh")
+                p2.wait_for_selector("#confirm-modal:not(.hidden)")
+                p2.click("#confirm-ok")
+                p2.wait_for_function(
+                    "document.querySelector('#config-form .field[data-path=\"network.timeout\"] .num-input').value === '15'"
+                )
+                check(
+                    "确认放弃后刷新重载配置并清除 dirty",
+                    p2.locator("#config-dirty.hidden").count() == 1
+                    and p2.evaluate(
+                        "window.dispatchEvent(new Event('beforeunload', { cancelable: true })) === true"
+                    ),
+                )
+                check("脏配置刷新流程无页面错误", not err2, str(err2))
+            finally:
+                ctx2.close()
+
+            # 2) 保存中禁用配置输入；保存不等待账号远端刷新
+            save_race_init = r"""
+(() => {
+  const origGet = window.AstrBotPluginView.apiGet;
+  const origPost = window.AstrBotPluginView.apiPost;
+  let accountCalls = 0;
+  window.__acctSlowResolved = 0;
+  window.AstrBotPluginView.apiGet = async (p) => {
+    if (p === 'accounts') {
+      accountCalls += 1;
+      if (accountCalls > 1) {
+        await new Promise((resolve) => setTimeout(resolve, 8000));
+        window.__acctSlowResolved = accountCalls;
+      }
+    }
+    return origGet(p);
+  };
+  window.AstrBotPluginView.apiPost = async (p, body) => {
+    if (p === 'config') await new Promise((resolve) => setTimeout(resolve, 700));
+    return origPost(p, body);
+  };
+})();
+"""
+            ctx3, p3, err3 = open_isolated_page(browser, base_url, init_extra=save_race_init)
+            try:
+                p3.click('.nav-item[data-tab="config"]')
+                p3.wait_for_function(
+                    "document.querySelectorAll('#config-form .field').length === 29"
+                )
+                inp3 = p3.locator('#config-form .field[data-path="network.timeout"] .num-input')
+                inp3.fill("25")
+                inp3.dispatch_event("input")
+                p3.click("#config-save")
+                p3.wait_for_timeout(160)
+                check(
+                    "保存中禁用配置输入与保存按钮",
+                    p3.is_disabled('#config-form .field[data-path="network.timeout"] .num-input')
+                    and p3.is_disabled("#config-save")
+                    and p3.is_disabled("#config-reset"),
+                )
+                p3.wait_for_function(
+                    "document.getElementById('banner').textContent.includes('配置已保存并生效')",
+                    timeout=5000,
+                )
+                p3.wait_for_function(
+                    "!document.getElementById('config-save').disabled", timeout=5000
+                )
+                slow_resolved = p3.evaluate("window.__acctSlowResolved")
+                check(
+                    "配置保存不等待账号远端刷新完成",
+                    slow_resolved == 0,
+                    f"acctSlowResolved={slow_resolved}",
+                )
+                check(
+                    "保存完成后配置输入与保存按钮恢复",
+                    p3.is_enabled('#config-form .field[data-path="network.timeout"] .num-input')
+                    and p3.is_enabled("#config-save")
+                    and (p3.text_content("#config-save") or "").strip() == "💾 保存并应用",
+                )
+                check("保存中禁用配置无页面错误", not err3, str(err3))
+            finally:
+                ctx3.close()
+
+            # 3) 关闭绑定表单清空令牌
+            ctx4, p4, err4 = open_isolated_page(browser, base_url)
+            try:
+                p4.click('.nav-item[data-tab="accounts"]')
+                p4.wait_for_function(
+                    "document.querySelectorAll('#accounts-list .account-card').length === 2"
+                )
+                p4.click("#account-form-toggle")
+                p4.fill("#account-user-key", "aiocqhttp:777")
+                p4.fill("#account-token", "SECRET-TOKEN-SHOULD-CLEAR")
+                p4.click("#account-form-close")
+                p4.wait_for_selector("#account-form-wrap.hidden", state="attached")
+                check("关闭绑定表单清空令牌输入", p4.input_value("#account-token") == "")
+                p4.click("#account-form-toggle")
+                check("重新打开绑定表单不回显令牌", p4.input_value("#account-token") == "")
+                check("关闭表单清令牌流程无页面错误", not err4, str(err4))
+            finally:
+                ctx4.close()
+
+            # 4) 确认弹窗 focus trap + inert + ESC 焦点归还
+            ctx5, p5, err5 = open_isolated_page(browser, base_url)
+            try:
+                p5.click('.nav-item[data-tab="subscriptions"]')
+                p5.wait_for_function(
+                    "document.querySelectorAll('#subscriptions-list .subscription-card').length === 4"
+                )
+                p5.locator('#subscriptions-list [data-sub-action="delete"]').first.click()
+                p5.wait_for_selector("#confirm-modal:not(.hidden)")
+                p5.wait_for_timeout(80)
+                check(
+                    "确认弹窗打开时 .shell 为 inert",
+                    p5.evaluate("document.querySelector('.shell').inert === true"),
+                )
+                check(
+                    "确认弹窗初始焦点在取消按钮",
+                    p5.evaluate("document.activeElement.id") == "confirm-cancel",
+                )
+                p5.keyboard.press("Tab")
+                tab1 = p5.evaluate("document.activeElement.id")
+                p5.keyboard.press("Tab")
+                tab2 = p5.evaluate("document.activeElement.id")
+                p5.keyboard.press("Shift+Tab")
+                tab3 = p5.evaluate("document.activeElement.id")
+                check(
+                    "焦点在弹窗内循环（Tab / Shift+Tab）",
+                    [tab1, tab2, tab3] == ["confirm-ok", "confirm-cancel", "confirm-ok"],
+                    str([tab1, tab2, tab3]),
+                )
+                p5.keyboard.press("Escape")
+                p5.wait_for_selector("#confirm-modal.hidden", state="attached")
+                check(
+                    "ESC 关闭后移除 inert 并归还焦点",
+                    p5.evaluate("document.querySelector('.shell').inert === false")
+                    and p5.evaluate(
+                        "!!document.activeElement.closest('[data-sub-action=\"delete\"]')"
+                    ),
+                )
+                check("弹窗 focus trap 流程无页面错误", not err5, str(err5))
+            finally:
+                ctx5.close()
+
+            # 5) 刷新失败不能 toast 成功（账号 / 全局 / 订阅）
+            ctx6, p6, err6 = open_isolated_page(browser, base_url)
+            try:
+                p6.click('.nav-item[data-tab="accounts"]')
+                p6.wait_for_function(
+                    "document.querySelectorAll('#accounts-list .account-card').length === 2"
+                )
+                p6.evaluate(
+                    """() => {
+                      const orig = window.AstrBotPluginView.apiGet;
+                      window.AstrBotPluginView.apiGet = async (p) => {
+                        if (p === 'accounts') throw new Error('ACCT_BOOM');
+                        return orig(p);
+                      };
+                    }"""
+                )
+                p6.click("#accounts-refresh")
+                p6.wait_for_function(
+                    "document.getElementById('banner').textContent.includes('加载用户账号失败')"
+                )
+                p6.wait_for_function(
+                    "document.getElementById('toast-root').textContent.includes('账号刷新失败')"
+                )
+                toast_text = p6.text_content("#toast-root") or ""
+                check(
+                    "账号刷新失败不 toast 成功",
+                    "账号刷新失败" in toast_text and "用户信息已刷新" not in toast_text,
+                    toast_text,
+                )
+                check(
+                    "账号刷新失败后按钮恢复",
+                    p6.is_enabled("#accounts-refresh")
+                    and (p6.text_content("#accounts-refresh") or "").strip() == "↻ 刷新",
+                )
+                p6.click("#refresh")
+                p6.wait_for_function(
+                    "document.getElementById('banner').textContent.includes('部分数据刷新失败')"
+                )
+                p6.wait_for_function(
+                    "document.getElementById('toast-root').textContent.includes('刷新未全部成功')"
+                )
+                toast_text = p6.text_content("#toast-root") or ""
+                check(
+                    "全局刷新部分失败不报成功",
+                    "刷新未全部成功" in toast_text
+                    and "已刷新状态、配置与用户信息" not in toast_text,
+                    toast_text,
+                )
+                p6.click('.nav-item[data-tab="subscriptions"]')
+                p6.wait_for_function(
+                    "document.querySelectorAll('#subscriptions-list .subscription-card').length === 4"
+                )
+                p6.evaluate(
+                    """() => {
+                      const orig = window.AstrBotPluginView.apiGet;
+                      window.AstrBotPluginView.apiGet = async (p) => {
+                        if (p === 'subscriptions') throw new Error('SUBS_BOOM');
+                        return orig(p);
+                      };
+                    }"""
+                )
+                p6.click("#subscriptions-refresh")
+                p6.wait_for_function(
+                    "document.getElementById('banner').textContent.includes('加载订阅配置失败')"
+                )
+                p6.wait_for_function(
+                    "document.getElementById('toast-root').textContent.includes('订阅刷新失败')"
+                )
+                toast_text = p6.text_content("#toast-root") or ""
+                check(
+                    "订阅刷新失败不 toast 成功",
+                    "订阅刷新失败" in toast_text and "订阅配置已刷新" not in toast_text,
+                    toast_text,
+                )
+                check("刷新失败路径无页面错误", not err6, str(err6))
+            finally:
+                ctx6.close()
+
+            # 6) accounts 乱序响应：旧响应不能覆盖新响应
+            ctx7, p7, err7 = open_isolated_page(browser, base_url)
+            try:
+                p7.click('.nav-item[data-tab="accounts"]')
+                p7.wait_for_function(
+                    "document.querySelectorAll('#accounts-list .account-card').length === 2"
+                )
+                p7.evaluate(
+                    """() => {
+                      const orig = window.AstrBotPluginView.apiGet;
+                      let n = 0;
+                      window.__acctRaceN = 0;
+                      window.AstrBotPluginView.apiGet = async (p) => {
+                        if (p !== 'accounts') return orig(p);
+                        n += 1;
+                        window.__acctRaceN = n;
+                        const data = JSON.parse(JSON.stringify(window.__mockAccounts));
+                        data.accounts[0].nickname = n === 1 ? 'RACE_OLD' : 'RACE_NEW';
+                        if (n === 1) await new Promise((resolve) => setTimeout(resolve, 1300));
+                        else await new Promise((resolve) => setTimeout(resolve, 20));
+                        return data;
+                      };
+                    }"""
+                )
+                p7.click("#accounts-refresh")
+                p7.wait_for_function("window.__acctRaceN >= 1")
+                p7.locator('#accounts-list [data-account-action="sync"]').first.click()
+                p7.wait_for_function("window.__acctRaceN >= 2")
+                p7.wait_for_function(
+                    "document.querySelector('#accounts-list .account-name').textContent === 'RACE_NEW'",
+                    timeout=5000,
+                )
+                p7.wait_for_timeout(1600)
+                check(
+                    "accounts 乱序响应：慢的旧响应不覆盖新数据",
+                    p7.locator("#accounts-list .account-name").first.inner_text() == "RACE_NEW"
+                    and p7.evaluate("window.__acctRaceN") == 2,
+                    p7.locator("#accounts-list .account-name").first.inner_text(),
+                )
+                check("accounts 竞态流程无页面错误", not err7, str(err7))
+            finally:
+                ctx7.close()
+
+            # 6b) 初始 accounts 加载中切 tab：in-flight 复用，不重复发 GET
+            slow_acct_init = r"""
+(() => {
+  const orig = window.AstrBotPluginView.apiGet;
+  let n = 0;
+  window.__acctGetCount = 0;
+  window.AstrBotPluginView.apiGet = async (p) => {
+    if (p === 'accounts') {
+      n += 1;
+      window.__acctGetCount = n;
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    }
+    return orig(p);
+  };
+})();
+"""
+            ctx7b, p7b, err7b = open_isolated_page(
+                browser,
+                base_url,
+                init_extra=slow_acct_init,
+                wait_until="domcontentloaded",
+            )
+            try:
+                p7b.wait_for_function("window.__acctGetCount >= 1")
+                p7b.click('.nav-item[data-tab="accounts"]')
+                p7b.wait_for_timeout(200)
+                check(
+                    "初始 accounts 加载中切 tab 不重复 GET",
+                    p7b.evaluate("window.__acctGetCount") == 1,
+                    str(p7b.evaluate("window.__acctGetCount")),
+                )
+                p7b.wait_for_function(
+                    "document.querySelectorAll('#accounts-list .account-card').length === 2",
+                    timeout=5000,
+                )
+                check(
+                    "复用的初始 accounts 响应正常渲染", p7b.evaluate("window.__acctGetCount") == 1
+                )
+                check("初始加载复用流程无页面错误", not err7b, str(err7b))
+            finally:
+                ctx7b.close()
+
+            # 7) 订阅草稿：其他卡保存后保留、保存本卡清除、显式刷新前确认
+            ctx8, p8, err8 = open_isolated_page(browser, base_url)
+            try:
+                p8.click('.nav-item[data-tab="subscriptions"]')
+                p8.wait_for_function(
+                    "document.querySelectorAll('#subscriptions-list .subscription-card').length === 4"
+                )
+                first = p8.locator("#subscriptions-list .subscription-card").first
+                first.locator('[data-role="time"]').fill("07:45")
+                first.locator(".switch-track").click()
+                first.locator('[data-role="time"]').dispatch_event("change")
+                check(
+                    "订阅改动显示未保存标记",
+                    first.locator('[data-role="dirty"]').is_visible(),
+                )
+                p8.locator("#subscriptions-list .subscription-card").nth(1).locator(
+                    '[data-sub-action="save"]'
+                ).click()
+                p8.wait_for_function(
+                    "window.__lastSubscriptionAction && window.__lastSubscriptionAction.scope === 'aiocqhttp:FriendMessage:20002'"
+                )
+                p8.wait_for_function(
+                    "document.getElementById('banner').textContent.includes('已保存会话订阅')"
+                )
+                p8.wait_for_timeout(160)
+                first = p8.locator("#subscriptions-list .subscription-card").first
+                check(
+                    "保存其他卡后本卡草稿保留",
+                    first.locator('[data-role="time"]').input_value() == "07:45"
+                    and not first.locator('[data-role="enabled"]').is_checked()
+                    and first.locator('[data-role="dirty"]').is_visible(),
+                )
+                first.locator('[data-sub-action="save"]').click()
+                p8.wait_for_function(
+                    "window.__lastSubscriptionAction && window.__lastSubscriptionAction.scope === 'group:aiocqhttp:10001'"
+                )
+                p8.wait_for_function(
+                    "document.querySelector('#subscriptions-list .subscription-card [data-role=\"dirty\"]').classList.contains('hidden')"
+                )
+                first = p8.locator("#subscriptions-list .subscription-card").first
+                check(
+                    "保存本卡后清除该卡草稿",
+                    first.locator('[data-role="time"]').input_value() == "07:45"
+                    and not first.locator('[data-role="enabled"]').is_checked()
+                    and first.locator('[data-role="dirty"]').is_hidden(),
+                )
+                first.locator('[data-role="time"]').fill("06:30")
+                p8.wait_for_function(
+                    "!document.querySelector('#subscriptions-list .subscription-card [data-role=\"dirty\"]').classList.contains('hidden')"
+                )
+                p8.click("#subscriptions-refresh")
+                p8.wait_for_selector("#confirm-modal:not(.hidden)")
+                check(
+                    "有订阅草稿时刷新先确认",
+                    "放弃未保存的订阅修改" in (p8.text_content("#confirm-title") or ""),
+                    p8.text_content("#confirm-title") or "",
+                )
+                p8.click("#confirm-cancel")
+                p8.wait_for_selector("#confirm-modal.hidden", state="attached")
+                check(
+                    "取消订阅刷新保留草稿",
+                    p8.locator("#subscriptions-list .subscription-card")
+                    .first.locator('[data-role="time"]')
+                    .input_value()
+                    == "06:30",
+                )
+                p8.click("#subscriptions-refresh")
+                p8.wait_for_selector("#confirm-modal:not(.hidden)")
+                p8.click("#confirm-ok")
+                p8.wait_for_function(
+                    "document.querySelector('#subscriptions-list .subscription-card [data-role=\"time\"]').value === '07:45'"
+                )
+                check(
+                    "确认丢弃草稿后刷新重载且无脏标记",
+                    p8.locator("#subscriptions-list .subscription-card")
+                    .first.locator('[data-role="dirty"]')
+                    .is_hidden(),
+                )
+                p8.locator("#subscriptions-list .subscription-card").first.locator(
+                    '[data-role="time"]'
+                ).fill("06:30")
+                p8.wait_for_function(
+                    "!document.querySelector('#subscriptions-list .subscription-card [data-role=\"dirty\"]').classList.contains('hidden')"
+                )
+                p8.click("#refresh")
+                p8.wait_for_selector("#confirm-modal:not(.hidden)")
+                check(
+                    "全局刷新同样先确认丢弃订阅草稿",
+                    "放弃未保存的修改" in (p8.text_content("#confirm-title") or "")
+                    and "订阅修改" in (p8.text_content("#confirm-message") or ""),
+                    (p8.text_content("#confirm-title") or "")
+                    + " / "
+                    + (p8.text_content("#confirm-message") or ""),
+                )
+                p8.click("#confirm-cancel")
+                p8.wait_for_selector("#confirm-modal.hidden", state="attached")
+                check(
+                    "取消全局刷新保留订阅草稿",
+                    p8.locator("#subscriptions-list .subscription-card")
+                    .first.locator('[data-role="time"]')
+                    .input_value()
+                    == "06:30",
+                )
+                p8.click("#refresh")
+                p8.wait_for_selector("#confirm-modal:not(.hidden)")
+                p8.click("#confirm-ok")
+                p8.wait_for_function(
+                    "document.querySelector('#subscriptions-list .subscription-card [data-role=\"time\"]').value === '07:45'"
+                )
+                check(
+                    "确认全局刷新后订阅草稿被丢弃",
+                    p8.locator("#subscriptions-list .subscription-card")
+                    .first.locator('[data-role="dirty"]')
+                    .is_hidden(),
+                )
+                check("订阅草稿流程无页面错误", not err8, str(err8))
+            finally:
+                ctx8.close()
+
+            # 8) accounts live 文案据实显示：实时 / 部分失败 / 缓存
+            live_init = r"""
+(() => {
+  window.__acctFailMode = 'all';
+  const orig = window.AstrBotPluginView.apiGet;
+  window.AstrBotPluginView.apiGet = async (p) => {
+    const data = await orig(p);
+    if (p === 'accounts' && data && Array.isArray(data.accounts)) {
+      const mode = window.__acctFailMode;
+      data.accounts.forEach((row, index) => {
+        row.sync_error = mode === 'all' ? '模拟离线' : (mode === 'partial' && index === 0) ? '模拟离线' : '';
+      });
+      data.failed_count = mode === 'all' ? data.accounts.length : (mode === 'partial' ? 1 : 0);
+      if (typeof window.__acctLive === 'boolean') data.live = window.__acctLive;
+    }
+    return data;
+  };
+})();
+"""
+            ctx9, p9, err9 = open_isolated_page(browser, base_url, init_extra=live_init)
+            try:
+                p9.click('.nav-item[data-tab="accounts"]')
+                p9.wait_for_function(
+                    "document.querySelectorAll('#accounts-list .account-card').length === 2"
+                )
+                p9.wait_for_function("!document.getElementById('accounts-refresh').disabled")
+                check(
+                    "全部 sync_error 时账号来源显示「缓存」",
+                    p9.text_content("#accounts-mode") == "缓存"
+                    and "拉取失败（显示缓存）" in (p9.text_content("#accounts-list") or ""),
+                    p9.text_content("#accounts-mode") or "",
+                )
+                p9.evaluate("window.__acctFailMode = 'partial'")
+                p9.click("#accounts-refresh")
+                p9.wait_for_function(
+                    "document.getElementById('accounts-mode').textContent === '部分失败'"
+                )
+                # backend 语义：live=False 且仅部分失败时仍是「部分失败」
+                p9.evaluate("window.__acctFailMode = 'partial'; window.__acctLive = false")
+                p9.click("#accounts-refresh")
+                p9.wait_for_function(
+                    "document.getElementById('accounts-mode').textContent === '部分失败'"
+                )
+                p9.evaluate("window.__acctFailMode = 'none'")
+                p9.click("#accounts-refresh")
+                p9.wait_for_function(
+                    "document.getElementById('accounts-mode').textContent === '缓存'"
+                )
+                p9.evaluate("window.__acctLive = true")
+                p9.click("#accounts-refresh")
+                p9.wait_for_function(
+                    "document.getElementById('accounts-mode').textContent === 'Bangumi 实时'"
+                )
+                check(
+                    "live/failed_count 文案：live=False 部分失败仍「部分失败」、全成功才「Bangumi 实时」",
+                    p9.text_content("#accounts-mode") == "Bangumi 实时"
+                    and p9.evaluate("window.__acctLive") is True,
+                )
+                check("live 文案流程无页面错误", not err9, str(err9))
+            finally:
+                ctx9.close()
+
+            # 9) 订阅行保存 busy：禁用按钮 + 文案反馈
+            busy_init = r"""
+(() => {
+  const orig = window.AstrBotPluginView.apiPost;
+  window.AstrBotPluginView.apiPost = async (p, body) => {
+    if (p === 'subscriptions/action') await new Promise((resolve) => setTimeout(resolve, 1200));
+    return orig(p, body);
+  };
+})();
+"""
+            ctx10, p10, err10 = open_isolated_page(browser, base_url, init_extra=busy_init)
+            try:
+                p10.click('.nav-item[data-tab="subscriptions"]')
+                p10.wait_for_function(
+                    "document.querySelectorAll('#subscriptions-list .subscription-card').length === 4"
+                )
+                p10.locator('#subscriptions-list [data-sub-action="save"]').first.click()
+                p10.wait_for_function(
+                    "document.querySelectorAll('#subscriptions-list [data-sub-action]:disabled').length === 8"
+                )
+                busy_state = p10.evaluate(
+                    """() => ({
+                      totalActions: document.querySelectorAll('#subscriptions-list [data-sub-action]').length,
+                      disabledActions: document.querySelectorAll('#subscriptions-list [data-sub-action]:disabled').length,
+                      saveText: document.querySelector('#subscriptions-list [data-sub-action="save"]').textContent,
+                      refreshDisabled: document.getElementById('subscriptions-refresh').disabled,
+                      toggleDisabled: document.getElementById('subscription-form-toggle').disabled,
+                    })"""
+                )
+                check(
+                    "订阅保存时禁用行按钮/刷新并显示「保存中…」",
+                    busy_state["disabledActions"] == busy_state["totalActions"]
+                    and busy_state["saveText"] == "保存中…"
+                    and busy_state["refreshDisabled"]
+                    and busy_state["toggleDisabled"],
+                    str(busy_state),
+                )
+                p10.wait_for_function(
+                    "document.querySelectorAll('#subscriptions-list [data-sub-action]:disabled').length === 0"
+                )
+                check(
+                    "订阅保存完成后按钮恢复",
+                    p10.is_enabled("#subscriptions-refresh")
+                    and (
+                        p10.locator(
+                            '#subscriptions-list [data-sub-action="save"]'
+                        ).first.text_content()
+                        or ""
+                    )
+                    == "保存",
+                )
+                check("订阅 busy 流程无页面错误", not err10, str(err10))
+            finally:
+                ctx10.close()
+
+            # 10) reduced-motion 与空 astrbot_version 徽标隐藏
+            ctx11, p11, err11 = open_isolated_page(browser, base_url, reduced_motion="reduce")
+            try:
+                p11.evaluate(
+                    "window.__scrollArgs = []; window.scrollTo = (...args) => window.__scrollArgs.push(args);"
+                )
+                p11.click('.nav-item[data-tab="config"]')
+                p11.wait_for_timeout(150)
+                scroll_args = p11.evaluate("window.__scrollArgs")
+                check(
+                    "reduced-motion 下 tab 切换使用 auto 滚动",
+                    any(
+                        isinstance(arg, list)
+                        and arg
+                        and isinstance(arg[0], dict)
+                        and arg[0].get("behavior") == "auto"
+                        for arg in scroll_args
+                    )
+                    and not any(
+                        isinstance(arg, list)
+                        and arg
+                        and isinstance(arg[0], dict)
+                        and arg[0].get("behavior") == "smooth"
+                        for arg in scroll_args
+                    ),
+                    str(scroll_args),
+                )
+                check("reduced-motion 流程无页面错误", not err11, str(err11))
+            finally:
+                ctx11.close()
+
+            badge_init = r"""
+(() => {
+  const orig = window.AstrBotPluginView.apiGet;
+  window.AstrBotPluginView.apiGet = async (p) => {
+    const data = await orig(p);
+    if (p === 'status' && data) delete data.astrbot_version;
+    return data;
+  };
+})();
+"""
+            ctx12, p12, err12 = open_isolated_page(browser, base_url, init_extra=badge_init)
+            try:
+                p12.wait_for_function("document.getElementById('astrbot-version').hidden === true")
+                check(
+                    "astrbot_version 为空时版本徽标真正隐藏",
+                    p12.evaluate(
+                        "getComputedStyle(document.getElementById('astrbot-version')).display"
+                    )
+                    == "none",
+                )
+                check("空版本徽标流程无页面错误", not err12, str(err12))
+            finally:
+                ctx12.close()
+
             browser.close()
     finally:
         httpd.shutdown()

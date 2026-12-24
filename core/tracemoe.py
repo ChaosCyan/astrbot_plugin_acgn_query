@@ -11,7 +11,7 @@ import time
 from typing import Any
 
 from .http import HttpClient, HttpError
-from .utils import to_text
+from .utils import parse_ascii_int, to_text
 
 TRACEMOE_API = "https://api.trace.moe"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -52,8 +52,8 @@ def _normalize_match(raw: Any) -> dict[str, Any] | None:
         site_url = to_text(anilist.get("siteUrl")) or (
             f"https://anilist.co/anime/{anilist_id}" if anilist_id else ""
         )
-    elif isinstance(anilist, (int, str)) and str(anilist).isdigit():
-        anilist_id = int(anilist)
+    elif isinstance(anilist, (int, str)) and parse_ascii_int(anilist) is not None:
+        anilist_id = parse_ascii_int(anilist)
         title = f"AniList #{anilist_id}"
         site_url = f"https://anilist.co/anime/{anilist_id}"
     try:

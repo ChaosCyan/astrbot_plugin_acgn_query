@@ -34,9 +34,20 @@ const state = {
   configDirty: false,
   configSaving: false,
   accountsBusy: false,
+  accountsLoading: false,
   subscriptionsBusy: false,
+  subscriptionsLoading: false,
+  refreshing: false,
+  subscriptionDrafts: new Map(),
   initialised: false,
 };
+
+let accountsRequestSeq = 0;
+let subscriptionsRequestSeq = 0;
+let accountsPending = null;
+let subscriptionsPending = null;
+let accountFormAutoHide = null;
+let subscriptionFormAutoHide = null;
 
 /* ------------------------------------------------------------ 基础工具 */
 function el(tag, className = "", text = undefined) {
@@ -115,6 +126,116 @@ function shorten(text, limit) {
   return value.slice(0, Math.max(0, limit - 1)) + "…";
 }
 
+function setButtonBusy(button, busy, busyLabel) {
+  if (!button) return;
+  if (!button.dataset.idleLabel) button.dataset.idleLabel = button.textContent;
+  button.disabled = Boolean(busy);
+  button.textContent = busy ? busyLabel : button.dataset.idleLabel;
+  button.setAttribute("aria-busy", busy ? "true" : "false");
+}
+
+function updateAccountsControls() {
+  const busy = state.accountsLoading || state.accountsBusy;
+  setButtonBusy($("accounts-refresh"), busy, "刷新中…");
+  const toggle = $("account-form-toggle");
+  if (toggle) toggle.disabled = Boolean(state.accountsBusy);
+}
+
+function updateSubscriptionsControls() {
+  const busy = state.subscriptionsLoading || state.subscriptionsBusy;
+  setButtonBusy($("subscriptions-refresh"), busy, "刷新中…");
+  const toggle = $("subscription-form-toggle");
+  if (toggle) toggle.disabled = Boolean(state.subscriptionsBusy);
+}
+
+function hasSubscriptionDrafts() {
+  return Boolean(state.subscriptionDrafts && state.subscriptionDrafts.size);
+}
+
+function clearSubscriptionDrafts() {
+  if (!state.subscriptionDrafts || !state.subscriptionDrafts.size) return;
+  state.subscriptionDrafts.clear();
+  if (state.subscriptions) renderSubscriptions(state.subscriptions);
+}
+
+function setConfigInputsDisabled(disabled) {
+  const form = $("config-form");
+  if (!form) return;
+  form.querySelectorAll("input, select, textarea, button").forEach((node) => {
+    if (disabled) {
+      if (node.dataset.wasDisabled === undefined) {
+        node.dataset.wasDisabled = node.disabled ? "1" : "0";
+      }
+      node.disabled = true;
+    } else if (node.dataset.wasDisabled !== undefined) {
+      node.disabled = node.dataset.wasDisabled === "1";
+      delete node.dataset.wasDisabled;
+    }
+  });
+  form.classList.toggle("is-saving", Boolean(disabled));
+  form.setAttribute("aria-busy", disabled ? "true" : "false");
+}
+
+async function copyToClipboard(text) {
+  const value = String(text || "").trim();
+  if (!value) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch (_err) {
+    /* 剪贴板 API 不可用或被 sandbox 拒绝时，退回 textarea + execCommand。 */
+  }
+  const previousFocus = document.activeElement;
+  let area = null;
+  try {
+    area = document.createElement("textarea");
+    area.value = value;
+    area.setAttribute("readonly", "");
+    area.setAttribute("aria-hidden", "true");
+    area.style.position = "fixed";
+    area.style.left = "-9999px";
+    area.style.top = "0";
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    area.setSelectionRange(0, value.length);
+    const copied = document.execCommand("copy");
+    area.remove();
+    area = null;
+    if (previousFocus && typeof previousFocus.focus === "function") {
+      try {
+        previousFocus.focus();
+      } catch (_err) {
+        /* 原焦点元素可能已被重渲染移除 */
+      }
+    }
+    return Boolean(copied);
+  } catch (_err) {
+    if (area) area.remove();
+    return false;
+  }
+}
+
+async function handleCopyClick(event) {
+  if (!event.target || typeof event.target.closest !== "function") return;
+  const button = event.target.closest("button[data-copy-target], button[data-copy]");
+  if (!button) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const target = button.dataset.copyTarget ? $(button.dataset.copyTarget) : null;
+  const text = (target ? target.textContent : button.dataset.copy || "").trim();
+  if (!text) return;
+  const ok = await copyToClipboard(text);
+  if (ok) {
+    toast("已复制：" + shorten(text, 72));
+  } else {
+    showBanner("复制失败，请手动选中地址后复制", true);
+    toast("复制失败，请手动选中地址复制", "error");
+  }
+}
+
 /* ------------------------------------------------------------ 导航 / 标签页 */
 function switchTab(tab) {
   if (!TAB_META[tab]) return;
@@ -134,7 +255,10 @@ function switchTab(tab) {
   if (tab === "accounts" && !state.accounts) loadAccounts();
   if (typeof updateConfigDirtyFlag === "function") updateConfigDirtyFlag();
   try {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
   } catch (err) {
     window.scrollTo(0, 0);
   }
@@ -279,15 +403,23 @@ function renderStatus(data) {
   $("tool-count").textContent = "（" + tools.length + " 个已注册）";
 
   const links = data.links || {};
-  if (links.moegirl) $("link-moegirl").href = links.moegirl;
-  if (links.bangumi) $("link-bangumi").href = links.bangumi;
-  if (links.anilist) $("link-anilist").href = links.anilist;
-  if (links.trace_moe) $("link-trace").href = links.trace_moe;
+  const linkTargets = {
+    moegirl: "link-moegirl",
+    bangumi: "link-bangumi",
+    anilist: "link-anilist",
+    trace_moe: "link-trace",
+  };
+  for (const [key, id] of Object.entries(linkTargets)) {
+    const node = $(id);
+    if (node && links[key]) node.textContent = String(links[key]);
+  }
 }
 
 async function loadStatus() {
   try {
     const data = await bridge.apiGet("status");
+    // 任何一次状态重载都意味着数据源配置可能已变化，旧连通性结果不再可信。
+    state.checkResult = null;
     renderStatus(data);
     return true;
   } catch (err) {
@@ -344,6 +476,7 @@ function makeIntControl(field) {
     const input = el("input");
     input.type = "number";
     input.dataset.role = "value";
+    input.setAttribute("aria-label", field.description || field.path);
     input.value = field.value === undefined || field.value === null ? "" : String(field.value);
     if (field.default !== undefined) input.placeholder = String(field.default);
     return input;
@@ -362,6 +495,7 @@ function makeIntControl(field) {
   number.max = range.max;
   number.step = range.step;
   number.dataset.role = "value";
+  number.setAttribute("aria-label", (field.description || field.path) + "（数值）");
   number.value = range.value;
   range.addEventListener("input", () => {
     number.value = range.value;
@@ -379,6 +513,7 @@ function makeSelectControl(field) {
   const wrap = el("div", "select-control");
   const select = el("select");
   select.dataset.role = "value";
+  select.setAttribute("aria-label", field.description || field.path);
   const options = Array.isArray(field.options) ? field.options : [];
   const labels = Array.isArray(field.labels) ? field.labels : [];
   const subtitles = Array.isArray(field.subtitles) ? field.subtitles : [];
@@ -511,8 +646,9 @@ function renderConfig(data) {
   $("config-loading").classList.add("hidden");
   state.configDirty = false;
   updateConfigDirtyFlag();
-  $("config-reset").disabled = false;
-  $("config-save").disabled = false;
+  $("config-reset").disabled = Boolean(state.configSaving);
+  $("config-save").disabled = Boolean(state.configSaving);
+  setConfigInputsDisabled(Boolean(state.configSaving));
 }
 
 async function loadConfig(quiet = false) {
@@ -584,23 +720,35 @@ async function saveConfig() {
   button.disabled = true;
   const stickyButton = $("config-sticky-save");
   if (stickyButton) stickyButton.disabled = true;
+  const resetButton = $("config-reset");
+  if (resetButton) resetButton.disabled = true;
+  const stickyResetButton = $("config-sticky-reset");
+  if (stickyResetButton) stickyResetButton.disabled = true;
+  setConfigInputsDisabled(true);
   const original = button.textContent;
   button.textContent = "保存中…";
   try {
     const res = await bridge.apiPost("config", payload);
     state.configDirty = false;
+    state.checkResult = null;
     updateConfigDirtyFlag();
     showBanner((res && res.message) || "配置已保存并生效");
     toast((res && res.message) || "配置已保存并生效");
-    await Promise.all([loadStatus(), loadConfig(true), loadAccounts(true), loadSubscriptions(true)]);
+    await Promise.all([loadStatus(), loadConfig(true)]);
+    // 账号 / 订阅的远端刷新不阻塞配置保存完成；编号机制会丢弃旧响应。
+    loadAccounts(true, { force: true }).catch(() => {});
+    loadSubscriptions(true, { force: true }).catch(() => {});
   } catch (err) {
     showBanner("保存配置失败：" + errorText(err), true);
-    toast("保存配置失败", "error");
+    toast("保存配置失败：" + errorText(err), "error");
   } finally {
     state.configSaving = false;
+    setConfigInputsDisabled(false);
     button.disabled = false;
     button.textContent = original;
     if (stickyButton) stickyButton.disabled = false;
+    if (resetButton) resetButton.disabled = false;
+    if (stickyResetButton) stickyResetButton.disabled = false;
   }
 }
 
@@ -625,8 +773,10 @@ function confirmDialog({
   return new Promise((resolve) => {
     const modal = $("confirm-modal");
     if (!modal) {
-      // 极端情况（旧版静态资源未更新）：退回原生 confirm；正常使用自定义弹窗
-      resolve(typeof window.confirm === "function" ? window.confirm(message) : true);
+      // 真实 iframe 未允许 allow-modals，window.confirm 会被浏览器忽略；
+      // 这里只能提示刷新页面，避免把“取消”误当“确认”。
+      toast("页面资源版本不一致，请刷新页面后重试", "error");
+      resolve(false);
       return;
     }
     if (confirmResolver) confirmResolver(false);
@@ -639,6 +789,8 @@ function confirmDialog({
     $("confirm-cancel").textContent = cancelLabel;
     modal.classList.remove("hidden");
     document.body.classList.add("modal-open");
+    const shell = document.querySelector(".shell");
+    if (shell) shell.inert = true;
     window.setTimeout(() => $("confirm-cancel").focus(), 20);
   });
 }
@@ -648,6 +800,8 @@ function settleConfirm(value) {
   if (!modal || modal.classList.contains("hidden")) return;
   modal.classList.add("hidden");
   document.body.classList.remove("modal-open");
+  const shell = document.querySelector(".shell");
+  if (shell) shell.inert = false;
   const resolve = confirmResolver;
   confirmResolver = null;
   const previous = confirmLastFocus;
@@ -669,9 +823,39 @@ function bindConfirmModal() {
     if (event.target === $("confirm-modal")) settleConfirm(false);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$("confirm-modal").classList.contains("hidden")) {
+    const modal = $("confirm-modal");
+    if (!modal || modal.classList.contains("hidden")) return;
+    if (event.key === "Escape") {
       event.preventDefault();
       settleConfirm(false);
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusable = Array.from(
+      modal.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter((node) => node.offsetParent !== null || node === document.activeElement);
+    if (!focusable.length) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (!modal.contains(active)) {
+      event.preventDefault();
+      first.focus();
+      return;
+    }
+    if (event.shiftKey) {
+      if (active === first) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last) {
+      event.preventDefault();
+      first.focus();
     }
   });
 }
@@ -696,7 +880,19 @@ function renderAccounts(data) {
   const rows = data.accounts || [];
   $("accounts-total").textContent = String(data.total ?? rows.length);
   $("accounts-shelf").textContent = String(data.shelf_total ?? 0);
-  $("accounts-mode").textContent = data.live === false ? "缓存快照" : "Bangumi 实时";
+  const liveCounts = data.live !== false;
+  const rowFailures = rows.filter((row) => row.sync_error).length;
+  const declaredFailures = Number.isFinite(Number(data.failed_count))
+    ? Number(data.failed_count)
+    : 0;
+  const failedCount = Math.max(rowFailures, declaredFailures);
+  if (failedCount > 0) {
+    $("accounts-mode").textContent = failedCount >= rows.length ? "缓存" : "部分失败";
+  } else if (!liveCounts) {
+    $("accounts-mode").textContent = "缓存";
+  } else {
+    $("accounts-mode").textContent = "Bangumi 实时";
+  }
 
   const list = $("accounts-list");
   const empty = $("accounts-empty");
@@ -726,12 +922,16 @@ function renderAccounts(data) {
     const metaRows = [
       ["用户标识", account.user_key, ""],
       ["登录时间", formatTime(account.logged_in_at), ""],
-      ["上次拉取", formatTime(account.last_sync_at), ""],
+      ["上次完整拉取", formatTime(account.last_sync_at), ""],
       [
         "收藏条目",
         Number(account.shelf_total || 0) +
           " 条 · " +
-          (account.sync_error ? "拉取失败（显示缓存）" : "已从 Bangumi 实时拉取"),
+          (account.sync_error
+            ? "拉取失败（显示缓存）"
+            : liveCounts
+              ? "总数已从 Bangumi 实时获取"
+              : "本地缓存快照"),
         account.sync_error ? "warn" : "",
       ],
     ];
@@ -754,29 +954,61 @@ function renderAccounts(data) {
   }
 }
 
-async function loadAccounts(quiet = false) {
-  try {
-    const data = await bridge.apiGet("accounts");
-    renderAccounts(data);
-    return true;
-  } catch (err) {
-    const loading = $("accounts-loading");
-    if (loading) {
-      loading.textContent = "读取用户登录信息失败：" + errorText(err);
-      loading.classList.remove("hidden");
+async function loadAccounts(quiet = false, options = {}) {
+  const force = Boolean(options && options.force);
+  if (accountsPending && !force) return accountsPending;
+  const seq = ++accountsRequestSeq;
+  state.accountsLoading = true;
+  updateAccountsControls();
+  const loading = $("accounts-loading");
+  if (loading) {
+    loading.textContent = "正在读取用户登录信息…";
+    loading.classList.toggle("hidden", Boolean(state.accounts));
+  }
+  const request = (async () => {
+    try {
+      const data = await bridge.apiGet("accounts");
+      if (seq !== accountsRequestSeq) return null;
+      renderAccounts(data);
+      return true;
+    } catch (err) {
+      if (seq !== accountsRequestSeq) return null;
+      if (loading) {
+        loading.textContent = "读取用户登录信息失败：" + errorText(err);
+        loading.classList.remove("hidden");
+      }
+      if (!quiet) showBanner("加载用户账号失败：" + errorText(err), true);
+      return false;
+    } finally {
+      if (seq === accountsRequestSeq) {
+        state.accountsLoading = false;
+        accountsPending = null;
+        updateAccountsControls();
+      }
     }
-    if (!quiet) showBanner("加载用户账号失败：" + errorText(err), true);
-    return false;
+  })();
+  accountsPending = request;
+  return request;
+}
+
+function clearAccountFormAutoHide() {
+  if (accountFormAutoHide) {
+    window.clearTimeout(accountFormAutoHide);
+    accountFormAutoHide = null;
   }
 }
 
 function setAccountFormVisible(visible) {
+  clearAccountFormAutoHide();
   const wrap = $("account-form-wrap");
   wrap.classList.toggle("hidden", !visible);
   if (visible) {
     $("account-form-msg").textContent = "";
     $("account-form-msg").className = "inline-msg";
     window.setTimeout(() => $("account-user-key").focus(), 30);
+  } else {
+    // 令牌只在本次提交中使用，关闭表单时也必须从 DOM 清掉。
+    $("account-token").value = "";
   }
 }
 
@@ -792,6 +1024,7 @@ async function submitAccountBind(event) {
     return;
   }
   state.accountsBusy = true;
+  updateAccountsControls();
   const button = $("account-bind");
   const original = button.textContent;
   button.disabled = true;
@@ -810,8 +1043,12 @@ async function submitAccountBind(event) {
     msg.className = "inline-msg ok";
     showBanner((res && res.message) || "绑定成功");
     toast((res && res.message) || "绑定成功");
-    await Promise.all([loadAccounts(true), loadStatus()]);
-    window.setTimeout(() => setAccountFormVisible(false), 900);
+    await Promise.all([loadAccounts(true, { force: true }), loadStatus()]);
+    clearAccountFormAutoHide();
+    accountFormAutoHide = window.setTimeout(() => {
+      accountFormAutoHide = null;
+      setAccountFormVisible(false);
+    }, 900);
   } catch (err) {
     // 不保留令牌输入，避免它停留在页面 DOM 中
     $("account-token").value = "";
@@ -821,6 +1058,7 @@ async function submitAccountBind(event) {
     toast("绑定失败", "error");
   } finally {
     state.accountsBusy = false;
+    updateAccountsControls();
     button.disabled = false;
     button.textContent = original;
     if (state.accounts) renderAccounts(state.accounts);
@@ -850,27 +1088,32 @@ async function handleAccountAction(action, userKey) {
   }
 
   state.accountsBusy = true;
+  updateAccountsControls();
   renderAccounts(state.accounts || { accounts: [], total: 0, shelf_total: 0, dirty_total: 0 });
   try {
     const res = await bridge.apiPost("accounts/action", { action, user_key: userKey });
     const message = (res && res.message) || "操作完成";
     showBanner(message);
     toast(message);
-    await Promise.all([loadAccounts(true), loadStatus()]);
+    await Promise.all([loadAccounts(true, { force: true }), loadStatus()]);
   } catch (err) {
     showBanner("操作失败：" + errorText(err), true);
-    toast("操作失败", "error");
-    await loadAccounts(true);
+    toast("操作失败：" + errorText(err), "error");
+    await loadAccounts(true, { force: true });
   } finally {
     state.accountsBusy = false;
+    updateAccountsControls();
     renderAccounts(state.accounts || { accounts: [], total: 0, shelf_total: 0, dirty_total: 0 });
   }
 }
 
 function bindAccountsEvents() {
   $("accounts-refresh").addEventListener("click", async () => {
-    await Promise.all([loadAccounts(false), loadStatus()]);
-    toast("用户信息已刷新");
+    if (state.accountsLoading || state.accountsBusy) return;
+    const [accountsOk, statusOk] = await Promise.all([loadAccounts(false), loadStatus()]);
+    if (accountsOk && statusOk) toast("用户信息已刷新");
+    else if (accountsOk === false || statusOk === false)
+      toast("账号刷新失败，请查看错误提示", "error");
   });
   $("account-form-toggle").addEventListener("click", () => {
     setAccountFormVisible($("account-form-wrap").classList.contains("hidden"));
@@ -889,7 +1132,11 @@ function bindAccountsEvents() {
 
 /* ------------------------------------------------------------ 逐会话订阅 */
 function buildSubscriptionCard(item) {
-  const enabled = Boolean(item.enabled);
+  const baseEnabled = Boolean(item.enabled);
+  const baseTime = item.time || "08:30";
+  const draft = state.subscriptionDrafts.get(item.scope);
+  const enabled = draft ? Boolean(draft.enabled) : baseEnabled;
+  const timeValue = draft && draft.time !== undefined ? draft.time : baseTime;
   const card = el("article", "subscription-card" + (enabled ? "" : " is-off"));
   card.dataset.scope = item.scope;
 
@@ -915,12 +1162,6 @@ function buildSubscriptionCard(item) {
   toggle.setAttribute("aria-label", "开启本会话推送");
   const track = el("span", "switch-track");
   switchLabel.append(toggle, track);
-  toggle.addEventListener("change", () => {
-    const on = toggle.checked;
-    status.textContent = on ? "已开启" : "已关闭";
-    status.className = "subscription-status " + (on ? "on" : "off");
-    card.classList.toggle("is-off", !on);
-  });
   top.append(title, status, switchLabel);
   card.append(top);
 
@@ -928,7 +1169,7 @@ function buildSubscriptionCard(item) {
   const timeLabel = el("label", "subscription-time");
   const timeInput = el("input");
   timeInput.type = "time";
-  timeInput.value = item.time || "08:30";
+  timeInput.value = timeValue;
   timeInput.dataset.role = "time";
   timeInput.setAttribute("aria-label", "推送时间");
   timeLabel.append(document.createTextNode("推送时间"), timeInput);
@@ -944,24 +1185,77 @@ function buildSubscriptionCard(item) {
   );
 
   const actions = el("div", "subscription-actions");
+  const dirtyMark = el("span", "dirty-pill sub-dirty hidden", "● 未保存");
+  dirtyMark.dataset.role = "dirty";
   const saveButton = el("button", "btn small primary", "保存");
   saveButton.type = "button";
   saveButton.dataset.subAction = "save";
   saveButton.dataset.scope = item.scope;
+  saveButton.disabled = state.subscriptionsBusy;
   const removeButton = el("button", "btn small danger", "移除");
   removeButton.type = "button";
   removeButton.dataset.subAction = "delete";
   removeButton.dataset.scope = item.scope;
-  actions.append(saveButton, removeButton);
+  removeButton.disabled = state.subscriptionsBusy;
+  actions.append(dirtyMark, saveButton, removeButton);
 
   body.append(timeLabel, meta, actions);
   card.append(body);
+
+  const syncDraftUi = () => {
+    const hasDraft = state.subscriptionDrafts.has(item.scope);
+    dirtyMark.classList.toggle("hidden", !hasDraft);
+    card.classList.toggle("has-draft", hasDraft);
+  };
+  const syncDraft = () => {
+    const currentTime = timeInput.value;
+    const currentEnabled = Boolean(toggle.checked);
+    if (currentTime !== baseTime || currentEnabled !== baseEnabled) {
+      state.subscriptionDrafts.set(item.scope, {
+        time: currentTime,
+        enabled: currentEnabled,
+      });
+    } else {
+      state.subscriptionDrafts.delete(item.scope);
+    }
+    syncDraftUi();
+  };
+  toggle.addEventListener("change", () => {
+    const on = toggle.checked;
+    status.textContent = on ? "已开启" : "已关闭";
+    status.className = "subscription-status " + (on ? "on" : "off");
+    card.classList.toggle("is-off", !on);
+    syncDraft();
+  });
+  timeInput.addEventListener("input", syncDraft);
+  timeInput.addEventListener("change", syncDraft);
+  syncDraftUi();
   return card;
 }
 
 function renderSubscriptions(data) {
   state.subscriptions = data;
   const rows = data.subscriptions || [];
+  if (state.subscriptionDrafts && state.subscriptionDrafts.size) {
+    const scopes = new Set(rows.map((row) => row.scope));
+    for (const key of Array.from(state.subscriptionDrafts.keys())) {
+      if (!scopes.has(key)) {
+        state.subscriptionDrafts.delete(key);
+        continue;
+      }
+      const row = rows.find((item) => item.scope === key);
+      const draft = state.subscriptionDrafts.get(key);
+      if (
+        row &&
+        draft &&
+        draft.time === (row.time || "08:30") &&
+        Boolean(draft.enabled) === Boolean(row.enabled)
+      ) {
+        // 服务器数据已经与草稿一致，不再视为“未保存”。
+        state.subscriptionDrafts.delete(key);
+      }
+    }
+  }
   const enabledCount = data.enabled ?? rows.filter((row) => row.enabled).length;
   $("subs-enabled").textContent = String(enabledCount);
   $("subs-disabled").textContent = String(data.disabled ?? rows.length - enabledCount);
@@ -983,25 +1277,55 @@ function renderSubscriptions(data) {
   $("subscriptions-loading").classList.add("hidden");
   $("subscriptions-empty").classList.toggle("hidden", rows.length > 0);
   for (const item of rows) list.append(buildSubscriptionCard(item));
+  updateSubscriptionsControls();
 }
 
-async function loadSubscriptions(quiet = false) {
-  try {
-    const data = await bridge.apiGet("subscriptions");
-    renderSubscriptions(data);
-    return true;
-  } catch (err) {
-    const loading = $("subscriptions-loading");
-    if (loading) {
-      loading.textContent = "读取订阅配置失败：" + errorText(err);
-      loading.classList.remove("hidden");
+async function loadSubscriptions(quiet = false, options = {}) {
+  const force = Boolean(options && options.force);
+  if (subscriptionsPending && !force) return subscriptionsPending;
+  const seq = ++subscriptionsRequestSeq;
+  state.subscriptionsLoading = true;
+  updateSubscriptionsControls();
+  const loading = $("subscriptions-loading");
+  if (loading) {
+    loading.textContent = "正在读取订阅配置…";
+    loading.classList.toggle("hidden", Boolean(state.subscriptions));
+  }
+  const request = (async () => {
+    try {
+      const data = await bridge.apiGet("subscriptions");
+      if (seq !== subscriptionsRequestSeq) return null;
+      renderSubscriptions(data);
+      return true;
+    } catch (err) {
+      if (seq !== subscriptionsRequestSeq) return null;
+      if (loading) {
+        loading.textContent = "读取订阅配置失败：" + errorText(err);
+        loading.classList.remove("hidden");
+      }
+      if (!quiet) showBanner("加载订阅配置失败：" + errorText(err), true);
+      return false;
+    } finally {
+      if (seq === subscriptionsRequestSeq) {
+        state.subscriptionsLoading = false;
+        subscriptionsPending = null;
+        updateSubscriptionsControls();
+      }
     }
-    if (!quiet) showBanner("加载订阅配置失败：" + errorText(err), true);
-    return false;
+  })();
+  subscriptionsPending = request;
+  return request;
+}
+
+function clearSubscriptionFormAutoHide() {
+  if (subscriptionFormAutoHide) {
+    window.clearTimeout(subscriptionFormAutoHide);
+    subscriptionFormAutoHide = null;
   }
 }
 
 function setSubscriptionFormVisible(visible) {
+  clearSubscriptionFormAutoHide();
   const wrap = $("subscription-form-wrap");
   wrap.classList.toggle("hidden", !visible);
   if (visible) {
@@ -1029,6 +1353,7 @@ async function submitSubscriptionCreate(event) {
     return;
   }
   state.subscriptionsBusy = true;
+  updateSubscriptionsControls();
   const button = $("subscription-create");
   const original = button.textContent;
   button.disabled = true;
@@ -1050,8 +1375,12 @@ async function submitSubscriptionCreate(event) {
     msg.className = "inline-msg ok";
     showBanner(message);
     toast(message);
-    await Promise.all([loadSubscriptions(true), loadStatus()]);
-    window.setTimeout(() => setSubscriptionFormVisible(false), 850);
+    await Promise.all([loadSubscriptions(true, { force: true }), loadStatus()]);
+    clearSubscriptionFormAutoHide();
+    subscriptionFormAutoHide = window.setTimeout(() => {
+      subscriptionFormAutoHide = null;
+      setSubscriptionFormVisible(false);
+    }, 850);
   } catch (err) {
     msg.textContent = "新增订阅失败：" + errorText(err);
     msg.className = "inline-msg error";
@@ -1059,6 +1388,7 @@ async function submitSubscriptionCreate(event) {
     toast("新增订阅失败", "error");
   } finally {
     state.subscriptionsBusy = false;
+    updateSubscriptionsControls();
     button.disabled = false;
     button.textContent = original;
     if (state.subscriptions) renderSubscriptions(state.subscriptions);
@@ -1082,30 +1412,54 @@ async function handleSubscriptionAction(action, scope, values = {}) {
     return;
   }
   state.subscriptionsBusy = true;
+  updateSubscriptionsControls();
+  if (state.subscriptions) {
+    renderSubscriptions(state.subscriptions);
+    const busyButton = Array.from(
+      document.querySelectorAll("#subscriptions-list [data-sub-action]")
+    ).find((node) => node.dataset.subAction === action && node.dataset.scope === scope);
+    if (busyButton) busyButton.textContent = action === "delete" ? "移除中…" : "保存中…";
+  }
   try {
     const body =
       action === "delete"
         ? { action: "delete", scope }
         : { action: "save", scope, enabled: Boolean(values.enabled), time: values.time };
     const res = await bridge.apiPost("subscriptions/action", body);
+    state.subscriptionDrafts.delete(scope);
     const message = (res && res.message) || "操作完成";
     showBanner(message);
     toast(message);
-    await Promise.all([loadSubscriptions(true), loadStatus()]);
+    await Promise.all([loadSubscriptions(true, { force: true }), loadStatus()]);
   } catch (err) {
     showBanner("订阅操作失败：" + errorText(err), true);
-    toast("订阅操作失败", "error");
-    await loadSubscriptions(true);
+    toast("订阅操作失败：" + errorText(err), "error");
+    await loadSubscriptions(true, { force: true });
   } finally {
     state.subscriptionsBusy = false;
+    updateSubscriptionsControls();
     if (state.subscriptions) renderSubscriptions(state.subscriptions);
   }
 }
 
 function bindSubscriptionEvents() {
   $("subscriptions-refresh").addEventListener("click", async () => {
-    await Promise.all([loadSubscriptions(false), loadStatus()]);
-    toast("订阅配置已刷新");
+    if (state.subscriptionsLoading || state.subscriptionsBusy) return;
+    if (hasSubscriptionDrafts()) {
+      const ok = await confirmDialog({
+        title: "放弃未保存的订阅修改？",
+        message:
+          "刷新会重新读取服务器上的订阅配置，当前尚未保存的开关 / 时间修改将丢失。",
+        confirmLabel: "放弃并刷新",
+        icon: "♻️",
+      });
+      if (!ok) return;
+      clearSubscriptionDrafts();
+    }
+    const [subsOk, statusOk] = await Promise.all([loadSubscriptions(false), loadStatus()]);
+    if (subsOk && statusOk) toast("订阅配置已刷新");
+    else if (subsOk === false || statusOk === false)
+      toast("订阅刷新失败，请查看错误提示", "error");
   });
   $("subscription-form-toggle").addEventListener("click", () => {
     setSubscriptionFormVisible($("subscription-form-wrap").classList.contains("hidden"));
@@ -1151,13 +1505,53 @@ async function runCheck() {
 }
 
 /* ------------------------------------------------------------ 刷新 / 启动 */
+function unsavedRefreshParts() {
+  const parts = [];
+  if (state.configDirty) parts.push("配置修改");
+  if (hasSubscriptionDrafts()) parts.push("订阅修改");
+  return parts;
+}
+
 async function refreshAll(showMessage = false) {
-  hideBanner();
-  const ok = await loadStatus();
-  if (ok) {
-    await Promise.allSettled([loadConfig(true), loadAccounts(true), loadSubscriptions(true)]);
+  if (state.refreshing) return false;
+  state.refreshing = true;
+  setButtonBusy($("refresh"), true, "刷新中…");
+  try {
+    const unsaved = unsavedRefreshParts();
+    if (unsaved.length) {
+      const ok = await confirmDialog({
+        title: "放弃未保存的修改？",
+        message:
+          "刷新会重新读取服务器数据，以下未保存修改将丢失：" + unsaved.join("、") + "。",
+        confirmLabel: "放弃并刷新",
+        icon: "♻️",
+      });
+      if (!ok) return false;
+      if (hasSubscriptionDrafts()) clearSubscriptionDrafts();
+    }
+    state.checkResult = null;
+    hideBanner();
+    const ok = await loadStatus();
+    if (!ok) return false;
+    const results = await Promise.allSettled([
+      loadConfig(true),
+      loadAccounts(true),
+      loadSubscriptions(true),
+    ]);
+    const failed = results.filter(
+      (item) => item.status === "rejected" || item.value === false
+    ).length;
+    if (failed) {
+      showBanner("部分数据刷新失败，请查看对应页面的错误提示", true);
+      if (showMessage) toast("刷新未全部成功", "error");
+      return false;
+    }
+    if (showMessage) toast("已刷新状态、配置与用户信息");
+    return true;
+  } finally {
+    state.refreshing = false;
+    setButtonBusy($("refresh"), false, "刷新中…");
   }
-  if (showMessage && ok) toast("已刷新状态、配置与用户信息");
 }
 
 function bindGlobalEvents() {
@@ -1175,6 +1569,12 @@ function bindGlobalEvents() {
   const form = $("config-form");
   form.addEventListener("input", markConfigDirty);
   form.addEventListener("change", markConfigDirty);
+  document.addEventListener("click", handleCopyClick);
+  window.addEventListener("beforeunload", (event) => {
+    if (!state.configDirty && !hasSubscriptionDrafts()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
 }
 
 async function init() {

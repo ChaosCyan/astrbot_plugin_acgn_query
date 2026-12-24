@@ -2,6 +2,55 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.7] - 2026-12-24
+
+> 全量自检与工程化修复（不新增功能）。围绕 AstrBot 4.30.5 运行机制、真实 Bangumi v0 数据形态、并发/失败语义、WebUI（iframe 沙箱）交互与文档做一轮审计；详细行为见 `docs/COMMANDS.md` / `CONFIGURATION.md` / `WEBUI.md` / `FAQ.md`。
+
+### 修复：真实数据形态与协议
+
+- **真实 `/v0/subjects/{id}` 字段归一化**：真实响应 `type` 是整数、`rating` 是对象、`tags` 是对象数组、集数字段是 `eps`（旧 Fake 测试返回已格式化字段掩盖了问题）。新增 `parse_subject_type` / `brief_subject`，`_resolve_bangumi_target` 合并 raw+brief；修复真实账号 `/进度` 全部被误判「不支持」、书籍不写 `ep_status`、`/对比` 显示 `type=2`/「暂无排名」/标签原始 dict 等问题；`_parse_score` 支持 rating dict；简介 HTML 正确转纯文本。
+- **`/对比`**：不再把 AniList 条目 ID 当排名显示（改为「AniList 不提供排名」）；真实评分/排名/集数/类型/标签归一化。
+- **HTTP 热更新**：`update_runtime` 增加 `user_agent`；每次请求显式携带当前 timeout/User-Agent，已建 aiohttp 会话也立即生效。
+- **429 重试放大**：HTTP 层按 `Retry-After` 重试后，Bangumi 层不再重复重试 429/切备用地址（旧版最多 18 次请求、可等待数分钟）；5xx 保留指数退避与 fallback。
+- **真实分页/3000 边界**：`fetch_all_user_collections_with_total` 返回远端真实 `total`；恰好 3000 条不误报截断，>3000 才标记；`page_size` clamp 到 50（修 `page_size=100` 只拿 50 条）；`/我的`、`/书架` 的 `remote_total` 正确。
+- **萌百网络故障**：不再吞掉 `HttpError` 遍历全部标题变体/建议后误报「条目不存在」；网络错误立即向上抛出（从最多 10 次串行请求降到 1 次）。
+- **安全数字解析**：`²`/`①`/全角数字等 `str.isdigit()==True` 但 `int()` 抛异常的输入统一走 `parse_ascii_int`，修 `/评分` `/进度` `/选择` `/猜` `/书架` `/随机` `/番组 --数量` 等崩溃路径。
+
+### 修复：并发、失败语义与隐私
+
+- **登出/换号 vs 在途刷新竞态**：新增按用户 `asyncio.Lock` + `_account_is_current` 复核；WebUI bind/logout/sync/clear 共用同一把锁，防止已登出账号/令牌/书架被写回。并发 `/评分` + `/短评` 串行读改写，不再丢字段。
+- **存储失败不再假成功**：登录保存失败、登出/清缓存删除失败、绑定/同步保存失败均返回可读错误；登出失败时账号仍保留；`_update_remote_entry` 远端成功但缓存保存失败会明确提示。
+- **KV 索引自愈**：`PluginKVStorage` 索引读失败不再缓存空集覆盖旧索引；索引写失败向上抛并在后续 set/delete 补写完整索引；保留旧账号/书架/订阅/偏好键。
+- **日报发送失败**：仅发送成功才写 `last_date`；失败不写并每 30s 重试、最多 3 次/天（`retry_suppressed_date`），次日恢复；内容生成失败不发送也不写已推送；成功但 `last_date` 写盘失败在当前进程内去重，避免刷屏。`send_message` 返回 `False` 不再当成功。
+- **订阅 scope 统一**：命令侧改用 `event.get_platform_id()`（UMO 第一段，默认常为 `default`）而非平台类型名；`canonical_scope_for_session` 统一群 scope 并剥离 unique_session 后缀（`_`/`%`）；旧版按类型/隔离后缀生成的重复记录自动迁移合并（最新 `updated_at` 为准、保留较新 `last_date`）；WebUI 新增按 session 推导、忽略任意客户端 scope；非法 UMO 被拒。
+- **日报调度竞态**：新增插件级 `_subscription_lock`，调度器发送前在锁内重读记录，构建期间关闭/改时间/移除不会被旧记录覆盖；手动 `/今日新番` 与调度互斥，已订阅会话手动触发仍记 `last_date`。
+- **群聊隐私**：`normalize_remote_collection` 保留 `private`，写入 payload 保留 `private`；群聊 `/书架`、`/我的` 自动隐藏私密收藏并提示隐藏数；群聊 `/账号` 不展示书架数量；`/代理` 回复脱敏。
+- **生命周期**：`terminate()` 清理 `registered_web_apis` 中本插件路由并设置 `_terminated` 守卫，旧 handler 返回 503；`/重载` 会重新启动订阅调度；工具改为 `tools/acgn.py` 内定义的 `ContextFunctionTool(FunctionTool)` 子类（`call()`），修复归属被识别为 astrbot 自带工具（WebUI origin/权限/按插件过滤）；`_quiz_states` 增加 6h TTL 与 512 会话上限。
+- **配置健壮性**：`validate_config_updates` 拒绝缺少/畸形 `values`/`clear`；总开关提示与实际行为对齐（关闭数据源/工具/推送，本地指南/状态/偏好仍可用）。
+
+### WebUI 控制台（针对真实 iframe 沙箱）
+
+- 外链全部改为「URL 文本 + 复制按钮」（iframe 无 `allow-popups`；`navigator.clipboard` 不可用时 `execCommand` 兜底）；确认操作继续使用页内 modal。
+- **未保存配置不再被刷新/保存中编辑静默丢弃**：刷新前确认；保存期间禁用配置控件；保存只等待 config/status，不再被账号/订阅远端刷新拖住。
+- **竞态与失败提示**：账号/订阅加载加请求序号 + in-flight 复用；账号/订阅刷新失败不报成功；账号 live 按实际成功数显示「实时 / 部分失败 / 缓存」。
+- **订阅草稿**：未保存的开关/时间按 scope 保留，保存其它卡不覆盖；显示「● 未保存」；显式刷新丢弃前确认。
+- **交互/无障碍**：确认弹窗 focus trap + `.shell` inert；关闭绑定表单清空令牌；busy 时按钮禁用与「保存中…」反馈；`aria-current`/数字与下拉 `aria-label`/reduce-motion/`.badge[hidden]`/timer 清理/清除旧连通性结果等。
+- **账号页性能**：每次加载只对每账号发 1 次轻量请求读取远端收藏总数（不翻页、不覆盖缓存；1593 条×2 账号从约 22s 降到 <1s）；全量拉取留给「刷新收藏」/绑定/`/书架`/`/我的`；文案改为「上次完整拉取 / 收藏总数」。
+- 文档与 scope 字段提示同步：`scope` 仅用于定位已有订阅，新增按 session 推导。
+
+### 文档
+
+- **README 大幅精简**：中文 693 → **176 行**（70.8KB → 13.7KB），English 311 → **175 行**（约 14KB）；参考市场高下载/高星插件（LivingMemory、表情包管理器、astrbot_plugin_bilibili 等）的首屏/任务表/外置文档结构，去掉与 CHANGELOG 重复的版本叙事，仅保留 6 张关键截图。
+- 新增外置详细文档：`docs/COMMANDS.md`（全部 50 子指令 + 9 个 LLM 工具 + 卡片/回退/网关）、`docs/CONFIGURATION.md`（29 项逐项说明）、`docs/WEBUI.md`（四页签/API/生命周期/限制）、`docs/FAQ.md`（当前行为排错与升级迁移）；`docs/README.md` 索引；`CONTRIBUTING.md` 同步新约定，`PUBLISH.md` 更新版本。
+- 同步 `README_EN.md`；`metadata.yaml` 描述与 i18n 去掉「双向同步/five templates」等过时表述。
+
+### 验证
+
+- 离线测试 **1219 项**全过：core 83、cards 158、routing 75、selection 42、tools 76、smoke 204、v14 308、console 155、storage 40、compliance 78。
+- Dashboard E2E **168 项**（真实 Chromium；含 iframe 链接复制、配置 dirty、保存竞态、请求乱序、focus trap、订阅草稿、失败提示、scope 等回归）。
+- 真实 AstrBot 4.30.5 宿主 **71 项**（真实 CommandFilter 50 指令、7 路由、真实 KV、真实 Reply、工具归属/`call()` 路径）；ruff check/format 通过；严格合规 78 项通过。
+- 说明：本次未重跑联网 `verify_live.py`；升级后**旧群聊的 `/偏好` 与候选选择键**因 scope 改为平台实例 id 未迁移（TTL 短暂，重新设置即可）；订阅记录已自动迁移。
+
 ## [1.4.6] - 2026-12-24
 
 ### 优化

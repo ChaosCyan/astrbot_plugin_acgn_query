@@ -257,7 +257,7 @@ def test_apply_config() -> None:
 
 
 def test_accounts() -> None:
-    print("\n[4] 用户登录信息管理（列表/绑定/刷新/退出/清缓存；远端为准）")
+    print("\n[4] 用户登录信息管理（列表/绑定/刷新/退出/清缓存；远端为准 + 账号页轻量计数）")
     console = importlib.import_module(f"{PACKAGE}.core.console")
     http_mod = importlib.import_module(f"{PACKAGE}.core.http")
     plugin, ctx, config, _ = make_plugin()
@@ -295,6 +295,7 @@ def test_accounts() -> None:
         "多用户可分别绑定",
         res2["account"]["platform"] == "telegram" and res2["account"]["sender_id"] == "bob",
     )
+    check("绑定操作会全量拉取收藏", bgm.fetch_all_calls == 2 and bgm.collection_total_calls == 0)
 
     listing = run(console.list_accounts(plugin))
     check("账号列表总数 2", listing["total"] == 2 and len(listing["accounts"]) == 2, str(listing))
@@ -304,15 +305,24 @@ def test_accounts() -> None:
     )
     check("列表响应不含令牌明文", "valid-token" not in json.dumps(listing, ensure_ascii=False))
 
-    # WebUI 加载账号页：refresh=True → 先从 Bangumi 拉取最新收藏
+    # WebUI 加载账号页：refresh=True → 每个账号仅 1 次轻量请求读取远端收藏总数
     bgm.collections[60001] = bgm._raw(60001, status=1, rate=0)
+    fetch_before = bgm.fetch_all_calls
+    total_before = bgm.collection_total_calls
     live_listing = run(console.list_accounts(plugin, refresh=True))
     check("账号页实时拉取：live=True", live_listing.get("live") is True)
     check(
-        "账号页实时拉取到远端新增",
+        "账号页实时显示远端总数（含远端新增）",
         live_listing["shelf_total"] == 4
-        and all(row["shelf_total"] == 2 for row in live_listing["accounts"]),
+        and all(
+            row["shelf_total"] == 2 and row["remote_total"] == 2 for row in live_listing["accounts"]
+        ),
         str([row["shelf_total"] for row in live_listing["accounts"]]),
+    )
+    check(
+        "账号页轻量计数：每账号 1 次请求、不全量翻页",
+        bgm.collection_total_calls == total_before + 2 and bgm.fetch_all_calls == fetch_before,
+        f"total_calls={bgm.collection_total_calls - total_before} fetch_all={bgm.fetch_all_calls - fetch_before}",
     )
     check(
         "实时列表无 dirty/待同步语义",
@@ -352,20 +362,25 @@ def test_accounts() -> None:
     check("刷新更新时间", sync_res["account"]["last_sync_at"] > 0)
 
     # 拉取失败：列表保留缓存 + 标记 sync_error；手动刷新报可读错误
-    original_fetch = bgm.fetch_all_user_collections
+    original_total = bgm.get_user_collection_total
 
     async def _boom(*args, **kwargs):
         raise http_mod.HttpError("模拟离线", status=503)
 
-    bgm.fetch_all_user_collections = _boom
+    bgm.get_user_collection_total = _boom
     degraded = run(console.list_accounts(plugin, refresh=True))
     check(
-        "账号页拉取失败保留缓存并标记 sync_error",
+        "账号页计数拉取失败保留缓存并标记 sync_error",
         degraded["total"] == 2
-        and degraded["shelf_total"] == 5
+        and degraded["shelf_total"] == 4
+        and degraded.get("live") is False
+        and degraded.get("failed_count") == 2
         and all("模拟离线" in row["sync_error"] for row in degraded["accounts"]),
         str(degraded)[:260],
     )
+    bgm.get_user_collection_total = original_total
+    original_fetch = bgm.fetch_all_user_collections_with_total
+    bgm.fetch_all_user_collections_with_total = _boom
     try:
         run(console.sync_account(plugin, "aiocqhttp:alice"))
         check("刷新失败返回可读错误", False)
@@ -375,7 +390,7 @@ def test_accounts() -> None:
             "从 Bangumi 刷新收藏失败" in str(exc) and "模拟离线" in str(exc),
             str(exc),
         )
-    bgm.fetch_all_user_collections = original_fetch
+    bgm.fetch_all_user_collections_with_total = original_fetch
 
     # 清除缓存：只清本地缓存，账号保留；下次加载自动从远端重新拉取
     cleared = run(console.clear_user_shelf(plugin, "aiocqhttp:alice"))
@@ -390,14 +405,26 @@ def test_accounts() -> None:
         "清除后本地缓存为空", len(run(plugin.userdata.get_shelf("aiocqhttp:alice"))["items"]) == 0
     )
     refetched = run(console.list_accounts(plugin, refresh=True))
+    alice_refetched = next(
+        row for row in refetched["accounts"] if row["user_key"] == "aiocqhttp:alice"
+    )
     check(
-        "清除缓存后下次加载自动重新拉取",
-        refetched["accounts"][0]["shelf_total"] == 3,
+        "清除缓存后账号页仍显示远端总数（轻量计数，不重建全量缓存）",
+        alice_refetched["shelf_total"] == 3
+        and len(run(plugin.userdata.get_shelf("aiocqhttp:alice"))["items"]) == 0,
         str([(r["sender_id"], r["shelf_total"]) for r in refetched["accounts"]]),
     )
 
-    # 退出登录：删除账号并清除缓存（不再保留本地方向的书架）
+    # 全量刷新会重建缓存（用户 /书架、/我的、WebUI「刷新收藏」走这条路径）
+    repopulated = run(console.sync_account(plugin, "aiocqhttp:alice"))
     before_shelf = len(run(plugin.userdata.get_shelf("aiocqhttp:alice"))["items"])
+    check(
+        "全量刷新（刷新收藏）重建缓存",
+        repopulated["account"]["shelf_total"] == 3 and before_shelf == 3,
+        str(repopulated["account"]),
+    )
+
+    # 退出登录：删除账号并清除缓存（不再保留本地方向的书架）
     out = run(console.logout_account(plugin, "aiocqhttp:alice"))
     check("退出登录提示", "已退出" in out["message"] and "缓存已清除" in out["message"])
     check("退出后账号删除", run(plugin.userdata.get_account("aiocqhttp:alice")) is None)
@@ -559,22 +586,42 @@ def test_subscriptions_console() -> None:
         str(listed2),
     )
 
-    # 显式 scope（高级）
+    # 显式 scope：新增订阅不信任客户端 scope，统一由 session 推导；
+    # scope 字段仅用于定位既有订阅。
     res = run(
         console.save_subscription(
             plugin,
             {
-                "session": "aiocqhttp:GroupMessage:777_uid1",
-                "scope": "group:aiocqhttp:777",
+                "session": "aiocqhttp:GroupMessage:777",
+                "scope": "group:aiocqhttp:999",
                 "time": "11:00",
                 "enabled": True,
             },
         )
     )
     check(
-        "显式 scope 生效",
+        "新增订阅忽略客户端显式 scope，按 session 推导规范 scope",
         res["subscription"]["scope"] == "group:aiocqhttp:777"
-        and run(store.get("group:aiocqhttp:777")) is not None,
+        and run(store.get("group:aiocqhttp:777")) is not None
+        and run(store.get("group:aiocqhttp:999")) is None
+        and run(store.get("group:aiocqhttp:777"))["session"] == "aiocqhttp:GroupMessage:777",
+        str(res)[:240],
+    )
+
+    # 已有记录：scope 仍可用于定位并更新（WebUI 行内保存走这条路径）
+    res = run(
+        console.save_subscription(
+            plugin,
+            {"scope": "group:aiocqhttp:777", "enabled": False, "time": "11:30"},
+        )
+    )
+    rec = run(store.get("group:aiocqhttp:777")) or {}
+    check(
+        "已有记录可用 scope 定位更新",
+        res["subscription"]["scope"] == "group:aiocqhttp:777"
+        and rec.get("enabled") is False
+        and rec.get("time") == "11:30",
+        str(res)[:240],
     )
 
     # 校验错误
@@ -914,11 +961,8 @@ def test_frontend_static() -> None:
         and "function confirmDialog(" in js
         and "settleConfirm(" in js
         and "bindConfirmModal" in js
-        and "window.confirm("
-        not in js.replace(
-            'resolve(typeof window.confirm === "function" ? window.confirm(message) : true);',
-            "",
-        ),
+        and "window.confirm(" not in js
+        and "页面资源版本不一致" in js,
     )
     check(
         "订阅移除 / 账号退出与清缓存均走自定义确认弹窗",
@@ -944,7 +988,8 @@ def test_frontend_static() -> None:
         and "清空书架" not in html
         and "刷新收藏" in js
         and "清除缓存" in js
-        and "已从 Bangumi 实时拉取" in js,
+        and "总数已从 Bangumi 实时获取" in js
+        and "上次完整拉取" in js,
     )
     check(
         "JS 渲染全部动态字段",
@@ -1002,6 +1047,83 @@ def test_frontend_static() -> None:
             f'id="{x}"' in html
             for x in ("link-moegirl", "link-bangumi", "link-anilist", "link-trace")
         ),
+    )
+    check(
+        "外部地址改为可选中文本 + 复制按钮（不依赖 target=_blank）",
+        'target="_blank"' not in html
+        and all(
+            f'data-copy-target="{x}"' in html
+            for x in (
+                "link-moegirl",
+                "link-bangumi",
+                "link-anilist",
+                "link-trace",
+                "token-url",
+                "github-url",
+            )
+        )
+        and 'id="token-url"' in html
+        and 'id="github-url"' in html
+        and "navigator.clipboard" in js
+        and "execCommand" in js
+        and "copyToClipboard" in js
+        and "data-copy-target" in js,
+    )
+    check(
+        "复制/短 URL 样式存在",
+        ".copy-btn" in css and ".url-text" in css and ".badge[hidden]" in css,
+    )
+    check(
+        "初始激活导航 aria-current + 配置控件 aria-label",
+        'class="nav-item active" data-tab="overview" aria-current="page"' in html
+        and "（数值）" in js
+        and 'select.setAttribute("aria-label"' in js,
+    )
+    check(
+        "配置保存保护：保存中禁用输入 / 不提前解禁 / dirty 刷新确认 / beforeunload",
+        "setConfigInputsDisabled" in js
+        and "beforeunload" in js
+        and "放弃未保存的修改" in js
+        and "await Promise.all([loadStatus(), loadConfig(true)])" in js,
+    )
+    check(
+        "请求竞态保护：请求序号 / in-flight 复用 / 弹窗 inert+focus trap",
+        all(
+            token in js
+            for token in (
+                "accountsRequestSeq",
+                "subscriptionsRequestSeq",
+                "accountsPending",
+                "subscriptionsPending",
+                "shell.inert = true",
+                'event.key !== "Tab"',
+            )
+        ),
+    )
+    check(
+        "订阅草稿保留 + busy 反馈",
+        "subscriptionDrafts" in js
+        and "● 未保存" in js
+        and "保存中…" in js
+        and "移除中…" in js
+        and 'dirtyMark.dataset.role = "dirty"' in js,
+    )
+    check(
+        "账号 live 文案按 sync_error / failed_count 显示",
+        '"Bangumi 实时"' in js
+        and '"部分失败"' in js
+        and "rowFailures" in js
+        and "failed_count" in js,
+    )
+    check(
+        "收藏总数新文案",
+        "收藏总数" in html and "收藏条目（缓存）" not in html,
+    )
+    check(
+        "scope 字段文案：仅定位已有订阅，新增按 session 推导",
+        "仅用于定位已有订阅" in html
+        and "仅用于定位已有订阅" in (html[html.find("subscription-scope") :][:500])
+        and "新增按会话标识自动推导" in html,
     )
 
 

@@ -443,6 +443,147 @@ async def test_http_429_and_throttle() -> None:
         await runner.cleanup()
 
 
+async def test_http_runtime_config() -> None:
+    print("\n[10] HTTP 配置热更新（timeout / User-Agent 请求级生效）")
+    from aiohttp import web
+
+    agents: list[str] = []
+
+    async def ua_handler(request):
+        agents.append(request.headers.get("User-Agent", ""))
+        return web.json_response({"ok": True})
+
+    app = web.Application()
+    app.router.add_get("/ua", ua_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+
+    http = HttpClient(
+        timeout=5,
+        user_agent="AstrBot-Test-UA-1",
+        min_interval=0.01,
+        cache_ttl=0,
+    )
+    try:
+        await http.get_json(f"{base}/ua")
+        http.update_runtime(user_agent="AstrBot-Test-UA-2", timeout=7)
+        await http.get_json(f"{base}/ua")
+        check(
+            "User-Agent 热更新对后续请求即时生效",
+            agents == ["AstrBot-Test-UA-1", "AstrBot-Test-UA-2"],
+            str(agents),
+        )
+
+        # 用伪 session 检查每次 request 都带上当前 timeout（session 本身的超时是创建时固定的）。
+        class _FakeResponse:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+
+            async def read(self):
+                return b'{"ok": true}'
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        captured: list[dict] = []
+
+        class _FakeSession:
+            def request(self, **kwargs):
+                captured.append(kwargs)
+                return _FakeResponse()
+
+        fake_http = HttpClient(timeout=5, min_interval=0, cache_ttl=0)
+        fake_session = _FakeSession()
+
+        async def _get_fake_session():
+            return fake_session
+
+        fake_http._get_session = _get_fake_session  # type: ignore[method-assign]
+        try:
+            await fake_http.get_json("http://example.invalid/first")
+            check(
+                "首次请求使用初始 timeout=5",
+                captured
+                and captured[-1].get("timeout") is not None
+                and captured[-1]["timeout"].total == 5,
+                str(captured[-1].get("timeout") if captured else None),
+            )
+            fake_http.update_runtime(timeout=9, user_agent="AstrBot-Test-UA-3")
+            await fake_http.get_json("http://example.invalid/second")
+            last = captured[-1] if captured else {}
+            check(
+                "timeout 热更新为 9 后请求级 timeout 立即生效",
+                last.get("timeout") is not None and last["timeout"].total == 9,
+                str(last.get("timeout")),
+            )
+            check(
+                "请求级带最新 User-Agent",
+                (last.get("headers") or {}).get("User-Agent") == "AstrBot-Test-UA-3",
+                str(last.get("headers")),
+            )
+        finally:
+            await fake_http.close()
+    finally:
+        await http.close()
+        await runner.cleanup()
+
+
+async def test_bangumi_retry_policy() -> None:
+    print("\n[11] Bangumi 重试策略（429 不再放大 / 5xx 才重试换基址）")
+
+    class _FakeHttp:
+        def __init__(self, status: int) -> None:
+            self.status = status
+            self.calls = 0
+
+        async def get_json(self, url, **kwargs):
+            self.calls += 1
+            raise HttpError(f"HTTP {self.status}", status=self.status)
+
+    fake_429 = _FakeHttp(429)
+    client_429 = bgm.BangumiClient(
+        fake_429,
+        fallback_api_base="https://fallback.invalid",
+        retry_times=2,
+        retry_delay=0,
+    )
+    try:
+        await client_429._request("GET", "/v0/subjects/1")
+        check("429 直接抛出", False, "no error")
+    except HttpError as exc:
+        check("429 保留状态码", exc.status == 429, str(exc))
+    check(
+        "429 不在 BangumiClient 层重试/切备用地址（HttpClient 已处理）",
+        fake_429.calls == 1,
+        f"calls={fake_429.calls}",
+    )
+
+    fake_500 = _FakeHttp(500)
+    client_500 = bgm.BangumiClient(
+        fake_500,
+        fallback_api_base="https://fallback.invalid",
+        retry_times=1,
+        retry_delay=0,
+    )
+    try:
+        await client_500._request("GET", "/v0/subjects/1")
+        check("500 最终抛出", False, "no error")
+    except HttpError as exc:
+        check("500 保留状态码", exc.status == 500, str(exc))
+    check(
+        "500 仍按 retry_times × 主/备地址重试",
+        fake_500.calls == 4,
+        f"calls={fake_500.calls}",
+    )
+
+
 async def main() -> int:
     print("=" * 60)
     print("astrbot_plugin_acgn_query :: core tests")
@@ -457,6 +598,8 @@ async def main() -> int:
     test_bangumi_formatters()
     await test_person_subjects()
     await test_http_429_and_throttle()
+    await test_http_runtime_config()
+    await test_bangumi_retry_policy()
     test_empty_results()
 
     if "--live" in sys.argv:

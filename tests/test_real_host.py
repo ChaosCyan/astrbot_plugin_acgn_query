@@ -244,6 +244,35 @@ def main() -> int:
         "人物工具描述含「作品」",
         any("作品" in (t.description or "") for t in tools if t.name == "bangumi_person"),
     )
+    try:
+        from astrbot.core.star.context import _resolve_tool_handler_module_path
+
+        module_paths = {t.name: _resolve_tool_handler_module_path(t) for t in tools}
+        check(
+            "真实 AstrBot 工具归属解析到本插件模块（而非 astrbot 自带工具）",
+            all("astrbot_plugin_acgn_query" in path for path in module_paths.values()),
+            str(module_paths),
+        )
+    except Exception as exc:  # noqa: BLE001
+        check("真实 AstrBot 工具归属解析", False, f"{type(exc).__name__}: {exc}")
+    try:
+        import types as _types
+
+        class _BareWrapper:
+            def __init__(self):
+                self.context = _types.SimpleNamespace(event=_types.SimpleNamespace(message_str=""))
+
+        _bare = next(t for t in tools if t.name == "moegirl_search")
+        _bare_out = asyncio.run(_bare.call(_BareWrapper(), keyword="test"))
+        check(
+            "真实 FunctionTool.call 路径可调用插件 handler",
+            isinstance(_bare_out, str) and bool(_bare_out),
+            str(_bare_out)[:120],
+        )
+    except Exception as exc:  # noqa: BLE001
+        check(
+            "真实 FunctionTool.call 路径可调用插件 handler", False, f"{type(exc).__name__}: {exc}"
+        )
 
     # ---- 真实 Web API 导出路径（>=4.30）
     try:
