@@ -80,6 +80,8 @@ class SessionState:
     current_index: int = 0
     """1-based；0 表示尚未选择。"""
     current: SelectionItem | None = None
+    pending_action: dict[str, Any] | None = None
+    """多候选收藏写指令的待续操作；选择条目后自动执行（绑定候选列表/TTL）。"""
     updated_at: float = field(default_factory=time.monotonic)
 
 
@@ -139,6 +141,7 @@ class SelectionStore:
         state.keyword = keyword
         state.current_index = 0
         state.current = None
+        state.pending_action = None
         state.updated_at = time.monotonic()
         return state
 
@@ -165,8 +168,30 @@ class SelectionStore:
         assert state is not None
         state.current = item
         state.current_index = 0
+        state.pending_action = None
         state.updated_at = time.monotonic()
         return state
+
+    def get_pending(self, scope: str) -> dict[str, Any] | None:
+        """取当前会话待续的收藏写操作（深拷贝，避免调用方误改状态）。"""
+        state = self._state(scope)
+        pending = getattr(state, "pending_action", None) if state is not None else None
+        return dict(pending) if isinstance(pending, dict) else None
+
+    def set_pending(self, scope: str, action: dict[str, Any] | None) -> None:
+        """设置待续操作；随 SelectionStore 的 TTL 过期。"""
+        state = self._state(scope)
+        if state is None:
+            return
+        state.pending_action = dict(action) if isinstance(action, dict) else None
+
+    def clear_pending(self, scope: str) -> bool:
+        """清除待续操作；返回之前是否存在待续操作。"""
+        state = self._state(scope)
+        if state is None or state.pending_action is None:
+            return False
+        state.pending_action = None
+        return True
 
     def clear(self, scope: str) -> None:
         self._states.pop(scope, None)
@@ -183,6 +208,9 @@ class SelectionStore:
             "current_index": state.current_index,
             "items": [item.to_dict() for item in state.items],
             "current": state.current.to_dict() if state.current is not None else None,
+            "pending_action": dict(state.pending_action)
+            if isinstance(state.pending_action, dict)
+            else None,
         }
 
     def restore_state(self, scope: str, payload: Any) -> bool:
@@ -207,12 +235,15 @@ class SelectionStore:
         current = SelectionItem.from_dict(payload.get("current"))
         if current is None and 1 <= current_index <= len(items):
             current = items[current_index - 1]
+        raw_pending = payload.get("pending_action")
+        pending_action = dict(raw_pending) if isinstance(raw_pending, dict) else None
         state = SessionState(
             items=items,
             source=str(payload.get("source") or ""),
             keyword=str(payload.get("keyword") or ""),
             current_index=current_index,
             current=current,
+            pending_action=pending_action,
             updated_at=time.monotonic() - age,
         )
         self._states[scope] = state
@@ -235,6 +266,7 @@ def format_option_list(
     keyword: str,
     source: str,
     max_items: int = 10,
+    hint: str = "",
 ) -> str:
     """把候选列表渲染成给用户看的编号清单。"""
     if not items:
@@ -253,8 +285,11 @@ def format_option_list(
     if len(items) > len(shown):
         lines.append(f"... 还有 {len(items) - len(shown)} 条未显示")
     lines.append("")
-    lines.append("请回复  /acgn select <序号>  查看该条目的详细信息（例如 /acgn select 1）")
-    lines.append("也可以直接用 ID 查询，例如  /acgn subject 10380")
+    if hint:
+        lines.append(hint)
+    else:
+        lines.append("请回复  /acgn select <序号>  查看该条目的详细信息（例如 /acgn select 1）")
+        lines.append("也可以直接用 ID 查询，例如  /acgn subject 10380")
     return "\n".join(lines)
 
 

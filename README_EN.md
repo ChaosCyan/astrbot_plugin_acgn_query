@@ -5,7 +5,7 @@
 **An ACGN companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.7-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.8-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -80,7 +80,7 @@ Natural language examples (the model must support function calling): "Steins;Gat
 | Screenshot search | `/冻鳗 以图搜番` | Image in the same message or quoted; trace.moe free quota ≈100/24h per IP |
 | Quiz | `/冻鳗 猜番`, `/冻鳗 猜 A-D` or `/冻鳗 猜A-D`, `/冻鳗 猜 提示\|跳过\|结束` | Four cover options; per-session scoring |
 | Login & account | `/冻鳗 登录 <token>`, `/冻鳗 账号`, `/冻鳗 登出` | Login must be in a **private chat**; tokens are never shown |
-| Collection writes | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃`, `/冻鳗 评分`, `/冻鳗 短评`, `/冻鳗 进度` | Written straight to Bangumi; read-before-write keeps existing fields |
+| Collection writes | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃`, `/冻鳗 评分`, `/冻鳗 短评`, `/冻鳗 进度` | Written straight to Bangumi; with multiple matches, pick via `/选择 N` and the write continues automatically |
 | Shelf & profile | `/冻鳗 书架`, `/冻鳗 我的` (`统计`), `/冻鳗 同步` | Fresh remote fetch each time; `/我的` renders the profile card; `/同步` is pull-only |
 | Subscriptions | `/冻鳗 订阅`, `/冻鳗 订阅 开启 [HH:MM]`, `/冻鳗 订阅 HH:MM`, `/冻鳗 订阅 关闭`, `/冻鳗 订阅 时间 HH:MM`, `/冻鳗 今日新番` | Per-session; closing keeps the time; server-local time |
 | System | `/冻鳗 状态`, `/冻鳗 偏好`, `/冻鳗 重载`, `/冻鳗 指南` | `/重载` is admin-only; `/偏好` sets this session's output format |
@@ -122,6 +122,7 @@ Requires AstrBot **4.30+** plugin Web API/View; older hosts fall back to chat co
 - **Group privacy**: private Bangumi collections are hidden in group `/书架` and `/我的` output (with a count note); group `/账号` never shows the shelf count. Writes keep the entry's private flag.
 - Accounts and caches are isolated per platform + sender; tokens live only in plugin storage, are never logged or echoed, and are not visible to other users.
 - Per-user writes are serialized; a logout racing an in-flight refresh cannot resurrect the account; storage failures are reported instead of pretending success.
+- **Auto-continue after picking a candidate**: when a collection write (status / rating / progress, etc.) matches several entries, `/冻鳗 选择 N` shows the detail and then continues the original write automatically. It runs once; new searches or write commands clear stale intents. In group chats only the initiator's selection continues the write onto their own Bangumi account.
 
 More edge cases: **[docs/FAQ.md](docs/FAQ.md) (Chinese)**.
 
@@ -160,7 +161,7 @@ Full FAQ (accounts, collections, subscriptions, WebUI, cards, gateway, upgrade/m
 ## Development, tests & contributing
 
 - CI: `ruff` + Python 3.10/3.12 offline tests + market compliance + Dashboard E2E + real AstrBot 4.30.5 host.
-- v1.4.7 snapshot: **1219** offline checks; **168** Dashboard E2E checks; **71** real AstrBot 4.30.5 host checks; `ruff` clean.
+- v1.4.8 snapshot: **1238** offline checks; **168** Dashboard E2E checks; **71** real AstrBot 4.30.5 host checks; `ruff` clean.
 - Dev setup, test commands, architecture and the full directory tree: **[CONTRIBUTING.md](CONTRIBUTING.md)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Credits & data sources

@@ -5,7 +5,7 @@
 **AstrBot 的 ACGN 综合助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.7-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.8-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -80,7 +80,7 @@
 | 以图搜番 | `/冻鳗 以图搜番` | 同条消息附图，或引用含图消息；trace.moe 匿名配额约 100 次/24h/IP |
 | 猜番 | `/冻鳗 猜番`、`/冻鳗 猜 A-D` 或 `/冻鳗 猜A-D`、`/冻鳗 猜 提示\|跳过\|结束` | 封面四选一，每会话计分 |
 | 登录与账号 | `/冻鳗 登录 <token>`、`/冻鳗 账号`、`/冻鳗 登出` | 登录必须**私聊**；账号/登出不显示令牌 |
-| 收藏写入 | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃`、`/冻鳗 评分`、`/冻鳗 短评`、`/冻鳗 进度` | 直接写 Bangumi；写前读远端保留原字段 |
+| 收藏写入 | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃`、`/冻鳗 评分`、`/冻鳗 短评`、`/冻鳗 进度` | 直接写 Bangumi；多候选先 `/选择 N`，展示详情后自动继续写入 |
 | 书架与主页 | `/冻鳗 书架`、`/冻鳗 我的`（`统计`）、`/冻鳗 同步` | 每次实时拉取；`/我的` 生成个人主页图卡；`/同步` 仅单向刷新 |
 | 订阅与新番 | `/冻鳗 订阅`、`/冻鳗 订阅 开启 [HH:MM]`、`/冻鳗 订阅 HH:MM`、`/冻鳗 订阅 关闭`、`/冻鳗 订阅 时间 HH:MM`、`/冻鳗 今日新番` | 逐会话独立；关闭保留时间；时间用服务器本地时区 |
 | 系统 | `/冻鳗 状态`、`/冻鳗 偏好`、`/冻鳗 重载`、`/冻鳗 指南` | `/重载` 仅管理员；`/偏好` 设当前会话输出形式 |
@@ -123,6 +123,7 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 - **群聊隐私**：群聊中 `/书架`、`/我的` 自动隐藏 Bangumi 私密收藏并提示条数；`/账号` 在群聊不展示书架数量；写评分/进度时仍保留条目的私密标记。
 - 账号与缓存按「平台 + 发送者 ID」隔离；令牌只存插件 KV，不写日志、不回显；多用户互不可见。
 - 写操作按用户串行化；登出与在途刷新并发不会让账号「复活」；存储失败会明确报错，不假装登出成功。
+- **多候选自动续写**：`/冻鳗 想看 魂环` 等命中多个候选时，`/冻鳗 选择 N` 会先展示详情，再自动继续原收藏操作（想看/在看/看过/搁置/抛弃、评分、进度等）；只执行一次，新搜索/新写指令会清除旧意图。群聊中仅发起人选择时才续写其账号，避免把 A 的意图写到 B 的 Bangumi。
 
 更多边界（写入失败、令牌过期、换绑等）→ **[docs/FAQ.md](docs/FAQ.md)**。
 
@@ -161,7 +162,7 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 ## 开发、测试与贡献
 
 - CI：`ruff` + Python 3.10/3.12 离线测试 + 合规自检 + Dashboard E2E + 真实 AstrBot 4.30.5 宿主。
-- v1.4.7 快照：离线 **1219** 项；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **71** 项；`ruff` 检查通过。
+- v1.4.8 快照：离线 **1238** 项；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **71** 项；`ruff` 检查通过。
 - 开发环境、测试命令、架构与完整目录树 → **[CONTRIBUTING.md](CONTRIBUTING.md)**；历史设计审计 → [docs/OPTIMIZATION_AUDIT.md](docs/OPTIMIZATION_AUDIT.md)；版本记录 → [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与数据来源

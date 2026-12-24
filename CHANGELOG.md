@@ -2,6 +2,22 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.8] - 2026-12-24
+
+### 修复：多候选收藏写指令在选择后没有写入 Bangumi
+
+**用户反馈场景**：`/冻鳗 想看 魂环` 命中多个候选 → 输出候选卡 → `/冻鳗 选择 2` 只输出条目详情卡，Bangumi 账号收藏未改变。
+
+- **根因**：`_resolve_bangumi_target` 多候选时只保存候选并提示「再发送本指令」，`_impl_cmd_select` 只做 `selection.select` + 详情查询，没有保存/继续原收藏写操作；用户自然认为选择即完成。
+- **修复**：`SessionState` 增加 `pending_action`（随候选 `export_state` / `restore_state` 持久化，共享 SelectionStore 的 TTL 与 512 会话上限）；`/想看/在看/看过/搁置/抛弃`、`/评分`、`/进度` 多候选时挂起待续操作（action/值/中文 label/candidate_ids/owner/created_at）；`/选择 N` 先发送详情（卡片 note 标注「将自动继续『想看』」），再调用 `_continue_pending_collection_action` 执行原写入并回执（评分/进度沿用原校验；写入仍走 per-user lock、远端为准、保留原字段与 private；失败当次报错，不写假数据）。
+- **只执行一次 & 不误写**：`/选择` 取出即消费并清除，重复 `/选择` 不再写入；待续操作绑定候选 ID 集合，换候选列表不匹配不执行；**绑定发起人**——群聊中 A 发 `/想看`、B `/选择` 只展示详情，不会把 A 的意图写到 B 的 Bangumi 账号；新搜索（任何 `_send_search_result`）、新写指令、直接 ID/当前选择、`/条目` 等其他详情目标解析都会清除旧意图；待续操作随候选 TTL 过期；普通搜索/对比/推荐仍只出详情，不挂起写操作。
+- **提示与帮助**：候选卡/文本 hint 改为「回复 /冻鳗 选择 <序号> 后自动继续『想看』」，自动续写回执标注「已自动继续选择前的操作」；`texts.py` 中英文 `/指南` 同步；README/COMMANDS/FAQ 增加说明与排错。
+- **回归测试**（v14 新增 19 项）：截图同款 `/想看 魂环` → `/选择 2`；待续状态导出/恢复；评分与进度续写；重复选择不重复写；新搜索/直接 ID 清除旧意图；进度超集数校验；群聊他人选择不写其账号。
+
+### 验证
+
+- 离线测试 **1238 项**（v14 **327**、core 83、cards 158、routing 75、selection 42、tools 76、smoke 204、console 155、storage 40、compliance 78）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **71** 项；严格合规 78 项；ruff 通过。
+
 ## [1.4.7] - 2026-12-24
 
 > 全量自检与工程化修复（不新增功能）。围绕 AstrBot 4.30.5 运行机制、真实 Bangumi v0 数据形态、并发/失败语义、WebUI（iframe 沙箱）交互与文档做一轮审计；详细行为见 `docs/COMMANDS.md` / `CONFIGURATION.md` / `WEBUI.md` / `FAQ.md`。

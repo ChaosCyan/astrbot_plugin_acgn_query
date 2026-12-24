@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
@@ -30,6 +31,7 @@ from .core.selection import (
     SessionState,
     format_option_list,
 )
+from .core.shelf import user_key_from_event
 from .core.utils import clamp, parse_ascii_int, to_text
 from .texts import HELP_TEXT, HELP_TEXT_EN
 
@@ -211,6 +213,7 @@ class CommandsMixin:
         source: str,
         raw_subjects: list[dict] | None = None,
         cover_titles: list[str] | None = None,
+        hint: str = "",
     ):
         """输出搜索结果：命中 1 条直接给详情，多条则列出编号清单。
 
@@ -219,8 +222,12 @@ class CommandsMixin:
         """
         option_limit = int(self._summary.get("option_limit", 10))
         cover_limit = int(self._summary.get("cover_limit", 4))
+        scope = self._scope(event)
+        had_pending = self.selection.clear_pending(scope)
 
         if not items:
+            if had_pending:
+                await self._persist_selection(scope)
             yield event.plain_result(
                 f"没有找到与「{keyword}」相关的条目。\n"
                 "可以换个关键词，或先用更短的名称搜索（例如只写作品名的一部分）。"
@@ -229,14 +236,14 @@ class CommandsMixin:
 
         # 唯一命中：直接进入详情
         if len(items) == 1 and items[0].kind == KIND_BANGUMI_SUBJECT and items[0].id:
-            self.selection.set_current(self._scope(event), items[0])
-            await self._persist_selection(self._scope(event))
+            self.selection.set_current(scope, items[0])
+            await self._persist_selection(scope)
             async for result in self._send_subject_detail(event, int(items[0].id)):
                 yield result
             return
 
-        self.selection.remember(self._scope(event), items, source=source, keyword=keyword)
-        await self._persist_selection(self._scope(event))
+        self.selection.remember(scope, items, source=source, keyword=keyword)
+        await self._persist_selection(scope)
 
         # 候选卡：带缩略图的编号清单（只展示关键信息：标题 + 类型/日期/评分）
         covers: dict[int, str] = {}
@@ -266,9 +273,11 @@ class CommandsMixin:
             source=source,
             covers=covers,
             max_items=option_limit,
-            hint="回复 /冻鳗 选择 <序号> 查看详情，例如 /冻鳗 选择 1",
+            hint=hint or "回复 /冻鳗 选择 <序号> 查看详情，例如 /冻鳗 选择 1",
         )
-        fallback = format_option_list(items, keyword=keyword, source=source, max_items=option_limit)
+        fallback = format_option_list(
+            items, keyword=keyword, source=source, max_items=option_limit, hint=hint
+        )
         async for result in self._send_card(event, "options", card, fallback):
             yield result
 
@@ -318,6 +327,8 @@ class CommandsMixin:
             raise RuntimeError("Bangumi 查询已在插件配置中关闭")
 
         arg = to_text(arg).strip()
+        if self.selection.clear_pending(self._scope(event)):
+            await self._persist_selection(self._scope(event))
         if not arg:
             current, hint = self._current_or_hint(event)
             if current is None:
@@ -540,25 +551,57 @@ class CommandsMixin:
                 yield result
             return
 
-        item = self.selection.select(self._scope(event), number)
+        scope = self._scope(event)
+        item = self.selection.select(scope, number)
         if item is None:
             yield event.plain_result(
                 f"序号超出范围：可选 1 ~ {len(state.items)}。可用 /冻鳗 列表 重新查看清单。"
             )
             return
-        await self._persist_selection(self._scope(event))
+        pending_action = self._take_pending_collection_action(
+            scope, item, user_key_from_event(event)
+        )
+        await self._persist_selection(scope)
 
         if item.kind == KIND_MOEGIRL_PAGE:
             async for result in self._send_moegirl_page(event, item.title):
                 yield result
             return
         if item.id:
-            async for result in self._send_subject_detail(
-                event, int(item.id), hint=f"已选择 {number}. {item.title}"
-            ):
+            detail_hint = f"已选择 {number}. {item.title}"
+            pending_label = (
+                to_text(pending_action.get("label")).strip()
+                if isinstance(pending_action, dict)
+                else ""
+            )
+            if pending_label:
+                detail_hint += f" · 将自动继续「{pending_label}」"
+            async for result in self._send_subject_detail(event, int(item.id), hint=detail_hint):
                 yield result
+            if pending_action is not None:
+                async for result in self._continue_pending_collection_action(event, pending_action):
+                    yield result
             return
         yield event.plain_result(f"该条目没有可用 ID，无法查询详情：{item.title}")
+
+    def _take_pending_collection_action(
+        self, scope: str, item: Any, user_key: str
+    ) -> dict[str, Any] | None:
+        """取出并消费候选对应的待续收藏操作（仅选中项属于该列表且操作人一致）。"""
+        pending = self.selection.get_pending(scope)
+        self.selection.clear_pending(scope)
+        if not isinstance(pending, dict) or item is None or not getattr(item, "id", None):
+            return None
+        if pending.get("kind") != "collection":
+            return None
+        candidate_ids = {str(value) for value in (pending.get("candidate_ids") or [])}
+        if str(item.id) not in candidate_ids:
+            return None
+        owner = to_text(pending.get("owner")).strip()
+        if owner and owner != user_key:
+            # 群聊候选共享：别人的「想看/评分」意图不能自动写到当前选择者的账号
+            return None
+        return pending
 
     async def _impl_cmd_list(self, event: AstrMessageEvent):
         """重新显示上一次的候选清单"""

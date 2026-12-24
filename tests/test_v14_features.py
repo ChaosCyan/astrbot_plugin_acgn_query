@@ -2178,6 +2178,228 @@ def test_webapi_lifecycle_guard() -> None:
     )
 
 
+def test_collection_continue_after_select() -> None:
+    print("\n[2k] 多候选收藏写指令：/选择 后自动继续 想看/评分/进度，且不误写/不重复")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    selection_mod = importlib.import_module(f"{PACKAGE}.core.selection")
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+
+    class MultiBgm(FakeBgm):
+        async def search(self, keyword, **kwargs):
+            self.search_calls.append(keyword)
+            return [
+                copy.deepcopy(self._brief(50001)),
+                copy.deepcopy(self._brief(60001)),
+                copy.deepcopy(self._brief(60002)),
+            ]
+
+    bgm = MultiBgm()
+    plugin.bangumi = bgm
+    run(
+        plugin.userdata.save_account(
+            "aiocqhttp:u1",
+            {
+                "access_token": "valid-token",
+                "username": "tester",
+                "nickname": "测试员",
+                "user_id": 200,
+            },
+        )
+    )
+    key = "aiocqhttp:u1"
+
+    async def _no_render(*args, **kwargs):
+        return None
+
+    async def _no_uri(*args, **kwargs):
+        return ""
+
+    plugin.renderer.render = _no_render
+    plugin.renderer.image_uri = _no_uri
+
+    # 1) 截图场景：/想看 魂环 多候选 → /选择 2 自动继续写入
+    ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_want(ev, "魂环")))
+    ev_text = "\n".join(ev.outputs)
+    check(
+        "多候选 /想看 不直接写远端，并提示选择后自动继续",
+        not bgm.post_calls and "匹配到 3 个条目" in ev_text and "自动继续「想看」" in ev_text,
+        ev_text[:320],
+    )
+    scope = plugin._scope(ev)
+    pending = plugin.selection.get_pending(scope)
+    check(
+        "待续操作已保存并绑定候选 ID（kind=collection/action=status）",
+        isinstance(pending, dict)
+        and pending.get("action") == "status"
+        and pending.get("status") == 1
+        and set(pending.get("candidate_ids") or []) == {"50001", "60001", "60002"},
+        str(pending),
+    )
+    # 待续操作随当前候选状态持久化（重载/重启后可继续）
+    payload = json.loads(json.dumps(plugin.selection.export_state(scope), ensure_ascii=False))
+    restarted = selection_mod.SelectionStore(ttl=900)
+    check(
+        "待续操作随候选状态导出/恢复",
+        restarted.restore_state(scope, payload) is True
+        and (restarted.get_pending(scope) or {}).get("action") == "status",
+        str(payload.get("pending_action")),
+    )
+
+    sel_ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_select(sel_ev, "2")))
+    sel_text = "\n".join(sel_ev.outputs)
+    check(
+        "/选择 2 先展示详情，再自动继续上一条想看",
+        "已选择 2. 作品甲" in sel_text
+        and "将自动继续「想看」" in sel_text
+        and "标记为「想看」" in sel_text
+        and "已自动继续选择前的操作" in sel_text,
+        sel_text[:360],
+    )
+    check(
+        "自动继续写入选中条目（不是第一个候选）：Bangumi 收到 60001 type=1",
+        bgm.collections.get(60001, {}).get("type") == 1
+        and any(call[0] == 60001 and call[1].get("type") == 1 for call in bgm.post_calls)
+        and not any(call[0] == 50001 for call in bgm.post_calls),
+        str(bgm.post_calls[-2:]),
+    )
+    check(
+        "自动继续同步本地缓存并消费 pending",
+        run(plugin.userdata.get_shelf(key))["items"].get("60001", {}).get("status") == 1
+        and plugin.selection.get_pending(scope) is None,
+    )
+    posts_after_once = len(bgm.post_calls)
+    again_ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_select(again_ev, "2")))
+    check(
+        "再次 /选择 2 只查看详情，不重复写 Bangumi",
+        len(bgm.post_calls) == posts_after_once
+        and "已自动继续选择前的操作" not in "\n".join(again_ev.outputs),
+        "\n".join(again_ev.outputs)[:220],
+    )
+
+    # 2) /评分 多候选 → 选择 1 自动写入评分（保留已有状态 3）
+    ev_rate = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_rate(ev_rate, "魂环 8")))
+    check(
+        "多候选 /评分 挂起 rate=8",
+        (plugin.selection.get_pending(scope) or {}).get("action") == "rate"
+        and (plugin.selection.get_pending(scope) or {}).get("rate") == 8,
+        str(plugin.selection.get_pending(scope)),
+    )
+    sel_rate = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_select(sel_rate, "1")))
+    rate_text = "\n".join(sel_rate.outputs)
+    check(
+        "选择后自动继续评分：写入 8/10 并保留原状态",
+        "8/10" in rate_text
+        and "已自动继续选择前的操作" in rate_text
+        and bgm.collections.get(50001, {}).get("rate") == 8
+        and bgm.collections.get(50001, {}).get("type") == 3
+        and plugin.selection.get_pending(scope) is None,
+        f"{rate_text[:220]} | {bgm.collections.get(50001)}",
+    )
+
+    # 3) /进度 多候选 → 选择 1 自动写入 2 集并推章节
+    ev_prog = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_progress(ev_prog, "魂环 2")))
+    check(
+        "多候选 /进度 挂起 progress=2",
+        (plugin.selection.get_pending(scope) or {}).get("action") == "progress"
+        and (plugin.selection.get_pending(scope) or {}).get("progress") == 2,
+        str(plugin.selection.get_pending(scope)),
+    )
+    sel_prog = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_select(sel_prog, "1")))
+    prog_text = "\n".join(sel_prog.outputs)
+    check(
+        "选择后自动继续进度：更新为 2/3 集并写章节",
+        "2/3 集" in prog_text
+        and "已自动继续选择前的操作" in prog_text
+        and run(plugin.userdata.get_shelf(key))["items"].get("50001", {}).get("ep_status") == 2
+        and any(call[0] == 50001 for call in bgm.patch_calls),
+        prog_text[:260],
+    )
+
+    # 4) 新搜索会清除旧 pending：/想看 多候选 → /番组 多候选 → /选择 2 不再写「想看」
+    ev_old = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_want(ev_old, "魂环")))
+    check("旧待续操作已挂起", plugin.selection.get_pending(scope) is not None)
+    ev_search = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_bgm_search(ev_search, "魂环")))
+    check(
+        "新的 /番组 候选会清除旧待续操作",
+        plugin.selection.get_pending(scope) is None,
+        str(plugin.selection.get_pending(scope)),
+    )
+    posts_before_select = len(bgm.post_calls)
+    sel_after_search = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_select(sel_after_search, "2")))
+    check(
+        "新搜索后的 /选择 不执行旧操作",
+        len(bgm.post_calls) == posts_before_select
+        and "已自动继续选择前的操作" not in "\n".join(sel_after_search.outputs),
+        "\n".join(sel_after_search.outputs)[:220],
+    )
+
+    # 5) 显式 ID 写指令会清除旧 pending，避免后续选择误触发
+    ev_pending2 = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_want(ev_pending2, "魂环")))
+    check("显式 ID 前挂起旧操作", plugin.selection.get_pending(scope) is not None)
+    ev_direct = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_want(ev_direct, "60002")))
+    check(
+        "数值 ID 直接写入并清除待续操作",
+        plugin.selection.get_pending(scope) is None
+        and bgm.collections.get(60002, {}).get("type") == 1,
+        str(plugin.selection.get_pending(scope)),
+    )
+    # 进度超过总集数时，选择后给出可读错误而不是写入
+    ev_prog_bad = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_progress(ev_prog_bad, "魂环 99")))
+    sel_prog_bad = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_select(sel_prog_bad, "2")))
+    check(
+        "选择后继续进度仍校验总集数（99 > 12）且不写入",
+        "超过了条目总集数" in "\n".join(sel_prog_bad.outputs)
+        and run(plugin.userdata.get_shelf(key))["items"].get("60001", {}).get("ep_status", 0) != 99,
+        "\n".join(sel_prog_bad.outputs)[:220],
+    )
+
+    # 6) 群聊候选是共享的，但待续操作绑定发起人：B 选择不会把 A 的「想看」写到 B 的账号
+    run(
+        plugin.userdata.save_account(
+            "aiocqhttp:u2",
+            {
+                "access_token": "valid-token",
+                "username": "tester2",
+                "nickname": "测试员2",
+                "user_id": 201,
+            },
+        )
+    )
+    group_ev = VEvent(private=False, sender="u1", group="g1")
+    run(_collect(plugin.cmd_want(group_ev, "魂环")))
+    group_scope = plugin._scope(group_ev)
+    group_pending = plugin.selection.get_pending(group_scope)
+    check(
+        "群聊候选待续操作记录发起人",
+        (group_pending or {}).get("owner") == "aiocqhttp:u1",
+        str(group_pending),
+    )
+    posts_before_other = len(bgm.post_calls)
+    other_ev = VEvent(private=False, sender="u2", group="g1")
+    run(_collect(plugin.cmd_select(other_ev, "2")))
+    check(
+        "群聊中他人 /选择 只查看详情，不自动写其 Bangumi 账号",
+        len(bgm.post_calls) == posts_before_other
+        and "已自动继续选择前的操作" not in "\n".join(other_ev.outputs)
+        and plugin.selection.get_pending(group_scope) is None,
+        "\n".join(other_ev.outputs)[:260],
+    )
+
+
 def test_profile_unit() -> None:
     print("\n[2b] Bangumi 个人主页：统计（高分 12 / 最近 10 / 上限 3000）+ 文本 + 卡片数据")
     profile_mod = importlib.import_module(f"{PACKAGE}.core.profile")
@@ -3212,6 +3434,7 @@ def main() -> int:
     test_subscription_scope_unification()
     test_storage_failure_semantics()
     test_digest_content_failure_and_close_race()
+    test_collection_continue_after_select()
     test_webapi_lifecycle_guard()
     test_profile_unit()
     test_commands()

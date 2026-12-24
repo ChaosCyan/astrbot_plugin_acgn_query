@@ -56,9 +56,10 @@ Bangumi 个人账号 / 收藏（远端为准；指令直接管理 Bangumi，每�
 /冻鳗 账号 / 登出            查看登录状态 / 退出登录
 /冻鳗 想看|在看|看过|搁置|抛弃 [ID|名称]   直接在 Bangumi 上设置收藏状态（不带参数用当前选择）
 /冻鳗 评分 [ID|名称] <0-10>  直接写入 Bangumi 评分（保留原短评/状态）
-/冻鳗 短评 <文本>            直接写入 Bangumi 短评（或 /冻鳗 短评 <ID> <文本>）
-/冻鳗 进度 [ID|名称] <集数>  直接写入 Bangumi 进度（动画/三次元按集，书籍按话）
-/冻鳗 书架 [状态]            先从 Bangumi 实时拉取，再查看书架（想看/在看/看过/搁置/抛弃）
+  /冻鳗 短评 <文本>            直接写入 Bangumi 短评（或 /冻鳗 短评 <ID> <文本>）
+  /冻鳗 进度 [ID|名称] <集数>  直接写入 Bangumi 进度（动画/三次元按集，书籍按话）
+  多候选写指令（想看/在看/评分/进度等）：发 /冻鳗 选择 <序号> 会先展示详情并自动继续写入 Bangumi
+  /冻鳗 书架 [状态]            先从 Bangumi 实时拉取，再查看书架（想看/在看/看过/搁置/抛弃）
 /冻鳗 我的 / 统计            实时拉取个人资料 + 收藏统计，生成精美 Bangumi 个人主页图卡
 /冻鳗 同步（别名 刷新）      强制重新从 Bangumi 拉取收藏缓存（单向刷新，已取消双向同步）
 /冻鳗 订阅 开启|关闭|HH:MM   本会话每日日漫推送（逐会话独立开关与时间）
@@ -133,8 +134,9 @@ Moegirlpedia (narrative content)
 /acgn 想看|在看|看过|搁置|抛弃 [ID|name]   Set collection status directly on Bangumi (current selection if omitted)
 /acgn rate [ID|name] <0-10>  Write a rating directly to Bangumi (keeps comment/status)
 /acgn comment <text>         Write a short comment to Bangumi (or /acgn comment <ID> <text>)
-/acgn progress [ID|name] <N> Write progress directly to Bangumi (episodes for anime/live-action; books use ep_status)
-/acgn shelf [status]         Fetch fresh from Bangumi, then view your shelf
+  /acgn progress [ID|name] <N> Write progress directly to Bangumi (episodes for anime/live-action; books use ep_status)
+  Multi-match writes (status/rate/progress): /acgn 选择 <N> shows the detail and continues the write automatically
+  /acgn shelf [status]         Fetch fresh from Bangumi, then view your shelf
 /acgn stats / 我的             Live profile + collection stats rendered as a Bangumi profile card
 /acgn sync (alias 刷新)      Force-refresh the shelf cache from Bangumi (one-way; two-way sync removed)
 /acgn subscribe 开启|关闭|HH:MM  Per-session daily Japanese-anime push (own on/off & time)

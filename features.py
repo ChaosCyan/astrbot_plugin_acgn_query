@@ -116,7 +116,11 @@ class FeatureCommandsMixin:
             pass
 
     async def _resolve_bangumi_target(
-        self, event: AstrMessageEvent, raw: str
+        self,
+        event: AstrMessageEvent,
+        raw: str,
+        *,
+        pending_action: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any] | None, list[Any], str]:
         """把「ID / 名称 / 当前选中」解析为 Bangumi 条目 brief。
 
@@ -126,6 +130,10 @@ class FeatureCommandsMixin:
         if self.bangumi is None:
             return None, [], "Bangumi 查询已在插件配置中关闭。"
         raw = to_text(raw).strip()
+        scope = self._scope(event)
+        # 新一轮目标解析会替换旧候选意图；仅本次多候选且传入 pending_action 时才重新挂起
+        if self.selection.clear_pending(scope):
+            await self._persist_selection(scope)
         try:
             if not raw:
                 current, hint = self._current_or_hint(event)
@@ -144,6 +152,16 @@ class FeatureCommandsMixin:
                     return None, [], f"Bangumi 上没有找到「{raw}」，可以换个关键词或直接使用 ID。"
                 if len(matches) > 1:
                     items = [self._bangumi_item(item) for item in matches]
+                    action_label = (
+                        to_text(pending_action.get("label")).strip() if pending_action else ""
+                    )
+                    candidate_hint = ""
+                    if pending_action:
+                        candidate_hint = (
+                            f"回复 /冻鳗 选择 <序号> 后自动继续「{action_label}」"
+                            if action_label
+                            else "回复 /冻鳗 选择 <序号> 后自动继续本次操作"
+                        )
                     pending = [
                         result
                         async for result in self._send_search_result(
@@ -152,12 +170,29 @@ class FeatureCommandsMixin:
                             keyword=raw,
                             source="Bangumi",
                             raw_subjects=matches,
+                            hint=candidate_hint,
                         )
                     ]
+                    if pending_action:
+                        action = dict(pending_action)
+                        action["kind"] = "collection"
+                        action["candidate_ids"] = [str(item.id) for item in items]
+                        action["owner"] = user_key_from_event(event)
+                        action["created_at"] = int(time.time())
+                        self.selection.set_pending(scope, action)
+                        await self._persist_selection(scope)
+                        action_text = f"「{action_label}」" if action_label else "本次"
+                        return (
+                            None,
+                            pending,
+                            f"已列出候选：请发送 /冻鳗 选择 <序号>，选择后会自动继续{action_text}操作"
+                            "（也可直接使用条目 ID）。",
+                        )
                     return (
                         None,
                         pending,
-                        "已列出候选：请用 /冻鳗 选择 <序号> 选中后再发送本指令，或直接使用条目 ID。",
+                        "已列出候选：请用 /冻鳗 选择 <序号> 选中后查看详情，"
+                        "再发送本指令（或直接使用条目 ID）。",
                     )
                 subject_id = int(matches[0]["id"])
             subject = await self.bangumi.get_subject(subject_id)
@@ -987,6 +1022,103 @@ class FeatureCommandsMixin:
         lines.append("已取消双向同步：本地不再保留待推送修改，所有指令修改都直接写入 Bangumi。")
         yield event.plain_result("\n".join(lines))
 
+    async def _continue_pending_collection_action(
+        self, event: AstrMessageEvent, action: dict[str, Any]
+    ):
+        """``/选择 N`` 后自动继续上一条多候选收藏写操作（想看/评分/短评/进度）。"""
+        if self.bangumi is None:
+            yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
+            return
+        user_key, account, _shelf = await self._shelf_context(event)
+        if not account:
+            yield event.plain_result(self._need_login_text())
+            return
+        subject, _pending, error = await self._resolve_bangumi_target(event, "")
+        if subject is None:
+            if error:
+                yield event.plain_result(error)
+            return
+        kind = to_text(action.get("action"))
+        try:
+            if kind == "status":
+                status = parse_ascii_int(action.get("status"))
+                if status not in STATUS_NAMES:
+                    yield event.plain_result("待继续的收藏状态无效，请重新发送 /冻鳗 想看 等指令。")
+                    return
+                label = STATUS_NAMES[status]
+                entry = await self._update_remote_entry(user_key, account, subject, status=status)
+                note = (
+                    f"📚 已将《{entry.get('title')}》标记为「{label}」并写入 Bangumi"
+                    "（已自动继续选择前的操作）。"
+                )
+            elif kind == "rate":
+                rate = parse_ascii_int(action.get("rate"))
+                if rate is None or not (0 <= rate <= 10):
+                    yield event.plain_result("待继续的评分无效，请重新发送 /冻鳗 评分 指令。")
+                    return
+                entry = await self._update_remote_entry(
+                    user_key, account, subject, rate=rate, default_status=2
+                )
+                suffix = "（已自动继续选择前的操作）。"
+                note = (
+                    f"已清除《{entry.get('title')}》的评分并写入 Bangumi{suffix}"
+                    if rate == 0
+                    else f"⭐ 已为《{entry.get('title')}》评分：{rate}/10 并写入 Bangumi{suffix}"
+                )
+            elif kind == "comment":
+                comment = to_text(action.get("comment"))[:500]
+                if not comment:
+                    yield event.plain_result("待继续的短评内容为空，请重新发送 /冻鳗 短评 指令。")
+                    return
+                entry = await self._update_remote_entry(
+                    user_key, account, subject, comment=comment, default_status=2
+                )
+                note = (
+                    f"📝 已为《{entry.get('title')}》保存短评（{len(comment)} 字）并写入 Bangumi"
+                    "（已自动继续选择前的操作）。"
+                )
+            elif kind == "progress":
+                progress = parse_ascii_int(action.get("progress"))
+                if progress is None or progress < 0:
+                    yield event.plain_result("待继续的进度无效，请重新发送 /冻鳗 进度 指令。")
+                    return
+                base = entry_from_subject(subject)
+                subject_type = int(base.get("subject_type") or 0)
+                if subject_type not in (1, 2, 5):
+                    yield event.plain_result(
+                        "进度同步目前仅支持动画 / 三次元（按集数）与书籍（按话数）；"
+                        "游戏/音乐暂不支持进度。"
+                    )
+                    return
+                eps_total = int(base.get("eps") or 0)
+                if eps_total and progress > eps_total:
+                    yield event.plain_result(f"进度 {progress} 超过了条目总集数 {eps_total}。")
+                    return
+                entry = await self._update_remote_entry(
+                    user_key,
+                    account,
+                    subject,
+                    ep_status=progress,
+                    default_status=3,
+                    auto_doing=True,
+                    push_episodes=subject_type in (2, 5),
+                )
+                total_text = f"/{eps_total}" if eps_total else ""
+                note = (
+                    f"📺 已将《{entry.get('title')}》的进度更新为 {progress}{total_text} 集"
+                    "并写入 Bangumi（已自动继续选择前的操作）。"
+                )
+            else:
+                logger.debug(f"{LOG_PREFIX} 忽略未知的待续收藏操作: {kind}")
+                return
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 收藏写入（选择后自动继续）", exc)
+            yield event.plain_result(
+                self._remote_error_text("自动继续上一条 Bangumi 收藏操作", exc)
+            )
+            return
+        yield event.plain_result(note)
+
     # ================================================================ 书架（远端为准）
     async def _impl_cmd_shelf_status(
         self,
@@ -1005,7 +1137,15 @@ class FeatureCommandsMixin:
             yield event.plain_result(self._need_login_text())
             return
         raw = "" if args is GreedyStr else to_text(args).strip()
-        subject, pending, error = await self._resolve_bangumi_target(event, raw)
+        subject, pending, error = await self._resolve_bangumi_target(
+            event,
+            raw,
+            pending_action={
+                "action": "status",
+                "status": status,
+                "label": STATUS_NAMES.get(status, "想看"),
+            },
+        )
         for result in pending:
             yield result
         if subject is None:
@@ -1044,7 +1184,11 @@ class FeatureCommandsMixin:
         if not account:
             yield event.plain_result(self._need_login_text())
             return
-        subject, pending, error = await self._resolve_bangumi_target(event, raw_subject)
+        subject, pending, error = await self._resolve_bangumi_target(
+            event,
+            raw_subject,
+            pending_action={"action": "rate", "rate": rate, "label": "评分"},
+        )
         for result in pending:
             yield result
         if subject is None:
@@ -1089,7 +1233,11 @@ class FeatureCommandsMixin:
         if not account:
             yield event.plain_result(self._need_login_text())
             return
-        subject, pending, error = await self._resolve_bangumi_target(event, raw_subject)
+        subject, pending, error = await self._resolve_bangumi_target(
+            event,
+            raw_subject,
+            pending_action={"action": "comment", "comment": comment, "label": "短评"},
+        )
         for result in pending:
             yield result
         if subject is None:
@@ -1126,7 +1274,11 @@ class FeatureCommandsMixin:
         if not account:
             yield event.plain_result(self._need_login_text())
             return
-        subject, pending, error = await self._resolve_bangumi_target(event, raw_subject)
+        subject, pending, error = await self._resolve_bangumi_target(
+            event,
+            raw_subject,
+            pending_action={"action": "progress", "progress": progress, "label": "进度"},
+        )
         for result in pending:
             yield result
         if subject is None:
