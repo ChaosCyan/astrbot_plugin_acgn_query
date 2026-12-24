@@ -110,12 +110,13 @@ def main() -> int:
         "cmd_progress",
         "cmd_shelf",
         "cmd_stats",
+        "cmd_profile",
         "cmd_subscribe",
         "cmd_today",
         "cmd_quiz",
     }
     missing = expected_cmds - set(by_name)
-    check("45 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
+    check("46 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
     check("指令组 handler 注册", "acgn" in by_name, str(sorted(by_name)))
     check(
         "指令 handler 均为异步生成器",
@@ -166,6 +167,7 @@ def main() -> int:
         "进度",
         "书架",
         "统计",
+        "我的",
         "订阅",
         "今日新番",
         "猜番",

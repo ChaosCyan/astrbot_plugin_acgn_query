@@ -2,8 +2,8 @@
 
 覆盖：
 - AniList 客户端（假 HttpClient）、trace.moe 结果归一化与成人过滤；
-- 个人书架数据模型 / Bangumi 双向同步（假 BangumiClient）；
-- 登录（私聊保护）、多用户隔离、想看/评分/短评/进度/书架/统计/同步 指令；
+  - 个人收藏模型（远端为准：fetch_remote_shelf / update_remote_collection，假 BangumiClient）+ 个人主页统计；
+  - 登录（私聊保护）、多用户隔离、想看/评分/短评/进度/书架/我的/统计/同步 指令；
 - 对比 / 本季 / 推荐 / 随机 / 以图搜番 / 订阅与日报 / 猜番；
 - Provider 注册表、配置 schema/i18n 新分组、quiz 模板渲染。
 """
@@ -281,7 +281,16 @@ class FakeBgm:
     async def get_me(self, access_token):
         if access_token != "valid-token":
             raise HttpError("HTTP 401", status=401)
-        return {"id": 200, "username": "tester", "nickname": "测试员"}
+        return {
+            "id": 200,
+            "username": "tester",
+            "nickname": "测试员",
+            "avatar": "https://example.invalid/avatar-m.jpg",
+            "avatar_large": "https://example.invalid/avatar-l.jpg",
+            "sign": "看番，然后写代码。",
+            "reg_time": "2020-01-02T03:04:05+08:00",
+            "user_group": 1,
+        }
 
     async def fetch_all_user_collections(
         self, username, access_token, *, max_items=500, page_size=50
@@ -289,6 +298,12 @@ class FakeBgm:
         if access_token != "valid-token":
             raise HttpError("HTTP 401", status=401)
         return [copy.deepcopy(item) for item in self.collections.values()]
+
+    async def get_user_collection(self, username, subject_id, access_token):
+        if access_token != "valid-token":
+            raise HttpError("HTTP 401", status=401)
+        raw = self.collections.get(int(subject_id))
+        return copy.deepcopy(raw) if raw is not None else None
 
     async def post_user_collection(self, subject_id, payload, access_token):
         if self.fail_writes:
@@ -888,7 +903,7 @@ def test_anilist_unit() -> None:
 
 
 def test_shelf_unit() -> None:
-    print("\n[2] 个人书架数据模型与双向同步")
+    print("\n[2] 个人收藏：远端为准（remote-first）/ 直写 Bangumi / 统计")
     shelf_mod = importlib.import_module(f"{PACKAGE}.core.shelf")
     check("状态别名", shelf_mod.parse_status("在看") == 3 and shelf_mod.parse_status("wish") == 1)
     check("非法状态", shelf_mod.parse_status("xx") is None)
@@ -904,11 +919,11 @@ def test_shelf_unit() -> None:
         "image": "https://example.invalid/12345.jpg",
         "url": "https://bgm.tv/subject/12345",
     }
-    entry = shelf_mod.entry_from_subject(subject, status=1, dirty=True)
+    entry = shelf_mod.entry_from_subject(subject, status=1)
     check("entry 标题中文优先", entry["title"] == "命运石之门")
     check("entry 类型为 int", entry["subject_type"] == 2)
     check("entry 评分从 rating 解析", entry["score"] == 8.8)
-    check("entry dirty 标记", entry["dirty"] is True)
+    check("已取消本地 dirty 字段", "dirty" not in entry and "progress_dirty" not in entry)
     payload = shelf_mod.collection_payload(entry)
     check("收藏 payload", payload["type"] == 1 and payload["rate"] == 0 and payload["tags"] == [])
     check("动画 payload 不带 ep_status", "ep_status" not in payload)
@@ -948,107 +963,354 @@ def test_shelf_unit() -> None:
         "远端收藏归一化",
         normalized["title"] == "追番动画"
         and normalized["status"] == 3
-        and normalized["dirty"] is False,
+        and "dirty" not in normalized,
     )
     check("远端 tags 保留", normalized["tags"] == ["科幻", "神作"])
 
-    # 双向同步：远端新增/更新、本地 dirty 推送、远端删除、本地进度推送
     bgm = FakeBgm()
     account = {"username": "tester", "access_token": "valid-token"}
-    shelf = {"version": 1, "items": {}}
-    # 本地新增 dirty（想看）+ 另一条本地 dirty（在看）
-    local_new = shelf_mod.entry_from_subject(subject, status=1)
-    shelf["items"][str(local_new["subject_id"])] = local_new
-    second = shelf_mod.entry_from_subject(
-        {
-            **subject,
-            "id": 50001,
-            "name_cn": "追番动画",
-            "name": "Following Anime",
-            "date": "2020-01-01",
-            "image": "https://example.invalid/50001.jpg",
-        },
-        status=3,
-        ep_status=2,
-        progress_dirty=True,
-    )
-    shelf["items"][str(second["subject_id"])] = second
-    # 在 sync 前给第二条设置进度并触发剧集推送
-    outcome = run(shelf_mod.sync_shelf(bgm, account, shelf))
-    check("同步推送本地 dirty", outcome["pushed"] == 2 and outcome["errors"] == [], str(outcome))
-    check("推送后 dirty 清零", all(not e["dirty"] for e in shelf["items"].values()))
+
+    # 1) 每次读取：全新拉取远端，不使用传入旧本地数据
+    shelf, meta = run(shelf_mod.fetch_remote_shelf(bgm, account))
     check(
-        "远端同名 dirty 条目记为冲突并本地优先",
-        outcome["pulled"] == 0 and outcome["conflicts"] == 1 and outcome["remote_total"] == 1,
-        str(outcome),
+        "fetch_remote_shelf 拉取远端",
+        len(shelf["items"]) == 1 and "50001" in shelf["items"],
+        str(meta),
+    )
+    check("fetch_remote_shelf 元信息", meta["remote_total"] == 1 and meta["truncated"] is False)
+    stale = {"version": 1, "items": {"99999": {"subject_id": 99999, "title": "旧缓存幽灵"}}}
+    fresh, _meta = run(shelf_mod.fetch_remote_shelf(bgm, account))
+    check(
+        "全新快照不继承旧缓存",
+        "99999" not in fresh["items"] and "50001" in fresh["items"],
+        str(stale),
+    )
+
+    # 2) 直写：新条目 -> 想看
+    e1 = run(shelf_mod.update_remote_collection(bgm, account, bgm._brief(12345), status=1))
+    check("新条目直写远端（type=1）", bgm.collections[12345]["type"] == 1 and e1["status"] == 1)
+    check("直写返回条目标题", e1["title"] == "命运石之门")
+    check("直写调用 post_user_collection", any(call[0] == 12345 for call in bgm.post_calls))
+    check("直写不产生本地 dirty 字段", "dirty" not in e1)
+
+    # 3) 修改已有条目状态：保留远端原评分 / 短评 / 进度
+    e2 = run(shelf_mod.update_remote_collection(bgm, account, bgm._brief(50001), status=2))
+    last = [call for call in bgm.post_calls if call[0] == 50001][-1][1]
+    check(
+        "改状态保留原评分/短评",
+        last["type"] == 2 and last["rate"] == 7 and last["comment"] == "已在追",
+        str(last),
     )
     check(
-        "远端原有 50001 被本地 dirty 覆盖后推送", any(call[0] == 50001 for call in bgm.post_calls)
+        "远端改状态生效且读回原字段",
+        bgm.collections[50001]["type"] == 2
+        and e2["status"] == 2
+        and e2["rate"] == 7
+        and e2["comment"] == "已在追"
+        and e2["ep_status"] == 2,
+        str(e2),
     )
-    # 本地新条目应被创建到远端
-    check("本地新条目写入远端", 12345 in bgm.collections)
+
+    # 4) 评分：保留状态/短评；新条目的评分默认收藏为看过(2)
+    e3 = run(
+        shelf_mod.update_remote_collection(
+            bgm, account, bgm._brief(50001), rate=9, default_status=2
+        )
+    )
     check(
-        "新条目 payload type 1",
-        any(call[0] == 12345 and call[1]["type"] == 1 for call in bgm.post_calls),
+        "评分直写并保留状态/短评",
+        bgm.collections[50001]["rate"] == 9
+        and bgm.collections[50001]["type"] == 2
+        and e3["comment"] == "已在追",
     )
-    # 进度：在看 50001 看 2 集 → patch 前两集 type=2，其余 type=0
-    patch_types = [call[2] for call in bgm.patch_calls if call[0] == 50001]
-    check("剧集进度推送两次 PATCH", patch_types == [2, 0], str(patch_types))
-    watched_ids = [call[1] for call in bgm.patch_calls if call[0] == 50001 and call[2] == 2][0]
+    e5 = run(
+        shelf_mod.update_remote_collection(
+            bgm, account, bgm._brief(60001), rate=8, default_status=2
+        )
+    )
+    check(
+        "新评分条目默认看过",
+        bgm.collections[60001]["type"] == 2
+        and bgm.collections[60001]["rate"] == 8
+        and e5["status"] == 2,
+    )
+
+    # 5) 短评：保留评分/状态
+    e4 = run(
+        shelf_mod.update_remote_collection(
+            bgm, account, bgm._brief(50001), comment="二刷", default_status=2
+        )
+    )
+    check(
+        "短评直写并保留评分",
+        bgm.collections[50001]["comment"] == "二刷"
+        and bgm.collections[50001]["rate"] == 9
+        and e4["rate"] == 9,
+    )
+
+    # 6) 进度：先读远端，设 ep_status，动画/三次元再写章节收藏；原本「想看」自动变「在看」
+    e6 = run(
+        shelf_mod.update_remote_collection(
+            bgm,
+            account,
+            bgm._brief(12345),
+            ep_status=2,
+            default_status=3,
+            auto_doing=True,
+            push_episodes=True,
+        )
+    )
+    check(
+        "进度写入远端并转在看",
+        bgm.collections[12345]["type"] == 3
+        and bgm.collections[12345]["ep_status"] == 2
+        and e6["status"] == 3,
+    )
+    patch_types = [call[2] for call in bgm.patch_calls if call[0] == 12345]
+    check("剧集进度两次 PATCH", patch_types == [2, 0], str(patch_types))
+    watched_ids = [call[1] for call in bgm.patch_calls if call[0] == 12345 and call[2] == 2][0]
     check(
         "前两集标记看过",
-        len(watched_ids) == 2 and watched_ids == [5000101, 5000102],
+        len(watched_ids) == 2 and watched_ids == [1234501, 1234502],
         str(watched_ids),
     )
-    # 第二次 sync：远端无变化，无 dirty，无需推送
-    again = run(shelf_mod.sync_shelf(bgm, account, shelf))
-    check("无变化时幂等", again["pushed"] == 0 and again["pulled"] == 0, str(again))
-    # 远端更新（改评分/评论）→ 拉取覆盖本地非 dirty 条目
-    bgm.collections[50001]["rate"] = 9
-    bgm.collections[50001]["comment"] = "二刷"
-    outcome2 = run(shelf_mod.sync_shelf(bgm, account, shelf))
-    check(
-        "远端更新拉取",
-        outcome2["pulled"] == 1 and shelf["items"]["50001"]["rate"] == 9,
-        str(outcome2),
-    )
-    check("远端评论拉取", shelf["items"]["50001"]["comment"] == "二刷")
-    # 远端删除非 dirty → 本地移除
-    del bgm.collections[12345]
-    outcome3 = run(shelf_mod.sync_shelf(bgm, account, shelf))
-    check(
-        "远端删除本地移除",
-        outcome3["removed"] == 1 and "12345" not in shelf["items"],
-        str(outcome3),
-    )
-    # 冲突：本地 dirty 优先且保留
-    shelf["items"]["50001"]["rate"] = 10
-    shelf["items"]["50001"]["dirty"] = True
-    bgm.collections[50001]["rate"] = 6
-    outcome4 = run(shelf_mod.sync_shelf(bgm, account, shelf))
-    check(
-        "冲突本地优先",
-        outcome4["conflicts"] == 1 and shelf["items"]["50001"]["rate"] == 10,
-        str(outcome4),
-    )
-    check("冲突项推送到远端", bgm.collections[50001]["rate"] == 10)
-    # 写入失败保留 dirty
-    bgm.fail_writes = True
-    shelf["items"]["50001"]["rate"] = 8
-    shelf["items"]["50001"]["dirty"] = True
-    outcome5 = run(shelf_mod.sync_shelf(bgm, account, shelf))
-    check("写入失败保留 dirty", outcome5["errors"] and shelf["items"]["50001"]["dirty"] is True)
-    bgm.fail_writes = False
 
-    stats = shelf_mod.shelf_stats(shelf)
-    check("统计总数", stats["total"] == 1)
-    check("统计平均分", stats["rated_count"] == 1 and stats["avg_score"] == 8.0, str(stats))
+    # 7) 书籍：ep_status 走收藏 payload，不调用章节接口
+    book_subject = {
+        "id": 60002,
+        "name": "Book B",
+        "name_cn": "测试书",
+        "type": "书籍",
+        "eps_count": 0,
+        "image": "https://example.invalid/60002.jpg",
+    }
+    before_patch = len(bgm.patch_calls)
+    e7 = run(
+        shelf_mod.update_remote_collection(
+            bgm,
+            account,
+            book_subject,
+            ep_status=5,
+            default_status=3,
+            auto_doing=True,
+            push_episodes=False,
+        )
+    )
+    book_post = [call for call in bgm.post_calls if call[0] == 60002][-1][1]
+    check("书籍进度写入 payload", book_post.get("ep_status") == 5 and "ep_status" in book_post)
+    check("书籍不走章节 PATCH", len(bgm.patch_calls) == before_patch)
+    check("书籍进度条目", e7["ep_status"] == 5 and e7["status"] == 3)
+
+    # 8) 写入失败：抛出错误，不伪造远端/本地状态
+    bgm.fail_writes = True
+    failed = False
+    try:
+        run(shelf_mod.update_remote_collection(bgm, account, bgm._brief(60003), status=5))
+    except Exception:  # noqa: BLE001
+        failed = True
+    bgm.fail_writes = False
+    check("写入失败会抛出（不假装成功）", failed and 60003 not in bgm.collections)
+
+    # 9) 远端删除 → 下次拉取即消失；远端新增 → 立即可见
+    del bgm.collections[60001]
+    bgm.collections[60004] = bgm._raw(60004, status=1, rate=0)
+    shelf2, meta2 = run(shelf_mod.fetch_remote_shelf(bgm, account))
+    check("远端删除后不再出现", "60001" not in shelf2["items"])
+    check("远端新增可拉取", "60004" in shelf2["items"] and shelf2["items"]["60004"]["status"] == 1)
+    check("远端总数与快照一致", meta2["remote_total"] == len(shelf2["items"]), str(meta2))
+
+    stats = shelf_mod.shelf_stats(shelf2)
+    check("统计总数", stats["total"] == len(shelf2["items"]) and stats["total"] >= 4)
+    check("统计平均分", stats["rated_count"] == 1 and stats["avg_score"] == 9.0, str(stats))
     text = shelf_mod.format_shelf_stats(stats, nickname="测试员")
     check("统计文本", "测试员" in text and "在看" in text)
     listing = shelf_mod.format_shelf_text(
-        shelf_mod.sorted_shelf_entries(shelf), status_label="全部"
+        shelf_mod.sorted_shelf_entries(shelf2), status_label="全部"
     )
-    check("书架文本含标题", "追番动画" in listing)
+    check(
+        "书架文本含标题",
+        "追番动画" in listing and "待同步" not in listing and "dirty" not in listing,
+    )
+
+
+def test_profile_unit() -> None:
+    print("\n[2b] Bangumi 个人主页：统计 + 文本 + 卡片数据")
+    profile_mod = importlib.import_module(f"{PACKAGE}.core.profile")
+    cards_mod = importlib.import_module(f"{PACKAGE}.core.cards")
+    profile = {
+        "id": 200,
+        "username": "tester",
+        "nickname": "测试员",
+        "avatar": "https://example.invalid/a-m.jpg",
+        "avatar_large": "https://example.invalid/a-l.jpg",
+        "sign": "看番，然后写代码。",
+        "reg_time": "2020-01-02T03:04:05+08:00",
+    }
+    shelf = {
+        "version": 1,
+        "remote_total": 3,
+        "items": {
+            "1": {
+                "subject_id": 1,
+                "subject_type": 2,
+                "title": "命运石之门",
+                "image": "https://example.invalid/1.jpg",
+                "status": 2,
+                "rate": 9,
+                "comment": "神作",
+                "tags": ["科幻", "神作"],
+                "ep_status": 24,
+                "remote_updated_at": "2026-12-22T10:00:00+08:00",
+            },
+            "2": {
+                "subject_id": 2,
+                "subject_type": 1,
+                "title": "测试书",
+                "image": "",
+                "status": 1,
+                "rate": 0,
+                "comment": "",
+                "tags": ["科幻"],
+                "ep_status": 0,
+                "remote_updated_at": "2026-12-20T10:00:00+08:00",
+            },
+            "3": {
+                "subject_id": 3,
+                "subject_type": 2,
+                "title": "在看动画",
+                "image": "https://example.invalid/3.jpg",
+                "status": 3,
+                "rate": 7,
+                "comment": "",
+                "tags": ["日常"],
+                "ep_status": 4,
+                "remote_updated_at": "2026-12-23T10:00:00+08:00",
+            },
+        },
+    }
+    stats = profile_mod.build_profile_stats(profile, shelf, now=1790000000)
+    check(
+        "资料统计：昵称/用户名/UID",
+        stats["nickname"] == "测试员" and stats["username"] == "tester" and stats["user_id"] == 200,
+    )
+    check(
+        "资料统计：头像/签名/注册时间",
+        stats["avatar"].endswith("a-l.jpg")
+        and "看番" in stats["sign"]
+        and stats["reg_time"] == "2020-01-02",
+    )
+    check(
+        "收藏总数/已评分/平均分",
+        stats["total"] == 3 and stats["rated_count"] == 2 and stats["avg_score"] == 8.0,
+    )
+    check("状态分布", stats["by_status"] == {3: 1, 1: 1, 2: 1, 4: 0, 5: 0}, str(stats["by_status"]))
+    check(
+        "追番集数（动画/三次元 ep_status）",
+        stats["episode_total"] == 28,
+        str(stats["episode_total"]),
+    )
+    check(
+        "类型分布",
+        {row["name"]: row["count"] for row in stats["type_rows"]} == {"动画": 2, "书籍": 1},
+        str(stats["type_rows"]),
+    )
+    check(
+        "常用标签排序", stats["tag_rows"][0] == {"name": "科幻", "count": 2}, str(stats["tag_rows"])
+    )
+    check(
+        "高分作品排序",
+        stats["top_works"][0]["title"] == "命运石之门"
+        and stats["top_works"][0]["rate"] == 9
+        and len(stats["top_works"]) == 2,
+    )
+    check(
+        "最近更新排序",
+        stats["recent"][0]["title"] == "在看动画" and stats["recent"][0]["status"] == "在看",
+    )
+    check("短评条数", stats["comment_count"] == 1)
+    text = profile_mod.compose_profile_text(profile, stats)
+    check(
+        "个人主页文本降级",
+        "测试员" in text
+        and "Bangumi 个人主页" in text
+        and "收藏总数 3" in text
+        and "平均分 8.00" in text
+        and "待同步" not in text,
+    )
+    card = cards_mod.profile_card(stats=stats)
+    check(
+        "个人主页卡片数据",
+        card["kind"] == "profile"
+        and card["nickname"] == "测试员"
+        and card["total"] == 3
+        and card["avg_score_text"] == "8.00"
+        and len(card["top_works"]) == 2,
+    )
+    empty_stats = profile_mod.build_profile_stats(
+        {"id": 1, "username": "newbie", "nickname": "萌新"}, {"items": {}}, now=1790000000
+    )
+    check(
+        "空收藏也能生成主页卡",
+        empty_stats["total"] == 0
+        and empty_stats["avg_score"] == 0.0
+        and "萌新" in profile_mod.compose_profile_text({"nickname": "萌新"}, empty_stats),
+    )
+    empty_card = cards_mod.profile_card(stats=empty_stats)
+    check(
+        "空收藏卡片安全",
+        empty_card["top_works"] == []
+        and empty_card["tag_rows"] == []
+        and empty_card["recent"] == [],
+    )
+
+    import jinja2
+
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(_TEMPLATE_DIR)), autoescape=False)
+    card_for_render = copy.deepcopy(card)
+    card_for_render["avatar"] = "data:image/jpeg;base64,AVATAR"
+    card_for_render["top_works"][0]["cover"] = "data:image/jpeg;base64,COVER"
+    html_profile = env.get_template("card_profile.html").render(card=card_for_render)
+    check(
+        "个人主页模板渲染资料",
+        "测试员" in html_profile
+        and "@tester" in html_profile
+        and "UID 200" in html_profile
+        and "2020-01-02" in html_profile
+        and "看番，然后写代码。" in html_profile
+        and "data:image/jpeg;base64,AVATAR" in html_profile,
+    )
+    check(
+        "个人主页模板渲染统计/标签/高分作品",
+        "收藏总数" in html_profile
+        and ">3<" in html_profile
+        and "8.00" in html_profile
+        and "在看" in html_profile
+        and "科幻" in html_profile
+        and "命运石之门" in html_profile
+        and "data:image/jpeg;base64,COVER" in html_profile
+        and "已写 1 条短评" in html_profile,
+    )
+    check(
+        "个人主页模板渲染最近更新/页脚",
+        "最近更新" in html_profile
+        and "在看动画" in html_profile
+        and "我是冻鳗糕手" in html_profile,
+    )
+    check(
+        "个人主页模板满足视口约定",
+        'name="viewport"' in html_profile
+        and "width=820" in html_profile
+        and "width: 776px" in html_profile
+        and "min-height: 100vh" in html_profile,
+    )
+    empty_html = env.get_template("card_profile.html").render(card=empty_card)
+    check(
+        "个人主页模板空收藏安全",
+        "萌新" in empty_html
+        and "还没有收藏记录" in empty_html
+        and "Top " not in empty_html
+        and "最近更新" not in empty_html,
+    )
 
 
 # ============================================================ 指令级测试
@@ -1064,6 +1326,11 @@ def test_commands() -> None:
     plugin._summary["subscriptions_enabled"] = True
     plugin._summary["digest_time"] = "08:30"
 
+    async def _fake_profile_uri(url, **kwargs):
+        return "data:image/jpeg;base64,PROFILEIMG" if url else ""
+
+    plugin.renderer.image_uri = _fake_profile_uri
+
     # 登录：群里拒绝、私聊坏 token、私聊成功
     group_ev = VEvent(private=False, sender="u1", group="g1")
     run(_collect(plugin.cmd_login(group_ev, "valid-token")))
@@ -1077,7 +1344,9 @@ def test_commands() -> None:
     login_text = "\n".join(ev.outputs)
     check(
         "私聊登录成功",
-        "已登录 Bangumi：测试员" in login_text and "@tester" in login_text,
+        "已登录 Bangumi：测试员" in login_text
+        and "@tester" in login_text
+        and "已从 Bangumi 拉取收藏：1 条" in login_text,
         login_text[:160],
     )
     check("登录输出不含令牌", "valid-token" not in login_text)
@@ -1103,13 +1372,18 @@ def test_commands() -> None:
         "已保存（不显示）" in "\n".join(acct_ev.outputs)
         and "valid-token" not in "\n".join(acct_ev.outputs),
     )
+    check(
+        "账号状态实时拉取书架",
+        "已从 Bangumi 实时拉取" in "\n".join(acct_ev.outputs),
+        str(acct_ev.outputs),
+    )
 
-    # 想看（新增）→ 立即 push
+    # 想看（新增）→ 直接写入 Bangumi
     ev = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_want(ev, "12345")))
     check(
-        "想看指令成功并同步",
-        "已同步到 Bangumi" in "\n".join(ev.outputs)
+        "想看指令直写 Bangumi 成功",
+        "并写入 Bangumi" in "\n".join(ev.outputs)
         and any("标记为「想看」" in m for m in ev.outputs),
         str(ev.outputs),
     )
@@ -1118,59 +1392,162 @@ def test_commands() -> None:
         run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]["12345"]["status"] == 1,
     )
     check(
-        "想看推送到 Bangumi",
-        any(call[0] == 12345 and call[1]["type"] == 1 for call in bgm.post_calls),
+        "想看直接写 Bangumi 远端",
+        bgm.collections.get(12345, {}).get("type") == 1
+        and any(call[0] == 12345 and call[1]["type"] == 1 for call in bgm.post_calls),
     )
 
-    # 评分（显式 ID）
+    # 评分（显式 ID）→ 直接写 Bangumi 且保留已有状态/短评
     ev = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_rate(ev, "12345 9")))
     check(
-        "评分指令",
+        "评分指令直写 Bangumi",
         "9/10" in "\n".join(ev.outputs)
-        and run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]["12345"]["rate"] == 9,
+        and "并写入 Bangumi" in "\n".join(ev.outputs)
+        and run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]["12345"]["rate"] == 9
+        and bgm.collections[12345]["rate"] == 9,
         str(ev.outputs),
     )
-    # 短评（显式 ID）
+    check(
+        "评分保留原状态",
+        bgm.collections[12345]["type"] == 1
+        and run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]["12345"]["status"] == 1,
+    )
+    # 短评（显式 ID）→ 直接写 Bangumi 且保留评分
     ev = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_comment(ev, "12345 神作，强烈推荐")))
-    check("短评指令", "已为《命运石之门》保存短评" in "\n".join(ev.outputs))
     check(
-        "短评写入本地",
-        run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]["12345"]["comment"]
-        == "神作，强烈推荐",
+        "短评指令直写 Bangumi",
+        "已为《命运石之门》保存短评" in "\n".join(ev.outputs)
+        and "并写入 Bangumi" in "\n".join(ev.outputs),
     )
-    # 进度（显式 ID）
+    check(
+        "短评写入远端并缓存（保留评分）",
+        run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]["12345"]["comment"]
+        == "神作，强烈推荐"
+        and bgm.collections[12345]["comment"] == "神作，强烈推荐"
+        and bgm.collections[12345]["rate"] == 9,
+    )
+    # 进度（显式 ID）→ 直接写 Bangumi 且原「想看」自动转「在看」
     ev = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_progress(ev, "12345 2")))
-    check("进度指令", "进度更新为 2/3 集" in "\n".join(ev.outputs), str(ev.outputs))
+    check(
+        "进度指令直写 Bangumi",
+        "进度更新为 2/3 集" in "\n".join(ev.outputs) and "并写入 Bangumi" in "\n".join(ev.outputs),
+        str(ev.outputs),
+    )
     progress_entry = run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]["12345"]
-    check("进度写入本地", progress_entry["ep_status"] == 2 and progress_entry["status"] == 3)
+    check(
+        "进度写入远端并缓存",
+        progress_entry["ep_status"] == 2
+        and progress_entry["status"] == 3
+        and bgm.collections[12345]["type"] == 3
+        and bgm.collections[12345]["ep_status"] == 2,
+        str(progress_entry),
+    )
     check("进度推送剧集", any(call[0] == 12345 for call in bgm.patch_calls))
     check(
-        "进度已同步清 dirty",
-        progress_entry["dirty"] is False and progress_entry["progress_dirty"] is False,
+        "无本地 dirty 待同步状态",
+        "dirty" not in progress_entry
+        and "progress_dirty" not in progress_entry
+        and "待同步" not in "\n".join(ev.outputs),
     )
 
-    # 书架 / 统计（纯文本 fallback）
+    # 书架：每次都从 Bangumi 重新拉取（远端新增/删除立即可见）
+    bgm.collections[60002] = bgm._raw(60002, status=2, rate=6)
     ev = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_shelf(ev, "")))
     shelf_text = "\n".join(ev.outputs)
     check("书架展示条目", "命运石之门" in shelf_text and "追番动画" in shelf_text, shelf_text[:300])
+    check("书架每次自动拉取到远端新增", "作品乙" in shelf_text, shelf_text[:300])
+    del bgm.collections[60002]
     ev = VEvent(private=True, sender="u1")
-    run(_collect(plugin.cmd_stats(ev)))
+    run(_collect(plugin.cmd_shelf(ev, "")))
     check(
-        "统计指令", "ACGN 书架统计" in "\n".join(ev.outputs) and "测试员" in "\n".join(ev.outputs)
+        "书架每次自动反映远端删除",
+        "作品乙" not in "\n".join(ev.outputs),
+        "\n".join(ev.outputs)[:300],
     )
 
+    # 统计 / 我的 → 个人主页图卡（资料 + 收藏统计，实时拉取）
+    bgm.collections[50001]["tags"] = ["科幻", "神作"]
+    profile_rendered = []
+
+    async def fake_profile_render(kind, card, **kwargs):
+        profile_rendered.append((kind, card))
+        return "E:/fake/profile-card.jpg"
+
+    plugin.renderer.render = fake_profile_render
+    ev = VEvent(private=True, sender="u1")
+    plugin._prefs[plugin._scope(ev)] = "图片卡片"
+    run(_collect(plugin.cmd_stats(ev)))
+    check("统计指令渲染个人主页图片", ev.images == ["E:/fake/profile-card.jpg"], str(ev.images))
+    check(
+        "个人主页卡 kind/profile", bool(profile_rendered) and profile_rendered[-1][0] == "profile"
+    )
+    profile_card = profile_rendered[-1][1] if profile_rendered else {}
+    check(
+        "个人主页卡含资料与统计",
+        profile_card.get("nickname") == "测试员"
+        and profile_card.get("username") == "tester"
+        and profile_card.get("total") == 2
+        and profile_card.get("rated_count") == 2
+        and profile_card.get("avg_score_text") == "8.00"
+        and profile_card.get("episode_total") == 4
+        and profile_card.get("avatar", "").startswith("data:image/")
+        and len(profile_card.get("top_works") or []) == 2
+        and any(tag.get("name") == "科幻" for tag in profile_card.get("tag_rows") or []),
+        str(profile_card)[:300],
+    )
+    # 纯文本偏好 → 个人主页文本降级
+    ev_text = VEvent(private=True, sender="u1")
+    plugin._prefs[plugin._scope(ev_text)] = "纯文本"
+    run(_collect(plugin.cmd_stats(ev_text)))
+    profile_text = "\n".join(ev_text.outputs)
+    check(
+        "统计纯文本降级含资料与统计",
+        "测试员 的 Bangumi 个人主页" in profile_text
+        and "@tester" in profile_text
+        and "收藏总数 2" in profile_text
+        and "平均分 8.00" in profile_text
+        and "数据来自 Bangumi 实时拉取" in profile_text,
+        profile_text[:300],
+    )
+    plugin._prefs.pop(plugin._scope(ev_text), None)
+    # /冻鳗 我的（别名）同款图卡
+    ev_me = VEvent(private=True, sender="u1")
+    plugin._prefs[plugin._scope(ev_me)] = "图片卡片"
+    run(_collect(plugin.cmd_profile(ev_me)))
+    check(
+        "/我的 指令发送个人主页图卡",
+        ev_me.images == ["E:/fake/profile-card.jpg"]
+        and profile_rendered[-1][1].get("kind") == "profile"
+        and "个人主页" not in "\n".join(ev_me.outputs),
+    )
+    plugin._prefs.pop(plugin._scope(ev_me), None)
+
     # 显式指定 ID 的 评分/短评/进度 不需要当前选择
-    # 同步：远端新增 60001 → 拉取
+    # 同步（单向刷新）：远端新增 60001 → 拉取；绝不推送本地/远端任何修改
     bgm.collections[60001] = bgm._raw(60001, status=1, rate=0)
+    posts_before = len(bgm.post_calls)
+    patches_before = len(bgm.patch_calls)
     ev = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_sync(ev)))
-    check("同步指令拉取远端新增", "拉取远端更新：1 条" in "\n".join(ev.outputs), str(ev.outputs))
+    sync_text = "\n".join(ev.outputs)
     check(
-        "同步后本地有新增条目", "60001" in run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"]
+        "同步指令为单向刷新",
+        "已从 Bangumi 刷新收藏" in sync_text
+        and "已取消双向同步" in sync_text
+        and "双向同步完成" not in sync_text,
+        sync_text[:300],
+    )
+    check(
+        "同步指令不推送/不修改远端",
+        len(bgm.post_calls) == posts_before and len(bgm.patch_calls) == patches_before,
+    )
+    check(
+        "同步后缓存有远端新增条目",
+        "60001" in run(plugin.userdata.get_shelf("aiocqhttp:u1"))["items"],
     )
 
     # 对比
@@ -1547,6 +1924,7 @@ def main() -> int:
     print("=" * 60)
     test_anilist_unit()
     test_shelf_unit()
+    test_profile_unit()
     test_commands()
     test_quiz_card_render()
     print("\n" + "=" * 60)

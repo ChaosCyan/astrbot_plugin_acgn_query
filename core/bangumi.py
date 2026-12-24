@@ -478,11 +478,17 @@ class BangumiClient:
         if not isinstance(payload, dict) or not payload.get("username"):
             raise HttpError("Bangumi 用户信息响应格式异常")
         avatar = payload.get("avatar") or {}
+        avatar_medium = to_text(avatar.get("medium")) if isinstance(avatar, dict) else ""
+        avatar_large = to_text(avatar.get("large")) if isinstance(avatar, dict) else ""
         return {
             "id": payload.get("id"),
             "username": to_text(payload.get("username")),
             "nickname": to_text(payload.get("nickname")) or to_text(payload.get("username")),
-            "avatar": to_text(avatar.get("medium") if isinstance(avatar, dict) else ""),
+            "avatar": avatar_medium,
+            "avatar_large": avatar_large or avatar_medium,
+            "sign": to_text(payload.get("sign")),
+            "reg_time": to_text(payload.get("reg_time")),
+            "user_group": payload.get("user_group"),
             "time_offset": payload.get("time_offset"),
         }
 
@@ -513,6 +519,26 @@ class BangumiClient:
             cache_key=None,
         )
         return payload if isinstance(payload, dict) else {"data": [], "total": 0}
+
+    async def get_user_collection(
+        self, username: str, subject_id: int, access_token: str
+    ) -> dict | None:
+        """读取当前用户对某条目的收藏（不存在返回 None；写前读，避免覆盖评分/短评）。"""
+        token = to_text(access_token).strip()
+        if not token:
+            raise HttpError("缺少 Bangumi 个人令牌")
+        try:
+            payload = await self._request(
+                "GET",
+                f"/v0/users/{urllib.parse.quote(str(username), safe='')}/collections/{int(subject_id)}",
+                access_token=token,
+                cache_key=None,
+            )
+        except HttpError as exc:
+            if int(getattr(exc, "status", 0) or 0) == 404:
+                return None
+            raise
+        return payload if isinstance(payload, dict) else None
 
     async def fetch_all_user_collections(
         self,

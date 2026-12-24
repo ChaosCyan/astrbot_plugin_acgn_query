@@ -219,6 +219,7 @@ def main() -> int:
         "cmd_progress",
         "cmd_shelf",
         "cmd_stats",
+        "cmd_profile",
         "cmd_subscribe",
         "cmd_today",
         "cmd_quiz",

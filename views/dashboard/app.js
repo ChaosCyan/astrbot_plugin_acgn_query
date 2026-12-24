@@ -20,7 +20,7 @@ const TAB_META = {
   },
   accounts: {
     title: "用户账号",
-    sub: "管理已登录用户的 Bangumi 账号、书架与同步；令牌始终不显示。",
+    sub: "管理已登录用户的 Bangumi 账号与实时收藏；令牌始终不显示。",
   },
 };
 
@@ -611,6 +611,71 @@ function resetConfig() {
   toast("已重置未保存的修改");
 }
 
+/* ------------------------------------------------------------ 确认弹窗 */
+let confirmResolver = null;
+let confirmLastFocus = null;
+
+function confirmDialog({
+  title = "确认操作",
+  message = "",
+  confirmLabel = "确认",
+  cancelLabel = "取消",
+  icon = "⚠️",
+} = {}) {
+  return new Promise((resolve) => {
+    const modal = $("confirm-modal");
+    if (!modal) {
+      // 极端情况（旧版静态资源未更新）：退回原生 confirm；正常使用自定义弹窗
+      resolve(typeof window.confirm === "function" ? window.confirm(message) : true);
+      return;
+    }
+    if (confirmResolver) confirmResolver(false);
+    confirmLastFocus = document.activeElement;
+    confirmResolver = resolve;
+    $("confirm-title").textContent = title;
+    $("confirm-message").textContent = message;
+    $("confirm-icon").textContent = icon;
+    $("confirm-ok").textContent = confirmLabel;
+    $("confirm-cancel").textContent = cancelLabel;
+    modal.classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    window.setTimeout(() => $("confirm-cancel").focus(), 20);
+  });
+}
+
+function settleConfirm(value) {
+  const modal = $("confirm-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  document.body.classList.remove("modal-open");
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  const previous = confirmLastFocus;
+  confirmLastFocus = null;
+  if (previous && typeof previous.focus === "function") {
+    try {
+      previous.focus();
+    } catch (_err) {
+      /* 元素可能已被重渲染移除 */
+    }
+  }
+  if (resolve) resolve(Boolean(value));
+}
+
+function bindConfirmModal() {
+  $("confirm-ok").addEventListener("click", () => settleConfirm(true));
+  $("confirm-cancel").addEventListener("click", () => settleConfirm(false));
+  $("confirm-modal").addEventListener("click", (event) => {
+    if (event.target === $("confirm-modal")) settleConfirm(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("confirm-modal").classList.contains("hidden")) {
+      event.preventDefault();
+      settleConfirm(false);
+    }
+  });
+}
+
 /* ------------------------------------------------------------ 用户账号 */
 function accountInitial(account) {
   const source = account.nickname || account.username || "?";
@@ -631,7 +696,7 @@ function renderAccounts(data) {
   const rows = data.accounts || [];
   $("accounts-total").textContent = String(data.total ?? rows.length);
   $("accounts-shelf").textContent = String(data.shelf_total ?? 0);
-  $("accounts-dirty").textContent = String(data.dirty_total ?? 0);
+  $("accounts-mode").textContent = data.live === false ? "缓存快照" : "Bangumi 实时";
 
   const list = $("accounts-list");
   const empty = $("accounts-empty");
@@ -661,13 +726,16 @@ function renderAccounts(data) {
     const metaRows = [
       ["用户标识", account.user_key, ""],
       ["登录时间", formatTime(account.logged_in_at), ""],
-      ["上次同步", formatTime(account.last_sync_at), ""],
+      ["上次拉取", formatTime(account.last_sync_at), ""],
       [
-        "书架 / 待同步",
-        Number(account.shelf_total || 0) + " 条" + (account.dirty ? " · " + account.dirty + " 条待同步" : ""),
-        account.dirty ? "warn" : "",
+        "收藏条目",
+        Number(account.shelf_total || 0) +
+          " 条 · " +
+          (account.sync_error ? "拉取失败（显示缓存）" : "已从 Bangumi 实时拉取"),
+        account.sync_error ? "warn" : "",
       ],
     ];
+    if (account.sync_error) metaRows.push(["拉取错误", account.sync_error, "warn"]);
     for (const [label, value, cls] of metaRows) {
       const item = el("div", "account-meta-item");
       item.append(el("span", "", label), el("strong", cls, value));
@@ -677,9 +745,9 @@ function renderAccounts(data) {
 
     const actions = el("div", "account-actions");
     actions.append(
-      accountActionButton("立即同步", "sync", account),
+      accountActionButton("刷新收藏", "sync", account),
       accountActionButton("退出登录", "logout", account, "danger"),
-      accountActionButton("清空书架", "clear_shelf", account, "danger")
+      accountActionButton("清除缓存", "clear_shelf", account, "danger")
     );
     card.append(actions);
     list.append(card);
@@ -727,7 +795,7 @@ async function submitAccountBind(event) {
   const button = $("account-bind");
   const original = button.textContent;
   button.disabled = true;
-  button.textContent = "校验并同步中…";
+  button.textContent = "校验并拉取中…";
   msg.textContent = "正在通过 Bangumi 校验令牌并拉取收藏…";
   msg.className = "inline-msg";
   try {
@@ -761,14 +829,25 @@ async function submitAccountBind(event) {
 
 async function handleAccountAction(action, userKey) {
   if (state.accountsBusy) return;
-  let question = "";
   if (action === "logout") {
-    question = "确定让该用户退出 Bangumi 登录吗？\n\n仅删除登录令牌，本地书架会保留；用户可重新登录恢复同步。";
+    const ok = await confirmDialog({
+      title: "退出 Bangumi 登录",
+      message:
+        "确定让该用户退出 Bangumi 登录吗？\n\n将删除登录令牌并清除本地收藏缓存；Bangumi 网站上的收藏不受影响。重新登录后会重新从 Bangumi 拉取。",
+      confirmLabel: "退出登录",
+      icon: "🚪",
+    });
+    if (!ok) return;
   } else if (action === "clear_shelf") {
-    question =
-      "确定清空该用户的本地书架吗？\n\n此操作只删除插件存储中的本地书架，不会删除 Bangumi 网站上的收藏；下次同步会重新拉取。";
+    const ok = await confirmDialog({
+      title: "清除本地收藏缓存",
+      message:
+        "确定清除该用户的本地收藏缓存吗？\n\n此操作不会删除 Bangumi 网站上的收藏；下次打开账号页、使用 /冻鳗 书架 或 /冻鳗 我的 时会重新从 Bangumi 拉取。",
+      confirmLabel: "清除缓存",
+      icon: "🧹",
+    });
+    if (!ok) return;
   }
-  if (question && !window.confirm(question)) return;
 
   state.accountsBusy = true;
   renderAccounts(state.accounts || { accounts: [], total: 0, shelf_total: 0, dirty_total: 0 });
@@ -988,13 +1067,15 @@ async function submitSubscriptionCreate(event) {
 
 async function handleSubscriptionAction(action, scope, values = {}) {
   if (state.subscriptionsBusy) return;
-  if (
-    action === "delete" &&
-    !window.confirm(
-      "确定移除该会话的订阅记录吗？\n\n移除后将丢失该会话的推送时间设置；只想暂停请关闭开关后点「保存」。"
-    )
-  ) {
-    return;
+  if (action === "delete") {
+    const ok = await confirmDialog({
+      title: "移除会话订阅",
+      message:
+        "确定移除该会话的订阅记录吗？\n\n移除后将丢失该会话的推送时间设置；只想暂停请关闭开关后点「保存」。",
+      confirmLabel: "移除",
+      icon: "🗑️",
+    });
+    if (!ok) return;
   }
   if (action === "save" && !values.time) {
     showBanner("推送时间格式应为 HH:MM", true);
@@ -1081,6 +1162,7 @@ async function refreshAll(showMessage = false) {
 
 function bindGlobalEvents() {
   bindNavigation();
+  bindConfirmModal();
   bindAccountsEvents();
   bindSubscriptionEvents();
   $("refresh").addEventListener("click", () => refreshAll(true));

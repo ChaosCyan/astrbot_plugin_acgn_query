@@ -1,16 +1,18 @@
-"""个人 ACGN 书架 + Bangumi 账号登录 + 双向同步。
+"""个人 ACGN 书架 + Bangumi 账号登录 + **远端为准（remote-first）** 收藏管理。
 
-存储模型（``context.storage``，键值均 JSON）：
+存储模型（``self.storage``，键值均 JSON）：
 - ``bangumi:account:v1:{平台}:{发送者ID}`` → 该用户的 Bangumi 个人令牌与账号信息；
-- ``shelf:v1:{平台}:{发送者ID}`` → 该用户的书架（按 subject_id 索引）。
+- ``shelf:v1:{平台}:{发送者ID}`` → **Bangumi 远端收藏的本地缓存快照**（按 subject_id 索引）。
 
-同步策略（last-write-wins + dirty 优先，避免静默覆盖）：
-1. 本地修改先落盘并标 ``dirty``；在线时立即 push 到 Bangumi，失败保留 dirty；
-2. ``/冻鳗 同步`` 先拉取远端全部收藏：
-   - 本地非 dirty 条目以远端为准（远端删除则本地移除）；
-   - 本地 dirty 条目保留并在第二步推送到 Bangumi；
-   - 远端没有、本地 dirty 的新条目会创建；
-3. 剧集进度（动画/三次元）通过 Bangumi 剧集收藏接口同步；书籍进度走 ep_status/vol_status。
+策略（v1.4.5 起取消双向同步）：
+1. 所有修改都**直接写 Bangumi**：``/冻鳗 想看|在看|看过|搁置|抛弃``、评分、短评、进度先读取
+   远端当前收藏（保留已有评分/短评/标签），合并改动后 POST 到 Bangumi；写入失败不会假装成功，
+   也不会留下待推送的「本地脏数据」；
+2. 每次需要书架/统计/个人资料时，**先调用 ``fetch_remote_shelf`` 从 Bangumi 重新拉取全部收藏**，
+   覆盖本地缓存快照后再展示；
+3. 本地只有缓存价值：``/冻鳗 同步``（别名 ``刷新``）= 重新拉取远端；不再推送本地修改，
+   也不再有 dirty / 冲突合并；
+4. 剧集进度（动画/三次元）通过 Bangumi 剧集收藏接口写入；书籍进度走 ep_status/vol_status。
 
 所有 Bangumi 写操作都要求用户已用**自己的个人令牌**登录；不同 AstrBot 用户的数据完全隔离。
 """
@@ -67,21 +69,6 @@ TYPE_NAME_TO_ID = {
     "real": 5,
     "同人": 6,
 }
-SYNC_FIELDS = (
-    "status",
-    "rate",
-    "comment",
-    "tags",
-    "ep_status",
-    "vol_status",
-    "title",
-    "original",
-    "image",
-    "eps",
-    "date",
-    "score",
-    "subject_type",
-)
 
 
 def parse_status(value: Any) -> int | None:
@@ -272,8 +259,6 @@ def entry_from_subject(subject: dict[str, Any], **overrides: Any) -> dict[str, A
         "tags": [],
         "ep_status": 0,
         "vol_status": 0,
-        "dirty": True,
-        "progress_dirty": False,
         "updated_at": int(time.time()),
         "remote_updated_at": "",
     }
@@ -285,14 +270,12 @@ def entry_from_subject(subject: dict[str, Any], **overrides: Any) -> dict[str, A
     entry["vol_status"] = max(0, _safe_int(entry.get("vol_status")))
     entry["comment"] = to_text(entry.get("comment"))
     entry["tags"] = [to_text(tag) for tag in (entry.get("tags") or []) if to_text(tag)]
-    entry["dirty"] = bool(entry.get("dirty", True))
-    entry["progress_dirty"] = bool(entry.get("progress_dirty", False))
     entry["updated_at"] = _safe_int(entry.get("updated_at"), int(time.time()))
     return entry
 
 
 def normalize_remote_collection(item: dict[str, Any]) -> dict[str, Any] | None:
-    """把 Bangumi ``UserSubjectCollection`` 转成书架条目（dirty=False）。"""
+    """把 Bangumi ``UserSubjectCollection`` 转成缓存条目。"""
     if not isinstance(item, dict):
         return None
     subject_id = _safe_int(item.get("subject_id"))
@@ -320,15 +303,13 @@ def normalize_remote_collection(item: dict[str, Any]) -> dict[str, Any] | None:
         "tags": tags,
         "ep_status": max(0, _safe_int(item.get("ep_status"))),
         "vol_status": max(0, _safe_int(item.get("vol_status"))),
-        "dirty": False,
-        "progress_dirty": False,
         "updated_at": int(time.time()),
         "remote_updated_at": to_text(item.get("updated_at")),
     }
 
 
 def collection_payload(entry: dict[str, Any]) -> dict[str, Any]:
-    """本地书架条目 → Bangumi 收藏写接口 payload。"""
+    """收藏条目 → Bangumi 收藏写接口 payload（保留评分/短评/标签/进度）。"""
     payload: dict[str, Any] = {
         "type": _safe_int(entry.get("status")) or 1,
         "rate": clamp(_safe_int(entry.get("rate")), 0, 10, 0),
@@ -364,89 +345,112 @@ async def push_episode_progress(
         await bgm.patch_subject_episode_collection(subject_id, unwatched, 0, access_token)
 
 
-async def push_shelf_entry(bgm: BangumiClient, access_token: str, entry: dict[str, Any]) -> None:
-    """把一个本地条目写入 Bangumi（收藏状态/评分/短评 + 动画剧集进度）。"""
-    subject_id = _safe_int(entry.get("subject_id"))
-    if not subject_id:
-        raise HttpError("书架条目不合法（缺少 Bangumi ID）")
-    await bgm.post_user_collection(subject_id, collection_payload(entry), access_token)
-    if entry.get("progress_dirty") and _safe_int(entry.get("subject_type")) in (2, 5):
-        await push_episode_progress(bgm, access_token, entry)
-
-
-async def sync_shelf(
+async def fetch_remote_shelf(
     bgm: BangumiClient,
     account: dict[str, Any],
-    shelf: dict[str, Any],
     *,
     max_items: int = 500,
-) -> dict[str, Any]:
-    """双向同步：拉远端 → 合并 → 推送本地 dirty 条目（原地修改 shelf）。"""
+    page_size: int = 50,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """从 Bangumi 拉取全部收藏并构造全新的缓存快照（绝不读旧本地内容）。"""
     username = to_text(account.get("username"))
     token = to_text(account.get("access_token"))
     if not username or not token:
         raise HttpError("尚未登录 Bangumi 账号")
-    local: dict[str, dict[str, Any]] = shelf.setdefault("items", {})
-    remote_rows = await bgm.fetch_all_user_collections(
-        username, token, max_items=max_items, page_size=50
+    rows = await bgm.fetch_all_user_collections(
+        username, token, max_items=max_items, page_size=page_size
     )
-    complete = len(remote_rows) < max_items
-    remote: dict[str, dict[str, Any]] = {}
-    for row in remote_rows:
+    items: dict[str, dict[str, Any]] = {}
+    for row in rows:
         entry = normalize_remote_collection(row)
         if entry is not None:
-            remote[str(entry["subject_id"])] = entry
-
-    pulled = 0
-    conflicts = 0
-    # 1) 远端 → 本地（本地 dirty 优先，稍后推送）
-    for sid, remote_entry in remote.items():
-        loc = local.get(sid)
-        if loc is None:
-            local[sid] = remote_entry
-            pulled += 1
-        elif loc.get("dirty"):
-            conflicts += 1
-        else:
-            changed = any(loc.get(field) != remote_entry.get(field) for field in SYNC_FIELDS)
-            local[sid] = remote_entry
-            if changed:
-                pulled += 1
-    # 远端已删除（且本地非 dirty）→ 本地移除；远端结果被截断时不做删除判断，避免误删
-    removed = 0
-    if complete:
-        for sid in list(local):
-            if sid not in remote and not local[sid].get("dirty"):
-                local.pop(sid, None)
-                removed += 1
-
-    # 2) 本地 dirty → Bangumi
-    pushed = 0
-    errors: list[str] = []
-    for entry in local.values():
-        if not entry.get("dirty") and not entry.get("progress_dirty"):
-            continue
-        try:
-            await push_shelf_entry(bgm, token, entry)
-        except Exception as exc:  # noqa: BLE001 - 保留 dirty，下次同步重试
-            errors.append(str(exc))
-            break
-        entry["dirty"] = False
-        entry["progress_dirty"] = False
-        entry["updated_at"] = int(time.time())
-        pushed += 1
-
-    shelf["version"] = SHELF_VERSION
-    shelf["updated_at"] = int(time.time())
-    return {
-        "pulled": pulled,
-        "removed": removed,
-        "pushed": pushed,
-        "conflicts": conflicts,
-        "remote_total": len(remote),
-        "truncated": not complete,
-        "errors": errors,
+            items[str(entry["subject_id"])] = entry
+    now = int(time.time())
+    truncated = len(rows) >= max_items
+    shelf = {
+        "version": SHELF_VERSION,
+        "items": items,
+        "updated_at": now,
+        "remote_total": len(rows),
+        "truncated": truncated,
     }
+    return shelf, {"remote_total": len(rows), "truncated": truncated, "fetched_at": now}
+
+
+def _merge_subject_metadata(entry: dict[str, Any], subject: dict[str, Any]) -> dict[str, Any]:
+    base = entry_from_subject(subject)
+    for key in ("subject_type", "title", "original", "image", "eps", "date", "score"):
+        if not entry.get(key):
+            entry[key] = base.get(key)
+    return entry
+
+
+async def update_remote_collection(
+    bgm: BangumiClient,
+    account: dict[str, Any],
+    subject: dict[str, Any],
+    *,
+    status: int | None = None,
+    rate: int | None = None,
+    comment: str | None = None,
+    ep_status: int | None = None,
+    default_status: int = 2,
+    auto_doing: bool = False,
+    push_episodes: bool = False,
+) -> dict[str, Any]:
+    """远端为准的单条写入：先读 Bangumi 当前收藏（保留已有字段）→ 合并 → POST。
+
+    返回写入后从 Bangumi 重新读取到的最新条目（读回失败时返回本次合并的条目）。
+    """
+    username = to_text(account.get("username"))
+    token = to_text(account.get("access_token"))
+    subject_id = _safe_int(subject.get("id") or subject.get("subject_id"))
+    if not username or not token:
+        raise HttpError("尚未登录 Bangumi 账号")
+    if not subject_id:
+        raise HttpError("条目缺少 Bangumi ID")
+    row = await bgm.get_user_collection(username, subject_id, token)
+    entry = normalize_remote_collection(row) if row else None
+    if entry is None:
+        entry = entry_from_subject(subject, subject_id=subject_id, status=default_status)
+    else:
+        _merge_subject_metadata(entry, subject)
+    subject_type = _safe_int(entry.get("subject_type"))
+    if status is not None:
+        parsed = _safe_int(status)
+        if parsed not in STATUS_NAMES:
+            raise ValueError(f"不支持的收藏状态：{status}")
+        entry["status"] = parsed
+    elif row is None:
+        entry["status"] = default_status
+    elif auto_doing and _safe_int(entry.get("status")) in (0, 1):
+        entry["status"] = 3
+    if rate is not None:
+        entry["rate"] = clamp(_safe_int(rate), 0, 10, 0)
+    if comment is not None:
+        entry["comment"] = to_text(comment)
+    if ep_status is not None:
+        entry["ep_status"] = max(0, _safe_int(ep_status))
+    await bgm.post_user_collection(subject_id, collection_payload(entry), token)
+    if push_episodes and subject_type in (2, 5) and ep_status is not None:
+        await push_episode_progress(bgm, token, entry)
+    entry["subject_id"] = subject_id
+    entry["subject_type"] = subject_type
+    entry["updated_at"] = int(time.time())
+    try:
+        fresh_row = await bgm.get_user_collection(username, subject_id, token)
+    except Exception:  # noqa: BLE001 - 写已成功；读回失败时用合并条目
+        fresh_row = None
+    fresh = normalize_remote_collection(fresh_row) if fresh_row else None
+    if fresh is None:
+        return entry
+    # 以刚写入的字段为准（Bangumi 的章节进度可能异步更新）
+    for key in ("status", "rate", "comment", "tags", "ep_status", "vol_status"):
+        fresh[key] = entry.get(key)
+    for key in ("title", "original", "image", "eps", "date", "score", "subject_type"):
+        if not fresh.get(key):
+            fresh[key] = entry.get(key)
+    return fresh
 
 
 def shelf_stats(shelf: dict[str, Any]) -> dict[str, Any]:
@@ -503,8 +507,6 @@ def format_shelf_text(entries: list[dict[str, Any]], *, status_label: str = "全
             extras.append(f"★{_safe_int(entry.get('rate'))}")
         if _safe_int(entry.get("ep_status")):
             extras.append(f"进度 {_safe_int(entry.get('ep_status'))}")
-        if entry.get("dirty"):
-            extras.append("待同步")
         suffix = f"（{'，'.join(extras)}）" if extras else ""
         lines.append(f"{index}. [{status}] {entry.get('title', '')} {suffix}".rstrip())
     if len(entries) > 30:
@@ -536,20 +538,19 @@ __all__ = [
     "STATUS_NAMES",
     "STATUS_ORDER",
     "SUBJECT_TYPE_LABELS",
-    "SYNC_FIELDS",
     "TYPE_NAME_TO_ID",
     "UserDataStore",
     "collection_payload",
     "default_shelf",
     "entry_from_subject",
+    "fetch_remote_shelf",
     "format_shelf_stats",
     "format_shelf_text",
     "normalize_remote_collection",
     "parse_status",
     "push_episode_progress",
-    "push_shelf_entry",
     "shelf_stats",
     "sorted_shelf_entries",
-    "sync_shelf",
+    "update_remote_collection",
     "user_key_from_event",
 ]

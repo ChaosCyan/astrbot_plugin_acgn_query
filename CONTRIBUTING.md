@@ -49,17 +49,18 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 | `features.py` | `FeatureCommandsMixin`：v1.4 的 AniList/书架/登录/订阅/猜番/以图搜番等 21 个新指令与后台调度 |
 | `prefs.py` | `PrefsMixin`：每会话渲染偏好（`context.storage` 持久化） |
 | `webui.py` | `WebUIMixin`：Dashboard 状态/连通性/配置/用户账号/逐会话订阅 API；不包含任何密钥 |
-| `core/console.py` | WebUI 控制台后端：schema 动态表单、配置校验/保存/回滚、用户登录信息列表与绑定/退出/清空/同步、逐会话订阅 CRUD |
+| `core/console.py` | WebUI 控制台后端：schema 动态表单、配置校验/保存/回滚、用户登录信息列表/绑定/远端刷新/退出/清缓存、逐会话订阅 CRUD |
 | `core/storage.py` | 存储兼容层：新版 `context.storage` ↔ AstrBot 4.30.5 Star KV（`PluginKVStorage` + key 索引） |
 | `texts.py` / `constants.py` | 中英文帮助文本 / 插件元信息常量 |
 | `core/http.py` | 统一 HTTP：代理、超时、并发限制、TTL 缓存、**按 host 限速、429 退避** |
 | `core/bangumi.py` | Bangumi API 客户端、每用户 token、收藏/剧集进度/浏览接口与格式化 |
 | `core/moegirl.py` | 萌百匿名 API 客户端、信息框字段文本化 |
 | `core/wikiinfo.py` | 零依赖 HTMLParser：解析 `.moe-infobox`（含旧版 table）与 `.acml-dataPanel` |
-| `core/cards.py` / `core/render.py` / `templates/` | 卡片数据整形、HTML 渲染与回退 |
+| `core/cards.py` / `core/render.py` / `templates/` | 卡片数据整形（含 `profile_card`）、HTML 渲染与回退（7 套模板，含 `card_profile.html`） |
 | `core/selection.py` | 候选/已选状态（可序列化，支持 `context.storage` 恢复） |
 | `core/anilist.py` / `core/tracemoe.py` | AniList GraphQL 客户端（搜索/本季/推荐/标题匹配）/ trace.moe 以图搜番 |
-| `core/shelf.py` / `core/digest.py` / `core/quiz.py` | 个人书架与 Bangumi 双向同步 / 逐会话订阅、**仅日漫筛选**与文本降级 / 猜番逻辑 |
+| `core/shelf.py` / `core/digest.py` / `core/quiz.py` | 收藏模型 + 多用户账号存储 / **远端为准**（`fetch_remote_shelf` / `update_remote_collection`） / 逐会话订阅、仅日漫筛选 / 猜番逻辑 |
+| `core/profile.py` | Bangumi 个人主页：资料 + 收藏统计（状态/类型分布、标签、高分作品、最近更新）与文本降级 |
 | `core/providers.py` | Provider 注册表：能力矩阵、启停状态、Dashboard 数据源与扩展功能统计 |
 | `core/logging_utils.py` | 失败日志分级（HttpError→warning，未知异常→error+堆栈） |
 | `tools/acgn.py` | 9 个 LLM FunctionTool 及 `ToolContext` |
@@ -69,13 +70,16 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 
 - **存储统一入口**：一律使用 `self.storage`（`main.__init__` 里 `resolve_storage(self, context)` 自动选择新版 `context.storage` 或 AstrBot 4.30.5 的 Star KV）；**不要直接读 `self.context.storage`** —— 4.30.5 的 `Context` 没有该属性。新增持久化键时确保通过 `self.storage` 写入（KV 适配器靠索引枚举 keys）；`test_real_host.py` 必须保持无 `context.storage` 的真实形态，`test_storage_compat.py` 覆盖 KV-only 路径。
 - **WebUI error_response**：真实 `astrbot.api.web.error_response(message, *, status_code=...)` 的 `status_code` 是 keyword-only；在 `webui.py` 必须写 `_error_response(msg, status_code=400)`，否则异常处理会抛 TypeError 被兜底成 `Internal server error`（`test_storage_compat.py` 用 keyword-only 假实现锁定）。
+- **远端为准（v1.4.5 起）**：书架读取一律先 `fetch_remote_shelf` 从 Bangumi 拉取并覆盖缓存（`/书架`、`/我的`、`/统计`、`/账号`、WebUI 账号页）；修改一律走 `update_remote_collection`（先 `get_user_collection` 读远端当前收藏保留原字段，再 `post_user_collection` 直写；剧集进度走 `push_episode_progress`）。**不要**恢复 `sync_shelf`/dirty/本地待推送队列；写失败直接报错不写本地假数据。改相关逻辑同步 `test_v14_features.py` 与 `test_webui_console.py`。
+- **WebUI 确认弹窗**：不要用 `window.confirm`（AstrBot 插件 iframe 可能禁用原生弹窗，旧版订阅「移除」因此点不动）；统一使用 `views/dashboard` 的页面内 `#confirm-modal` / `confirmDialog({...})`（订阅移除、账号退出登录、清除缓存）。E2E 需覆盖弹窗取消/确认、移除后列表变化，并断言无原生 dialog。
 - **不新增运行时重依赖**：解析 HTML 用标准库 `HTMLParser`，不要引入 BeautifulSoup 等。
 - 新的用户可见错误必须通过 `_log_failure` / `log_failure` 记日志：预期内网络失败用 `warning`，未预期异常用 `error(..., exc_info=True)`。
 - 修改 `config.schema.json` 时同步修改 `_conf_schema.json`（两者必须一致，测试会校验）与 `.astrbot-plugin/i18n/en-US.json`。
 - 卡片字段的截断/上限放在 `core/cards.py` 并用测试锁定；模板只负责展示。
 - 新增指令/工具时同步更新 `texts.py` 帮助文本、`README.md`、`tests/test_routing.py` / `test_tools_contract.py` / `test_plugin_smoke.py`；新功能须补 `test_v14_features.py` 或对应测试。
 - 新增数据源时先在 `core/providers.py` 登记 spec/能力，客户端保持独立可测，接入 `main._apply_config` 与配置 schema/i18n。
-- **用户隐私**：Bangumi 个人令牌仅存 `context.storage`（`bangumi:account:v1:{platform}:{sender}`），不得写入日志、回复或 Dashboard；聊天登录指令只在私聊接受。WebUI 的 `/accounts` 只返回公开摘要，`/config` 对 secret 只返回 `has_value`；`bind` 表单提交后前端立即清空令牌输入。书架键 `shelf:v1:*`，订阅键 `digest:v1:*`；改动数据模型时注意 `version`/迁移与 500 条截断保护。
+- **用户隐私**：Bangumi 个人令牌仅存插件存储（`self.storage`，`bangumi:account:v1:{platform}:{sender}`），不得写入日志、回复或 Dashboard；聊天登录指令只在私聊接受。WebUI 的 `/accounts` 只返回公开摘要，`/config` 对 secret 只返回 `has_value`；`bind` 表单提交后前端立即清空令牌输入。`shelf:v1:*` 现在只是 Bangumi 远端收藏的**缓存快照**（登出/换绑/清除缓存会删），订阅键 `digest:v1:*`；改动数据模型时注意 `version`/迁移与 500 条截断保护。
+- **个人主页卡**：`core/profile.py::build_profile_stats` 只做纯统计，`core/cards.py::profile_card` 做裁剪/转义，模板 `templates/card_profile.html` 只展示；每次调用先 `/v0/me` + 全量收藏实时拉取；头像/高分封面复用 `renderer.image_uri` / `_cover_uris`；纯文本降级走 `compose_profile_text`；`tests/test_v14_features.py::test_profile_unit` 锁定统计/空态/模板。
 - **每日日漫推送**：订阅按会话保存 `enabled` / `time`（`digest:v1:*`），关闭时保留记录；内容只取 Bangumi 当日放送表中的**日漫**（`classify_anime_origin`：meta_tags → tags → infobox 国家/地区 → 假名/电视台/官网证据；未知与合拍按非日漫排除），名称为封面由 `card_digest.html` 渲染为一张图（最多 24 部）；`/冻鳗 今日新番` 为手动入口（未订阅仅即时查看；已开启订阅的会话会记为今日已推送，避免当天定时重复）。改内容时同步 `core/digest.py`、`features.py`（`_build_digest_card` / `_maybe_send_digests` / `_impl_cmd_today`）、模板与 `test_v14_features.py`。
 - **逐会话订阅管理**：`core/console.py` 提供 `list_subscriptions` / `save_subscription` / `delete_subscription`（按 `scope` 或 `unified_msg_origin` 自动推导 `group:平台:群号`，可显式 `scope` 覆盖）；WebUI「订阅」页与 `/冻鳗 订阅` 共用 `digest:v1:*` 数据，改开关/时间后刷新 `_summary["subscription_count"]` 并调用 `_start_digest_scheduler()`。新增/修改订阅 API 后同步 `test_webui_console.py`、`test_dashboard_e2e.py` 与 `test_real_host.py` 路由断言。
 - **新增配置项**：只要写进 `config.schema.json`（并同步 `_conf_schema.json` / i18n），WebUI 配置页就会自动生成对应控件；带 `slider` 的 int 自动 clamp，带 `options` 的 string 自动下拉。新增 Web API 时记得在 `WebUIMixin._register_web_views` 注册并补 `test_webui_console.py` / `test_dashboard_e2e.py`。

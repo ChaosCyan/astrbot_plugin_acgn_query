@@ -51,16 +51,16 @@ Bangumi（结构化数据）
 /冻鳗 以图搜番               同一条消息附截图，识别动画/集数/时间点
 /冻鳗 猜番                   猜番：/冻鳗 猜 A-D 作答，猜 提示 / 跳过 / 结束
 
-Bangumi 个人账号 / 书架（与 Bangumi 双向同步）：
+Bangumi 个人账号 / 收藏（远端为准；指令直接管理 Bangumi，每次查看自动实时拉取）：
 /冻鳗 登录                   查看登录方法（私聊发送 /冻鳗 登录 <个人令牌>）
 /冻鳗 账号 / 登出            查看登录状态 / 退出登录
-/冻鳗 想看|在看|看过|搁置|抛弃 [ID|名称]   加入书架并设置状态（不带参数用当前选择）
-/冻鳗 评分 [ID|名称] <0-10>  评分
-/冻鳗 短评 <文本>            短评（或 /冻鳗 短评 <ID> <文本>）
-/冻鳗 进度 [ID|名称] <集数>  观看进度（动画/三次元按集，书籍按话）
-/冻鳗 书架 [状态]            查看书架（想看/在看/看过/搁置/抛弃）
-/冻鳗 统计                   收藏统计
-/冻鳗 同步                   与 Bangumi 账号双向同步
+/冻鳗 想看|在看|看过|搁置|抛弃 [ID|名称]   直接在 Bangumi 上设置收藏状态（不带参数用当前选择）
+/冻鳗 评分 [ID|名称] <0-10>  直接写入 Bangumi 评分（保留原短评/状态）
+/冻鳗 短评 <文本>            直接写入 Bangumi 短评（或 /冻鳗 短评 <ID> <文本>）
+/冻鳗 进度 [ID|名称] <集数>  直接写入 Bangumi 进度（动画/三次元按集，书籍按话）
+/冻鳗 书架 [状态]            先从 Bangumi 实时拉取，再查看书架（想看/在看/看过/搁置/抛弃）
+/冻鳗 我的 / 统计            实时拉取个人资料 + 收藏统计，生成精美 Bangumi 个人主页图卡
+/冻鳗 同步（别名 刷新）      强制重新从 Bangumi 拉取收藏缓存（单向刷新，已取消双向同步）
 /冻鳗 订阅 开启|关闭|HH:MM   本会话每日日漫推送（逐会话独立开关与时间）
 /冻鳗 今日新番                 手动立即查看今日日漫新番（仅日漫，名称+封面一张图）
 
@@ -130,13 +130,13 @@ Moegirlpedia (narrative content)
 /acgn quiz                   Guess-the-anime game: /acgn 猜 A-D, 提示 / 跳过 / 结束
 /acgn login                  Bangumi personal-token login help (send token in DM only)
 /acgn account / logout       Login status / logout
-/acgn 想看|在看|看过|搁置|抛弃 [ID|name]   Add to shelf with a status (current selection if omitted)
-/acgn rate [ID|name] <0-10>  Rate a work
-/acgn comment <text>         Short comment (or /acgn comment <ID> <text>)
-/acgn progress [ID|name] <N> Episode progress (anime/live-action); books use ep_status
-/acgn shelf [status]         View personal shelf
-/acgn stats                  Shelf stats
-/acgn sync                   Two-way sync with your Bangumi account
+/acgn 想看|在看|看过|搁置|抛弃 [ID|name]   Set collection status directly on Bangumi (current selection if omitted)
+/acgn rate [ID|name] <0-10>  Write a rating directly to Bangumi (keeps comment/status)
+/acgn comment <text>         Write a short comment to Bangumi (or /acgn comment <ID> <text>)
+/acgn progress [ID|name] <N> Write progress directly to Bangumi (episodes for anime/live-action; books use ep_status)
+/acgn shelf [status]         Fetch fresh from Bangumi, then view your shelf
+/acgn stats / 我的             Live profile + collection stats rendered as a Bangumi profile card
+/acgn sync (alias 刷新)      Force-refresh the shelf cache from Bangumi (one-way; two-way sync removed)
 /acgn subscribe 开启|关闭|HH:MM  Per-session daily Japanese-anime push (own on/off & time)
 /acgn 今日新番                Manually get today's Japanese anime (covers + titles, one image)
 

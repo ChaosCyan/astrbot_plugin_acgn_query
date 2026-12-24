@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .digest import SubscriptionStore, parse_digest_time
-from .shelf import UserDataStore, shelf_stats, sync_shelf
+from .shelf import UserDataStore, fetch_remote_shelf, shelf_stats
 from .utils import to_text
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "config.schema.json"
@@ -328,14 +328,6 @@ async def apply_config_updates(plugin: Any, payload: Any) -> tuple[bool, list[st
 
 
 # ---------------------------------------------------------------- 用户登录信息
-def _dirty_count(shelf: dict[str, Any]) -> int:
-    return sum(
-        1
-        for entry in (shelf.get("items") or {}).values()
-        if isinstance(entry, dict) and (entry.get("dirty") or entry.get("progress_dirty"))
-    )
-
-
 def account_summary(
     user_key: str, account: dict[str, Any], shelf: dict[str, Any]
 ) -> dict[str, Any]:
@@ -353,27 +345,56 @@ def account_summary(
         "last_sync_at": int(account.get("last_sync_at") or 0),
         "shelf_total": stats["total"],
         "by_status": stats["by_status"],
-        "dirty": _dirty_count(shelf),
+        "dirty": 0,  # 兼容字段：v1.4.5 起取消双向同步，不再有本地待推送条目
         "has_token": bool(to_text(account.get("access_token"))),
+        "avatar": to_text(account.get("avatar")),
+        "sign": to_text(account.get("sign")),
+        "sync_error": "",
     }
 
 
-async def list_accounts(plugin: Any) -> dict[str, Any]:
-    """列出所有已登录用户的公开摘要（不含令牌）。"""
+async def list_accounts(plugin: Any, *, refresh: bool = False) -> dict[str, Any]:
+    """列出所有已登录用户的公开摘要（不含令牌）。
+
+    ``refresh=True``（WebUI 账号页）会先逐个从 Bangumi 拉取最新收藏并覆盖缓存；
+    拉取失败时保留缓存并标记 ``sync_error``，不会伪造数据。
+    """
     userdata: UserDataStore = plugin.userdata
+    bangumi = getattr(plugin, "bangumi", None)
     rows: list[dict[str, Any]] = []
+    refreshed = False
     for user_key in await userdata.list_account_keys():
         account = await userdata.get_account(user_key)
         if not account:
             continue
         shelf = await userdata.get_shelf(user_key)
-        rows.append(account_summary(user_key, account, shelf))
+        sync_error = ""
+        if refresh:
+            if bangumi is None:
+                sync_error = "Bangumi 查询已在插件配置中关闭"
+            else:
+                try:
+                    shelf, _meta = await fetch_remote_shelf(bangumi, account)
+                    account["last_sync_at"] = int(time.time())
+                    await userdata.save_account(user_key, account)
+                    await userdata.save_shelf(user_key, shelf)
+                    refreshed = True
+                except Exception as exc:  # noqa: BLE001 - 单用户拉取失败不影响列表
+                    sync_error = str(exc)[:200]
+        summary = account_summary(user_key, account, shelf)
+        summary["sync_error"] = sync_error
+        rows.append(summary)
+    if refreshed:
+        count_refresh = getattr(plugin, "_refresh_feature_counts", None)
+        if callable(count_refresh):
+            await count_refresh()
     rows.sort(key=lambda item: item.get("logged_in_at") or 0, reverse=True)
     return {
         "accounts": rows,
         "total": len(rows),
         "shelf_total": sum(row["shelf_total"] for row in rows),
-        "dirty_total": sum(row["dirty"] for row in rows),
+        "dirty_total": 0,
+        "live": bool(refresh),
     }
 
 
@@ -388,7 +409,7 @@ def _validate_user_key(user_key: Any) -> str:
 
 
 async def bind_account(plugin: Any, user_key: Any, token: Any) -> dict[str, Any]:
-    """管理员在 WebUI 中为某个 AstrBot 用户绑定/更新 Bangumi 个人令牌。"""
+    """管理员在 WebUI 中为某个 AstrBot 用户绑定/更新 Bangumi 个人令牌（并拉取收藏）。"""
     key = _validate_user_key(user_key)
     token_text = to_text(token).strip()
     if not token_text:
@@ -408,6 +429,8 @@ async def bind_account(plugin: Any, user_key: Any, token: Any) -> dict[str, Any]
         "username": to_text(me.get("username")),
         "nickname": to_text(me.get("nickname")) or to_text(me.get("username")),
         "user_id": me.get("id"),
+        "avatar": to_text(me.get("avatar")),
+        "sign": to_text(me.get("sign")),
         "logged_in_at": int(time.time()),
         "last_sync_at": int(old.get("last_sync_at") or 0)
         if old and old.get("user_id") == me.get("id")
@@ -416,47 +439,57 @@ async def bind_account(plugin: Any, user_key: Any, token: Any) -> dict[str, Any]
     await userdata.save_account(key, account)
     shelf = await userdata.get_shelf(key)
     sync_error = ""
-    outcome: dict[str, Any] = {}
+    outcome: dict[str, Any] = {"remote_total": 0, "truncated": False}
     try:
-        outcome = await sync_shelf(bangumi, account, shelf)
+        shelf, meta = await fetch_remote_shelf(bangumi, account)
         await userdata.save_shelf(key, shelf)
-        if not outcome.get("errors"):
-            account["last_sync_at"] = int(time.time())
-            await userdata.save_account(key, account)
-        else:
-            sync_error = to_text(outcome["errors"][0])
+        account["last_sync_at"] = int(time.time())
+        await userdata.save_account(key, account)
+        outcome = {
+            "remote_total": int(meta.get("remote_total") or 0),
+            "truncated": bool(meta.get("truncated")),
+        }
     except Exception as exc:  # noqa: BLE001
         sync_error = str(exc)
+        shelf = await userdata.get_shelf(key)
     refresh = getattr(plugin, "_refresh_feature_counts", None)
     if callable(refresh):
         await refresh()
+    summary = account_summary(key, account, shelf)
+    summary["sync_error"] = sync_error
+    message = f"已为 {key} 绑定 Bangumi 账号：{account['nickname']}"
+    if sync_error:
+        message += "（首次拉取收藏失败，稍后可在账号页点「刷新」重试）"
+    else:
+        message += f"；已从 Bangumi 拉取收藏 {len(shelf.get('items') or {})} 条"
     return {
-        "message": f"已为 {key} 绑定 Bangumi 账号：{account['nickname']}",
-        "account": account_summary(key, account, shelf),
+        "message": message,
+        "account": summary,
         "sync": outcome,
         "sync_error": sync_error,
     }
 
 
 async def logout_account(plugin: Any, user_key: Any) -> dict[str, Any]:
-    """退出指定用户的 Bangumi 登录（仅清账号，不清书架）。"""
+    """退出指定用户的 Bangumi 登录，并清除本地收藏缓存。"""
     key = _validate_user_key(user_key)
     userdata: UserDataStore = plugin.userdata
     account = await userdata.get_account(key)
     if not account:
         raise ValueError("未找到该用户的登录信息")
     await userdata.clear_account(key)
+    await userdata.clear_shelf(key)
     refresh = getattr(plugin, "_refresh_feature_counts", None)
     if callable(refresh):
         await refresh()
     return {
-        "message": f"已退出 {key} 的 Bangumi 登录（书架保留）",
+        "message": f"已退出 {key} 的 Bangumi 登录（本地收藏缓存已清除）",
         "user_key": key,
     }
 
 
 async def clear_user_shelf(plugin: Any, user_key: Any) -> dict[str, Any]:
-    """清空指定用户的本地书架（不影响 Bangumi 账号本身）。"""
+    """清除指定用户的本地收藏缓存（不影响 Bangumi 账号/远端收藏）。"""
     key = _validate_user_key(user_key)
     userdata: UserDataStore = plugin.userdata
     shelf = await userdata.get_shelf(key)
@@ -465,11 +498,14 @@ async def clear_user_shelf(plugin: Any, user_key: Any) -> dict[str, Any]:
     refresh = getattr(plugin, "_refresh_feature_counts", None)
     if callable(refresh):
         await refresh()
-    return {"message": f"已清空 {key} 的本地书架（{total} 条）", "user_key": key}
+    return {
+        "message": f"已清除 {key} 的本地收藏缓存（{total} 条）；下次查看会从 Bangumi 重新拉取",
+        "user_key": key,
+    }
 
 
 async def sync_account(plugin: Any, user_key: Any) -> dict[str, Any]:
-    """管理员触发指定用户的 Bangumi 双向同步。"""
+    """管理员触发：从 Bangumi 重新拉取该用户全部收藏（单向刷新，远端为准）。"""
     key = _validate_user_key(user_key)
     userdata: UserDataStore = plugin.userdata
     account = await userdata.get_account(key)
@@ -478,17 +514,25 @@ async def sync_account(plugin: Any, user_key: Any) -> dict[str, Any]:
     bangumi = getattr(plugin, "bangumi", None)
     if bangumi is None:
         raise ValueError("Bangumi 查询已在插件配置中关闭")
-    shelf = await userdata.get_shelf(key)
-    outcome = await sync_shelf(bangumi, account, shelf)
+    try:
+        shelf, meta = await fetch_remote_shelf(bangumi, account)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"从 Bangumi 刷新收藏失败：{str(exc)[:200]}") from exc
     await userdata.save_shelf(key, shelf)
-    if not outcome.get("errors"):
-        account["last_sync_at"] = int(time.time())
-        await userdata.save_account(key, account)
+    account["last_sync_at"] = int(time.time())
+    await userdata.save_account(key, account)
     refresh = getattr(plugin, "_refresh_feature_counts", None)
     if callable(refresh):
         await refresh()
     summary = account_summary(key, account, shelf)
-    return {"message": "同步完成", "account": summary, "sync": outcome}
+    return {
+        "message": f"已从 Bangumi 刷新收藏（{len(shelf.get('items') or {})} 条）",
+        "account": summary,
+        "sync": {
+            "remote_total": int(meta.get("remote_total") or 0),
+            "truncated": bool(meta.get("truncated")),
+        },
+    }
 
 
 # ---------------------------------------------------------------- 逐会话订阅

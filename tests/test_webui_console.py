@@ -257,8 +257,9 @@ def test_apply_config() -> None:
 
 
 def test_accounts() -> None:
-    print("\n[4] 用户登录信息管理（列表/绑定/退出/清空/同步）")
+    print("\n[4] 用户登录信息管理（列表/绑定/刷新/退出/清缓存；远端为准）")
     console = importlib.import_module(f"{PACKAGE}.core.console")
+    http_mod = importlib.import_module(f"{PACKAGE}.core.http")
     plugin, ctx, config, _ = make_plugin()
     bgm = v14.FakeBgm()
     plugin.bangumi = bgm
@@ -266,17 +267,27 @@ def test_accounts() -> None:
     res = run(console.bind_account(plugin, "aiocqhttp:alice", "valid-token"))
     check(
         "管理员绑定成功",
-        "已为 aiocqhttp:alice 绑定" in res["message"] and res["account"]["nickname"] == "测试员",
+        "已为 aiocqhttp:alice 绑定" in res["message"]
+        and res["account"]["nickname"] == "测试员"
+        and "已从 Bangumi 拉取收藏 1 条" in res["message"],
+        res["message"],
     )
     check(
-        "绑定后自动拉取收藏",
-        res["account"]["shelf_total"] == 1 and res["account"]["last_sync_at"] > 0,
+        "绑定后自动拉取收藏（不是推送本地）",
+        res["account"]["shelf_total"] == 1
+        and res["account"]["last_sync_at"] > 0
+        and res["sync"]["remote_total"] == 1
+        and not bgm.post_calls,
         str(res["account"]),
     )
     check("绑定响应不含令牌", "valid-token" not in json.dumps(res, ensure_ascii=False))
     check(
         "账号确实保存到 storage",
         run(plugin.userdata.get_account("aiocqhttp:alice"))["access_token"] == "valid-token",
+    )
+    check(
+        "账号保存 Bangumi 资料（头像/签名，用于个人主页）",
+        run(plugin.userdata.get_account("aiocqhttp:alice")).get("sign") == "看番，然后写代码。",
     )
 
     res2 = run(console.bind_account(plugin, "telegram:bob", "valid-token"))
@@ -293,6 +304,22 @@ def test_accounts() -> None:
     )
     check("列表响应不含令牌明文", "valid-token" not in json.dumps(listing, ensure_ascii=False))
 
+    # WebUI 加载账号页：refresh=True → 先从 Bangumi 拉取最新收藏
+    bgm.collections[60001] = bgm._raw(60001, status=1, rate=0)
+    live_listing = run(console.list_accounts(plugin, refresh=True))
+    check("账号页实时拉取：live=True", live_listing.get("live") is True)
+    check(
+        "账号页实时拉取到远端新增",
+        live_listing["shelf_total"] == 4
+        and all(row["shelf_total"] == 2 for row in live_listing["accounts"]),
+        str([row["shelf_total"] for row in live_listing["accounts"]]),
+    )
+    check(
+        "实时列表无 dirty/待同步语义",
+        live_listing.get("dirty_total") == 0
+        and all(row.get("dirty") == 0 for row in live_listing["accounts"]),
+    )
+
     # 错误输入
     try:
         run(console.bind_account(plugin, "badkey", "valid-token"))
@@ -306,32 +333,79 @@ def test_accounts() -> None:
         check("无效令牌被拒", "401" in str(exc), str(exc))
     check("无效令牌未保存账号", run(plugin.userdata.get_account("aiocqhttp:carol")) is None)
 
-    # 立即同步：远端新增 → 拉取
-    bgm.collections[60001] = bgm._raw(60001, status=1)
+    # 刷新收藏：远端新增 → 单向拉取；不推送任何修改
+    bgm.collections[60002] = bgm._raw(60002, status=2, rate=6)
+    posts_before = len(bgm.post_calls)
+    patches_before = len(bgm.patch_calls)
     sync_res = run(console.sync_account(plugin, "aiocqhttp:alice"))
     check(
-        "管理员触发同步拉取远端新增",
-        sync_res["sync"]["pulled"] == 1 and sync_res["account"]["shelf_total"] == 2,
-        str(sync_res.get("sync")),
+        "管理员触发刷新：单向拉取远端新增",
+        sync_res["account"]["shelf_total"] == 3
+        and sync_res["sync"]["remote_total"] == 3
+        and "已从 Bangumi 刷新收藏" in sync_res["message"],
+        str(sync_res)[:240],
     )
-    check("同步更新时间", sync_res["account"]["last_sync_at"] > 0)
+    check(
+        "刷新只拉取不推送",
+        len(bgm.post_calls) == posts_before and len(bgm.patch_calls) == patches_before,
+    )
+    check("刷新更新时间", sync_res["account"]["last_sync_at"] > 0)
 
-    # 清空书架：账号保留，书架清空
+    # 拉取失败：列表保留缓存 + 标记 sync_error；手动刷新报可读错误
+    original_fetch = bgm.fetch_all_user_collections
+
+    async def _boom(*args, **kwargs):
+        raise http_mod.HttpError("模拟离线", status=503)
+
+    bgm.fetch_all_user_collections = _boom
+    degraded = run(console.list_accounts(plugin, refresh=True))
+    check(
+        "账号页拉取失败保留缓存并标记 sync_error",
+        degraded["total"] == 2
+        and degraded["shelf_total"] == 5
+        and all("模拟离线" in row["sync_error"] for row in degraded["accounts"]),
+        str(degraded)[:260],
+    )
+    try:
+        run(console.sync_account(plugin, "aiocqhttp:alice"))
+        check("刷新失败返回可读错误", False)
+    except ValueError as exc:
+        check(
+            "刷新失败返回可读错误",
+            "从 Bangumi 刷新收藏失败" in str(exc) and "模拟离线" in str(exc),
+            str(exc),
+        )
+    bgm.fetch_all_user_collections = original_fetch
+
+    # 清除缓存：只清本地缓存，账号保留；下次加载自动从远端重新拉取
     cleared = run(console.clear_user_shelf(plugin, "aiocqhttp:alice"))
-    check("清空书架提示", "已清空" in cleared["message"])
-    check("清空后账号仍在", run(plugin.userdata.get_account("aiocqhttp:alice")) is not None)
-    check("清空后书架为空", len(run(plugin.userdata.get_shelf("aiocqhttp:alice"))["items"]) == 0)
+    check(
+        "清除缓存提示（非清空远端）",
+        "已清除" in cleared["message"]
+        and "缓存" in cleared["message"]
+        and "重新拉取" in cleared["message"],
+    )
+    check("清除后账号仍在", run(plugin.userdata.get_account("aiocqhttp:alice")) is not None)
+    check(
+        "清除后本地缓存为空", len(run(plugin.userdata.get_shelf("aiocqhttp:alice"))["items"]) == 0
+    )
+    refetched = run(console.list_accounts(plugin, refresh=True))
+    check(
+        "清除缓存后下次加载自动重新拉取",
+        refetched["accounts"][0]["shelf_total"] == 3,
+        str([(r["sender_id"], r["shelf_total"]) for r in refetched["accounts"]]),
+    )
 
-    # 退出登录：仅删除账号，书架保留
-    run(console.bind_account(plugin, "aiocqhttp:alice", "valid-token"))
+    # 退出登录：删除账号并清除缓存（不再保留本地方向的书架）
     before_shelf = len(run(plugin.userdata.get_shelf("aiocqhttp:alice"))["items"])
     out = run(console.logout_account(plugin, "aiocqhttp:alice"))
-    check("退出登录提示", "已退出" in out["message"])
+    check("退出登录提示", "已退出" in out["message"] and "缓存已清除" in out["message"])
     check("退出后账号删除", run(plugin.userdata.get_account("aiocqhttp:alice")) is None)
     check(
-        "退出后书架保留",
-        len(run(plugin.userdata.get_shelf("aiocqhttp:alice"))["items"]) == before_shelf
-        and before_shelf > 0,
+        "退出后本地缓存清除（远端收藏不受影响）",
+        len(run(plugin.userdata.get_shelf("aiocqhttp:alice"))["items"]) == 0
+        and before_shelf > 0
+        and len([row for row in bgm.collections.values() if row]) >= 3,
     )
     try:
         run(console.logout_account(plugin, "aiocqhttp:alice"))
@@ -824,6 +898,53 @@ def test_frontend_static() -> None:
         and 'dataset.role = "time"' in js
         and "data-sub-action" in js
         and "subscriptions/action" in js,
+    )
+    check(
+        "自定义确认弹窗替代 window.confirm（iframe 安全）",
+        all(
+            f'id="{x}"' in html
+            for x in (
+                "confirm-modal",
+                "confirm-title",
+                "confirm-message",
+                "confirm-ok",
+                "confirm-cancel",
+            )
+        )
+        and "function confirmDialog(" in js
+        and "settleConfirm(" in js
+        and "bindConfirmModal" in js
+        and "window.confirm("
+        not in js.replace(
+            'resolve(typeof window.confirm === "function" ? window.confirm(message) : true);',
+            "",
+        ),
+    )
+    check(
+        "订阅移除 / 账号退出与清缓存均走自定义确认弹窗",
+        js.count("await confirmDialog(") >= 3
+        and "移除该会话的订阅记录" in js
+        and "清除本地收藏缓存" in js
+        and "退出 Bangumi 登录" in js,
+    )
+    check(
+        "自定义确认弹窗样式齐全",
+        ".confirm-backdrop" in css
+        and ".confirm-dialog" in css
+        and ".confirm-actions" in css
+        and "confirm-ok" in html
+        and 'role="dialog"' in html
+        and 'aria-modal="true"' in html,
+    )
+    check(
+        "账号页改为远端为准文案（无待同步/清空书架旧按钮）",
+        "待同步" not in html
+        and "待同步" not in js
+        and "立即同步" not in html
+        and "清空书架" not in html
+        and "刷新收藏" in js
+        and "清除缓存" in js
+        and "已从 Bangumi 实时拉取" in js,
     )
     check(
         "JS 渲染全部动态字段",

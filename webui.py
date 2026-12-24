@@ -241,7 +241,8 @@ class WebUIMixin:
         from .core import console
 
         try:
-            data = await console.list_accounts(self)
+            # 每次加载账号页：先从 Bangumi 拉取各用户最新收藏（远端为准）
+            data = await console.list_accounts(self, refresh=True)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"{LOG_PREFIX} 读取用户登录信息失败：{type(exc).__name__}: {exc}")
             return _error_response("读取用户登录信息失败", status_code=500)

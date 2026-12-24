@@ -137,8 +137,9 @@ MOCK_ACCOUNTS = {
             "last_sync_at": 1798003600,
             "shelf_total": 5,
             "by_status": {"1": 1, "2": 2, "3": 2},
-            "dirty": 1,
+            "dirty": 0,
             "has_token": True,
+            "sync_error": "",
         },
         {
             "user_key": "telegram:20002",
@@ -153,11 +154,13 @@ MOCK_ACCOUNTS = {
             "by_status": {"1": 2},
             "dirty": 0,
             "has_token": True,
+            "sync_error": "",
         },
     ],
     "total": 2,
     "shelf_total": 7,
-    "dirty_total": 1,
+    "dirty_total": 0,
+    "live": True,
 }
 
 MOCK_SUBSCRIPTIONS = {
@@ -344,7 +347,7 @@ def mock_bridge_script() -> str:
         "    }\n"
         "    if (path === 'accounts/action') {\n"
         "      window.__lastAccountAction = body;\n"
-        "      const labels = { bind: '已绑定 Bangumi 账号', sync: '同步完成', logout: '已退出 Bangumi 登录（书架保留）', clear_shelf: '已清空本地书架' };\n"
+        "      const labels = { bind: '已绑定 Bangumi 账号', sync: '已从 Bangumi 刷新收藏（7 条）', logout: '已退出 Bangumi 登录（本地收藏缓存已清除）', clear_shelf: '已清除本地收藏缓存（5 条）；下次查看会从 Bangumi 重新拉取' };\n"
         "      return { ok: true, message: labels[body.action] || '操作完成' };\n"
         "    }\n"
         "    if (path === 'subscriptions/action') {\n"
@@ -787,10 +790,43 @@ def main() -> int:
             page.wait_for_timeout(1000)
             check("新增表单自动收起", page.locator("#subscription-form-wrap.hidden").count() == 1)
 
-            # 移除订阅（带确认）
-            before_dialogs = len(dialogs)
+            # 移除订阅：自定义确认弹窗（不使用 window.confirm，AstrBot iframe 可能禁用原生弹窗）
             first_card = page.locator("#subscriptions-list .subscription-card").first
             first_card.locator('[data-sub-action="delete"]').click()
+            page.wait_for_selector("#confirm-modal:not(.hidden)")
+            check("移除订阅弹出自定义确认弹窗", page.is_visible("#confirm-modal"))
+            check(
+                "移除确认弹窗文案",
+                page.text_content("#confirm-title") == "移除会话订阅"
+                and "移除该会话的订阅记录" in (page.text_content("#confirm-message") or ""),
+                (page.text_content("#confirm-title") or "")
+                + " / "
+                + (page.text_content("#confirm-message") or ""),
+            )
+            check(
+                "确认前尚未提交删除",
+                page.evaluate(
+                    "window.__lastSubscriptionAction && window.__lastSubscriptionAction.action"
+                )
+                != "delete",
+            )
+            # 取消：弹窗关闭、记录仍在
+            page.click("#confirm-cancel")
+            page.wait_for_selector("#confirm-modal.hidden", state="attached")
+            check(
+                "取消移除后不发送请求且记录保留",
+                page.evaluate(
+                    "window.__lastSubscriptionAction && window.__lastSubscriptionAction.action"
+                )
+                != "delete"
+                and page.locator("#subscriptions-list .subscription-card").count() == 5,
+            )
+            # 再次移除并确认
+            page.locator("#subscriptions-list .subscription-card").first.locator(
+                '[data-sub-action="delete"]'
+            ).click()
+            page.wait_for_selector("#confirm-modal:not(.hidden)")
+            page.click("#confirm-ok")
             page.wait_for_function(
                 "window.__lastSubscriptionAction && window.__lastSubscriptionAction.action === 'delete'"
             )
@@ -800,13 +836,16 @@ def main() -> int:
                 action.get("scope") == "group:aiocqhttp:10001",
                 str(action),
             )
-            check(
-                "移除订阅弹出确认",
-                len(dialogs) == before_dialogs + 1 and "移除该会话的订阅记录" in dialogs[-1],
-                str(dialogs[-1:]),
-            )
             page.wait_for_function(
                 "document.getElementById('banner').textContent.includes('已移除该会话的订阅记录')"
+            )
+            page.wait_for_function(
+                "document.querySelectorAll('#subscriptions-list .subscription-card').length === 4"
+            )
+            check(
+                "确认后移除生效（列表 5→4）",
+                page.locator("#subscriptions-list .subscription-card").count() == 4
+                and page.locator("#confirm-modal.hidden").count() == 1,
             )
 
             # ---------------------------------------------------------- 用户账号
@@ -829,26 +868,39 @@ def main() -> int:
                 "aiocqhttp:10001" in accounts_text and "telegram:20002" in accounts_text,
             )
             check(
-                "登录时间/上次同步展示",
+                "登录时间/上次拉取展示",
                 "登录时间" in accounts_text
-                and "上次同步" in accounts_text
+                and "上次拉取" in accounts_text
                 and "尚未同步" not in accounts_text[: accounts_text.find("telegram:20002")],
             )
             check(
-                "书架/待同步展示", "5 条 · 1 条待同步" in accounts_text and "2 条" in accounts_text
+                "收藏条目实时拉取展示",
+                "5 条 · 已从 Bangumi 实时拉取" in accounts_text
+                and "2 条 · 已从 Bangumi 实时拉取" in accounts_text,
             )
             check(
                 "账号统计条 4 项",
                 page.locator("#accounts-stats .mini-stat").count() == 4
                 and page.text_content("#accounts-total") == "2"
                 and page.text_content("#accounts-shelf") == "7"
-                and page.text_content("#accounts-dirty") == "1",
+                and page.text_content("#accounts-mode") == "Bangumi 实时"
+                and page.locator("#accounts-dirty").count() == 0,
+            )
+            check(
+                "账号页已无待同步/待推送文案",
+                "待同步" not in accounts_text and "立即同步" not in accounts_text,
             )
             check(
                 "账号操作按钮齐全",
                 page.locator('#accounts-list [data-account-action="sync"]').count() == 2
                 and page.locator('#accounts-list [data-account-action="logout"]').count() == 2
                 and page.locator('#accounts-list [data-account-action="clear_shelf"]').count() == 2,
+            )
+            check(
+                "账号操作按钮文案（刷新收藏/退出登录/清除缓存）",
+                "刷新收藏" in accounts_text
+                and "退出登录" in accounts_text
+                and "清除缓存" in accounts_text,
             )
             check("账号页不含令牌字段", "access_token" not in accounts_text)
 
@@ -879,7 +931,7 @@ def main() -> int:
             page.wait_for_timeout(1000)
             check("绑定成功后表单自动收起", page.locator("#account-form-wrap.hidden").count() == 1)
 
-            # 立即同步（无确认框）
+            # 刷新收藏（无确认框，直接执行）
             page.locator("#accounts-list .account-card").first.locator(
                 '[data-account-action="sync"]'
             ).click()
@@ -887,23 +939,33 @@ def main() -> int:
                 "window.__lastAccountAction && window.__lastAccountAction.action === 'sync'"
             )
             action = page.evaluate("window.__lastAccountAction")
-            check("同步提交 user_key", action.get("user_key") == "aiocqhttp:10001", str(action))
+            check("刷新提交 user_key", action.get("user_key") == "aiocqhttp:10001", str(action))
             page.wait_for_function(
-                "document.getElementById('banner').textContent.includes('同步完成')"
+                "document.getElementById('banner').textContent.includes('已从 Bangumi 刷新收藏')"
             )
+            check("刷新收藏不弹确认框", page.locator("#confirm-modal.hidden").count() == 1)
 
-            # 退出登录（需确认）
-            before_dialogs = len(dialogs)
+            # 退出登录（自定义确认弹窗）
             page.locator("#accounts-list .account-card").first.locator(
                 '[data-account-action="logout"]'
             ).click()
-            page.wait_for_function(
-                "window.__lastAccountAction && window.__lastAccountAction.action === 'logout'"
+            page.wait_for_selector("#confirm-modal:not(.hidden)")
+            check(
+                "退出登录弹出自定义确认弹窗",
+                page.text_content("#confirm-title") == "退出 Bangumi 登录"
+                and "清除本地收藏缓存" in (page.text_content("#confirm-message") or ""),
+                (page.text_content("#confirm-title") or "")
+                + " / "
+                + (page.text_content("#confirm-message") or ""),
             )
             check(
-                "退出登录弹出确认",
-                len(dialogs) == before_dialogs + 1 and "退出 Bangumi 登录" in dialogs[-1],
-                str(dialogs),
+                "确认前尚未提交退出",
+                page.evaluate("window.__lastAccountAction && window.__lastAccountAction.action")
+                != "logout",
+            )
+            page.click("#confirm-ok")
+            page.wait_for_function(
+                "window.__lastAccountAction && window.__lastAccountAction.action === 'logout'"
             )
             action = page.evaluate("window.__lastAccountAction")
             check("退出提交 user_key", action.get("user_key") == "aiocqhttp:10001", str(action))
@@ -911,26 +973,32 @@ def main() -> int:
                 "document.getElementById('banner').textContent.includes('已退出')"
             )
 
-            # 清空书架（需确认）
-            before_dialogs = len(dialogs)
+            # 清除本地缓存（自定义确认弹窗）
             page.locator("#accounts-list .account-card").first.locator(
                 '[data-account-action="clear_shelf"]'
             ).click()
+            page.wait_for_selector("#confirm-modal:not(.hidden)")
+            check(
+                "清除缓存弹出自定义确认弹窗",
+                page.text_content("#confirm-title") == "清除本地收藏缓存"
+                and "不会删除 Bangumi 网站上的收藏"
+                in (page.text_content("#confirm-message") or ""),
+                (page.text_content("#confirm-title") or "")
+                + " / "
+                + (page.text_content("#confirm-message") or ""),
+            )
+            page.click("#confirm-ok")
             page.wait_for_function(
                 "window.__lastAccountAction && window.__lastAccountAction.action === 'clear_shelf'"
             )
             check(
-                "清空书架弹出确认",
-                len(dialogs) == before_dialogs + 1 and "清空该用户的本地书架" in dialogs[-1],
-                str(dialogs),
-            )
-            check(
-                "清空提交 user_key",
+                "清除缓存提交 user_key",
                 page.evaluate("window.__lastAccountAction").get("user_key") == "aiocqhttp:10001",
             )
             page.wait_for_function(
-                "document.getElementById('banner').textContent.includes('已清空')"
+                "document.getElementById('banner').textContent.includes('已清除本地收藏缓存')"
             )
+            check("自定义弹窗全程替代 window.confirm（无原生 dialog）", dialogs == [], str(dialogs))
 
             # 视觉层检查：渐变主按钮、玻璃卡片、侧栏
             check(

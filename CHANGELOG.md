@@ -2,6 +2,35 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.5] - 2026-12-24
+
+### 修复
+
+- **WebUI 订阅「移除」按钮点不动**：
+  - 根因：AstrBot 插件页面在 Dashboard iframe 中运行，部分环境会禁用原生 `window.confirm`；旧版「移除」、账号「退出登录」、账号「清除缓存」先调用 `window.confirm`，被拦截时直接 `return`；
+  - 新增页面内自定义确认弹窗（`#confirm-modal`：标题/说明/取消/确认，支持 ESC、点遮罩取消、焦点还原、防重复）；订阅「移除」与账号敏感操作全部改用它，不再调用原生 confirm；「移除」确认后才提交 `delete`；
+  - 修复后点「移除」→ 弹窗 → 确认 → 列表即时减少并显示「已移除该会话的订阅记录」；E2E 新增取消/确认、5→4、无原生 dialog 断言。
+
+### 变更：取消双向同步，改为 Bangumi 远端为准（remote-first）
+
+- `core/shelf.py`：**删除 `sync_shelf` / `push_shelf_entry` / dirty / 冲突合并 / 待推送队列**；新增 `fetch_remote_shelf`（每次全新拉取全部收藏，最多 500 条，覆盖缓存快照）与 `update_remote_collection`（先读 Bangumi 当前条目收藏 → 保留已有评分/短评/标签/进度 → 合并本次修改 → `POST` 直写；动画/三次元进度继续走剧集收藏 API，书籍走 `ep_status`）；收藏条目不再带 `dirty` / `progress_dirty`；
+- `core/bangumi.py`：新增 `get_user_collection(username, subject_id, token)`（单条远端收藏；404 返回 None）；`get_me` 增加 `avatar_large` / `sign` / `reg_time` / `user_group`；
+- `features.py`：所有书架相关指令改远端为准——`/想看|在看|看过|搁置|抛弃`、`/评分`、`/短评`、`/进度` 直写 Bangumi（失败当次报错，不写本地假数据）；`/书架`、`/我的`、`/统计`、`/账号` 每次先自动拉取；`/登录` 自动拉取收藏；`/登出` 清账号+缓存；`/同步`（新增别名 `刷新`/`refresh`）改为单向重新拉取；`/书架` 拉取失败直接报错，不展示过期缓存；
+- `core/console.py` + `webui.py`：WebUI 账号页每次加载 `list_accounts(refresh=True)` 先逐个从 Bangumi 拉取最新收藏（失败保留缓存并标 `sync_error`）；绑定/刷新只拉取不推送；退出登录清除账号+本地缓存；「清空书架」改为「清除缓存」；去掉「待同步」/dirty 展示，新增「刷新收藏」「清除缓存」「上次拉取」；
+- 旧 `dirty` 本地数据不再迁移或推送（升级后第一次读取即以 Bangumi 远端覆盖缓存）。
+
+### 新增：Bangumi 个人主页图卡
+
+- 新指令 `/冻鳗 我的`（别名 `资料` / `个人` / `名片` / `profile` / `me`）；`/冻鳗 统计` 也渲染同款图卡，纯文本偏好/渲染不可用时降级完整文本；
+- 每次调用实时拉取 `/v0/me` + 全部收藏（最多 500 条），展示头像、昵称、`@username`、UID、签名、注册时间；收藏总数 / 已评分 / 平均分 / 追番集数；在看/想看/看过/搁置/抛弃与类型分布条；常用标签 Top 10；高分作品 Top 4（真实封面 + ★ 评分）；最近更新 5 条；短评数与超 500 条提示；
+- 新增 `core/profile.py`（统计/文本）、`core/cards.py::profile_card`、`templates/card_profile.html`（渐变资料头图 + 776px 卡片）、`render.py` 映射；`digest-card` 之外的**第 7 套模板**；
+- 真实公开用户数据（500 条收藏）渲染验证：头像/资料/统计/分布/标签/4 张高分封面/最近更新完整；新截图 `docs/screenshots/profile-card.jpg`。
+
+### 文档 / 测试
+
+- README / README_EN 新增 v1.4.5 说明、FAQ（移除按钮失效、远端为准、主页卡、登出清缓存）、命令表、账号页说明；CONTRIBUTING 增加远端为准 / 确认弹窗 / 个人主页约定；metadata、i18n、帮助文本更新；
+- 离线测试 **1105 项**全过（v14 219、console 142、cards 158、smoke 200、storage 40 等）；Dashboard E2E **112 项**；真实 AstrBot 4.30.5 宿主 **62 项**（46 个指令、7 条路由、真实 KV）；ruff / 严格合规 78 项通过。
+
 ## [1.4.4] - 2026-12-24
 
 ### 修复

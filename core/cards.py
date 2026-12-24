@@ -426,3 +426,78 @@ def digest_card(
         "error": clip(error, 120),
         "footer": clip(footer, 120),
     }
+
+
+def profile_card(*, stats: dict[str, Any] | None = None, footer: str = "") -> dict:
+    """Bangumi 个人主页卡：资料 + 收藏状态/类型/标签/高分作品/最近更新。"""
+    stats = stats or {}
+    status_rows = [
+        {
+            "name": clip(row.get("name"), 6),
+            "count": int(row.get("count") or 0),
+            "pct": max(0, min(100, int(row.get("pct") or 0))),
+            "color": to_text(row.get("color")) or "#8b7cf6",
+        }
+        for row in (stats.get("status_rows") or [])
+        if isinstance(row, dict)
+    ]
+    type_rows = [
+        {
+            "name": clip(row.get("name"), 8),
+            "count": int(row.get("count") or 0),
+            "pct": max(0, min(100, int(row.get("pct") or 0))),
+            "color": to_text(row.get("color")) or "#8b7cf6",
+        }
+        for row in (stats.get("type_rows") or [])
+        if isinstance(row, dict)
+    ]
+    tag_rows = [
+        {"name": clip(row.get("name"), 14), "count": int(row.get("count") or 0)}
+        for row in (stats.get("tag_rows") or [])
+        if isinstance(row, dict)
+    ]
+    top_works = [
+        {
+            "title": clip(work.get("title"), 26),
+            "cover": to_text(work.get("image") or work.get("cover")),
+            "rate": int(work.get("rate") or 0),
+            "type": clip(work.get("type"), 8),
+        }
+        for work in (stats.get("top_works") or [])
+        if isinstance(work, dict)
+    ]
+    recent = [
+        {
+            "title": clip(item.get("title"), 24),
+            "status": clip(item.get("status"), 6),
+            "rate": int(item.get("rate") or 0),
+            "type": clip(item.get("type"), 8),
+            "updated": clip(item.get("updated"), 12),
+        }
+        for item in (stats.get("recent") or [])
+        if isinstance(item, dict)
+    ]
+    avg_score = float(stats.get("avg_score") or 0.0)
+    return {
+        "kind": "profile",
+        "badge": "BANGUMI PROFILE",
+        "nickname": clip(stats.get("nickname") or "Bangumi 用户", 24),
+        "username": clip(stats.get("username"), 28),
+        "user_id": int(stats.get("user_id") or 0),
+        "avatar": to_text(stats.get("avatar")),
+        "sign": clip(stats.get("sign"), 90) if stats.get("sign") else "",
+        "reg_time": clip(stats.get("reg_time"), 12),
+        "total": int(stats.get("total") or 0),
+        "rated_count": int(stats.get("rated_count") or 0),
+        "avg_score_text": f"{avg_score:.2f}",
+        "episode_total": int(stats.get("episode_total") or 0),
+        "comment_count": int(stats.get("comment_count") or 0),
+        "status_rows": status_rows,
+        "type_rows": type_rows,
+        "tag_rows": tag_rows,
+        "top_works": top_works,
+        "recent": recent,
+        "updated_label": clip(stats.get("updated_label"), 20),
+        "truncated": bool(stats.get("truncated")),
+        "footer": clip(footer, 120),
+    }

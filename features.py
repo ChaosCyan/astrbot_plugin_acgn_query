@@ -2,7 +2,7 @@
 
 包含：
 - AniList：多站评分对比、本季新番、相似推荐；
-- Bangumi 个人令牌登录（多用户隔离）、个人书架、双向同步；
+- Bangumi 个人令牌登录（多用户隔离）、**远端为准**的收藏管理、个人主页图卡；
 - trace.moe 以图搜番；
 - 订阅每日 ACGN 简报（后台循环 + ``context.send_message`` 主动推送）；
 - 猜番互动小游戏与随机盲盒。
@@ -38,6 +38,7 @@ from .core.digest import (
     parse_digest_time,
 )
 from .core.logging_utils import log_failure as _log_failure
+from .core.profile import build_profile_stats, compose_profile_text
 from .core.quiz import build_quiz, parse_choice
 from .core.shelf import (
     SHELF_VERSION,
@@ -46,13 +47,12 @@ from .core.shelf import (
     SUBJECT_TYPE_LABELS,
     UserDataStore,
     entry_from_subject,
-    format_shelf_stats,
+    fetch_remote_shelf,
     format_shelf_text,
     parse_status,
-    push_shelf_entry,
     shelf_stats,
     sorted_shelf_entries,
-    sync_shelf,
+    update_remote_collection,
     user_key_from_event,
 )
 from .core.utils import clamp, to_text
@@ -61,9 +61,12 @@ LOGIN_HELP = (
     "🔑 Bangumi 账号登录\n"
     "1. 浏览器登录 https://bgm.tv 后打开 https://next.bgm.tv/demo/access-token 生成个人令牌；\n"
     "2. **在私聊中**发送：/冻鳗 登录 <个人令牌>（令牌等同密码，请勿在群里粘贴）；\n"
-    "3. 登录成功后可用 /冻鳗 想看、在看、看过、评分、进度、书架、同步 等指令；\n"
-    "4. /冻鳗 账号 查看状态，/冻鳗 登出 退出登录；\n"
-    "5. 管理员也可在 AstrBot 插件的 WebUI 控制台「用户账号」页代为绑定/更新/退出/清空书架/同步。\n"
+    "3. 登录成功后可用 /冻鳗 想看、在看、看过、抛弃 等指令**直接管理 Bangumi 收藏**"
+    "（评分、短评、进度同样直接写入 Bangumi，立即生效）；\n"
+    "4. /冻鳗 我的（或 /冻鳗 统计）把 Bangumi 资料 + 收藏统计渲染成个人主页图片；"
+    "/冻鳗 书架、/冻鳗 我的 每次都会先自动从 Bangumi 实时拉取；\n"
+    "5. /冻鳗 账号 查看状态，/冻鳗 登出 退出登录（同时清除本地缓存）；\n"
+    "6. 管理员也可在 AstrBot 插件的 WebUI 控制台「用户账号」页代为绑定/更新/退出/清除缓存/刷新。\n"
     "每个 AstrBot 用户的登录信息与书架相互独立；个人令牌在 WebUI 中也绝不显示。"
 )
 
@@ -174,55 +177,40 @@ class FeatureCommandsMixin:
     def _need_login_text() -> str:
         return "还没有登录 Bangumi 账号。发送 /冻鳗 登录 查看登录方法（需在私聊中提交个人令牌）。"
 
-    def _prepare_entry(
-        self,
-        shelf: dict[str, Any],
-        subject: dict[str, Any],
-        **updates: Any,
-    ) -> dict[str, Any]:
-        sid = str(subject.get("id"))
-        existing = (shelf.get("items") or {}).get(sid)
-        base = entry_from_subject(subject)
-        if isinstance(existing, dict):
-            entry = dict(existing)
-            for key in ("title", "original", "image", "eps", "date", "score", "subject_type"):
-                if not entry.get(key):
-                    entry[key] = base.get(key)
-        else:
-            entry = dict(base)
-            entry["status"] = 0
-        entry.update(updates)
-        entry["dirty"] = True
-        entry["updated_at"] = int(time.time())
-        return entry
+    async def _refresh_remote_shelf(
+        self, user_key: str, account: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """每次需要书架信息：先从 Bangumi 重新拉取全部收藏，覆盖本地缓存快照。"""
+        shelf, meta = await fetch_remote_shelf(self.bangumi, account)
+        await self.userdata.save_shelf(user_key, shelf)
+        account["last_sync_at"] = int(time.time())
+        await self.userdata.save_account(user_key, account)
+        await self._refresh_feature_counts()
+        return shelf, meta
 
-    async def _persist_shelf_entry(
+    async def _update_remote_entry(
         self,
         user_key: str,
         account: dict[str, Any],
-        shelf: dict[str, Any],
-        entry: dict[str, Any],
-    ) -> tuple[bool, str]:
-        """写本地书架并立即尝试推送到 Bangumi；失败保留 dirty 以等待 /同步。"""
+        subject: dict[str, Any],
+        **updates: Any,
+    ) -> dict[str, Any]:
+        """直接写 Bangumi（先读远端现有收藏），成功后把最新条目写入缓存。"""
+        entry = await update_remote_collection(self.bangumi, account, subject, **updates)
+        shelf = await self.userdata.get_shelf(user_key)
         shelf.setdefault("items", {})[str(entry["subject_id"])] = entry
         shelf["version"] = SHELF_VERSION
+        shelf["updated_at"] = int(time.time())
         await self.userdata.save_shelf(user_key, shelf)
-        token = to_text(account.get("access_token"))
-        try:
-            await push_shelf_entry(self.bangumi, token, entry)
-        except Exception as exc:  # noqa: BLE001
-            return False, str(exc)
-        entry["dirty"] = False
-        entry["progress_dirty"] = False
-        entry["updated_at"] = int(time.time())
-        await self.userdata.save_shelf(user_key, shelf)
-        return True, ""
+        await self._refresh_feature_counts()
+        return entry
 
     @staticmethod
-    def _sync_feedback(note: str, synced: bool, error: str = "") -> str:
-        if synced:
-            return f"{note}（已同步到 Bangumi）"
-        return f"{note}（已保存到本地；Bangumi 同步失败：{error[:160]}，稍后 /冻鳗 同步 重试）"
+    def _remote_error_text(action: str, exc: Exception) -> str:
+        return (
+            f"{action}失败：{str(exc)[:200]}\n"
+            "未写入任何本地假数据；请检查 Bangumi 令牌 / 网络后重试。"
+        )
 
     # ================================================================ AniList
     async def _find_anilist_media(self, subject: dict[str, Any]) -> dict[str, Any] | None:
@@ -703,60 +691,71 @@ class FeatureCommandsMixin:
             "username": me.get("username") or "",
             "nickname": me.get("nickname") or me.get("username") or "",
             "user_id": me.get("id"),
+            "avatar": me.get("avatar") or "",
+            "sign": me.get("sign") or "",
             "logged_in_at": int(time.time()),
             "last_sync_at": int(old_account.get("last_sync_at") or 0)
             if old_account and old_account.get("user_id") == me.get("id")
             else 0,
         }
         await self.userdata.save_account(user_key, account)
-        shelf = await self.userdata.get_shelf(user_key)
         sync_note = ""
         try:
-            outcome = await sync_shelf(self.bangumi, account, shelf)
-            await self.userdata.save_shelf(user_key, shelf)
-            if not outcome.get("errors"):
-                account["last_sync_at"] = int(time.time())
-                await self.userdata.save_account(user_key, account)
+            shelf, meta = await self._refresh_remote_shelf(user_key, account)
             sync_note = (
-                f"已同步 Bangumi 收藏：拉取 {outcome['pulled']} 条，推送 {outcome['pushed']} 条"
-                f"（远端共 {outcome['remote_total']} 条）"
+                f"已从 Bangumi 拉取收藏：{len(shelf.get('items') or {})} 条"
+                f"（远端返回 {meta.get('remote_total', 0)} 条）"
             )
-            if outcome.get("errors"):
-                sync_note += f"；部分推送失败：{outcome['errors'][0][:100]}"
+            if meta.get("truncated"):
+                sync_note += "；收藏超过 500 条，仅缓存前 500 条"
         except Exception as exc:  # noqa: BLE001
-            sync_note = f"登录成功，但首次同步失败：{str(exc)[:160]}（稍后可 /冻鳗 同步 重试）"
-        await self._refresh_feature_counts()
+            sync_note = f"登录成功，但首次拉取收藏失败：{str(exc)[:160]}（稍后可 /冻鳗 同步 重试）"
+            await self._refresh_feature_counts()
         yield event.plain_result(
             f"✅ 已登录 Bangumi：{account['nickname']}（@{account['username']}，UID {account['user_id']}）\n"
             f"{sync_note}\n"
             "个人令牌已保存在本插件存储中，不会显示在日志/面板里。\n"
-            "现在可以发送 /冻鳗 想看、/冻鳗 书架 等指令了。"
+            "现在可以直接用 /冻鳗 想看、在看、看过、抛弃 管理 Bangumi 收藏；"
+            "/冻鳗 我的 生成个人主页图片，/冻鳗 书架、/冻鳗 统计 会自动从 Bangumi 实时拉取。"
         )
 
+    @staticmethod
+    def _format_ts(value: Any) -> str:
+        try:
+            stamp = int(value or 0)
+        except (TypeError, ValueError):
+            stamp = 0
+        if stamp <= 0:
+            return "—"
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+
     async def _impl_cmd_account(self, event: AstrMessageEvent):
-        """查看当前 AstrBot 用户的 Bangumi 登录状态。"""
+        """查看当前 AstrBot 用户的 Bangumi 登录状态（并实时拉取书架信息）。"""
         event.stop_event()
-        user_key, account, shelf = await self._shelf_context(event)
+        user_key, account, _shelf = await self._shelf_context(event)
         if not account:
             yield event.plain_result(self._need_login_text())
             return
-        stats = shelf_stats(shelf)
-        dirty = sum(
-            1
-            for entry in (shelf.get("items") or {}).values()
-            if entry.get("dirty") or entry.get("progress_dirty")
-        )
         lines = [
             "🔐 Bangumi 账号状态",
             f"昵称：{account.get('nickname') or '—'}（@{account.get('username') or '—'}，UID {account.get('user_id') or '—'}）",
             "令牌：已保存（不显示）",
-            f"书架：{stats['total']} 部 ｜ 待同步：{dirty} 条",
-            "发送 /冻鳗 账号 查看，/冻鳗 登出 退出。",
         ]
+        if self.bangumi is not None:
+            try:
+                shelf, _meta = await self._refresh_remote_shelf(user_key, account)
+                stats = shelf_stats(shelf)
+                lines.append(f"书架：{stats['total']} 部（已从 Bangumi 实时拉取）")
+                lines.append(f"最近拉取：{self._format_ts(account.get('last_sync_at'))}")
+            except Exception as exc:  # noqa: BLE001
+                _log_failure("Bangumi 账号状态", exc)
+                lines.append(f"书架拉取失败：{str(exc)[:140]}")
+                lines.append("可稍后 /冻鳗 同步 重试；账号登录状态仍然有效。")
+        lines.append("发送 /冻鳗 登出 退出登录；/冻鳗 我的 生成个人主页卡。")
         yield event.plain_result("\n".join(lines))
 
     async def _impl_cmd_logout(self, event: AstrMessageEvent):
-        """退出当前用户的 Bangumi 登录（不清空其他用户）。"""
+        """退出当前用户的 Bangumi 登录（清除账号与本地缓存，不影响其他用户）。"""
         event.stop_event()
         user_key = user_key_from_event(event)
         account = await self.userdata.get_account(user_key)
@@ -764,61 +763,54 @@ class FeatureCommandsMixin:
             yield event.plain_result("当前没有登录 Bangumi 账号。")
             return
         await self.userdata.clear_account(user_key)
+        await self.userdata.clear_shelf(user_key)
         await self._refresh_feature_counts()
         yield event.plain_result(
             f"已退出 Bangumi 登录（{account.get('nickname') or account.get('username') or '用户'}）。\n"
-            "本地书架仍保留；重新登录同一账号会继续同步。"
+            "本地收藏缓存已清除（不再保留本地独立书架）；重新登录后会从 Bangumi 自动重新获取。"
         )
 
     async def _impl_cmd_sync(self, event: AstrMessageEvent):
-        """与 Bangumi 账号双向同步（拉取远端 + 推送本地 dirty 条目）。"""
+        """从 Bangumi 重新拉取全部收藏（单向刷新；已取消双向同步）。"""
         event.stop_event()
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
-        user_key, account, shelf = await self._shelf_context(event)
+        user_key, account, _shelf = await self._shelf_context(event)
         if not account:
             yield event.plain_result(self._need_login_text())
             return
         try:
-            outcome = await sync_shelf(self.bangumi, account, shelf)
-            await self.userdata.save_shelf(user_key, shelf)
-            if not outcome.get("errors"):
-                account["last_sync_at"] = int(time.time())
-                await self.userdata.save_account(user_key, account)
+            shelf, meta = await self._refresh_remote_shelf(user_key, account)
         except Exception as exc:  # noqa: BLE001
-            _log_failure("Bangumi 同步", exc)
-            yield event.plain_result(f"同步失败：{exc}")
+            _log_failure("Bangumi 刷新收藏", exc)
+            yield event.plain_result(f"从 Bangumi 刷新收藏失败：{str(exc)[:200]}")
             return
-        await self._refresh_feature_counts()
+        count = len(shelf.get("items") or {})
         lines = [
-            "🔄 双向同步完成",
-            f"拉取远端更新：{outcome['pulled']} 条 ｜ 远端共 {outcome['remote_total']} 条",
-            f"推送本地修改：{outcome['pushed']} 条 ｜ 远端删除了 {outcome['removed']} 条",
+            "🔄 已从 Bangumi 刷新收藏（远端为准，单向拉取）",
+            f"收藏：{count} 部 ｜ 远端返回 {meta.get('remote_total', count)} 条",
+            f"缓存更新时间：{self._format_ts(meta.get('fetched_at'))}",
         ]
-        if outcome.get("conflicts"):
-            lines.append(f"冲突处理：{outcome['conflicts']} 条（本地未同步修改优先）")
-        if outcome.get("truncated"):
-            lines.append("⚠️ 远端收藏超过单次同步上限（前 500 条）；本次跳过「远端已删除」判断。")
-        if outcome.get("errors"):
-            lines.append(f"⚠️ 部分条目推送失败：{outcome['errors'][0][:160]}（保留待下次同步）")
-        lines.append("本地书架已与 Bangumi 账号同步。")
+        if meta.get("truncated"):
+            lines.append("⚠️ 远端收藏超过 500 条，仅缓存前 500 条。")
+        lines.append("已取消双向同步：本地不再保留待推送修改，所有指令修改都直接写入 Bangumi。")
         yield event.plain_result("\n".join(lines))
 
-    # ================================================================ 书架
+    # ================================================================ 书架（远端为准）
     async def _impl_cmd_shelf_status(
         self,
         event: AstrMessageEvent,
         args: GreedyStr = GreedyStr,
         status: int = 1,
     ):
-        """把条目加入书架并设置状态（想看/在看/看过/搁置/抛弃）。"""
+        """直接写入 Bangumi 收藏状态（想看/在看/看过/搁置/抛弃）。"""
         event.stop_event()
         label = STATUS_NAMES.get(status, "想看")
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
-        user_key, account, shelf = await self._shelf_context(event)
+        user_key, account, _shelf = await self._shelf_context(event)
         if not account:
             yield event.plain_result(self._need_login_text())
             return
@@ -830,14 +822,18 @@ class FeatureCommandsMixin:
             if error:
                 yield event.plain_result(error)
             return
-        entry = self._prepare_entry(shelf, subject, status=status)
-        synced, err = await self._persist_shelf_entry(user_key, account, shelf, entry)
-        await self._refresh_feature_counts()
-        note = f"📚 已将《{entry.get('title')}》标记为「{label}」"
-        yield event.plain_result(self._sync_feedback(note, synced, err))
+        try:
+            entry = await self._update_remote_entry(user_key, account, subject, status=status)
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 收藏状态更新", exc)
+            yield event.plain_result(self._remote_error_text("写入 Bangumi 收藏状态", exc))
+            return
+        yield event.plain_result(
+            f"📚 已将《{entry.get('title')}》标记为「{label}」并写入 Bangumi。"
+        )
 
     async def _impl_cmd_rate(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """给条目评分：/冻鳗 评分 9（当前选择）或 /冻鳗 评分 <ID|名称> 9。"""
+        """直接写入 Bangumi 评分：/冻鳗 评分 9 或 /冻鳗 评分 <ID|名称> 9。"""
         event.stop_event()
         usage = "用法：/冻鳗 评分 <0-10>（使用当前选择）或 /冻鳗 评分 <ID|名称> <0-10>"
         if self.bangumi is None:
@@ -853,7 +849,7 @@ class FeatureCommandsMixin:
             yield event.plain_result(usage)
             return
         raw_subject = " ".join(tokens[:-1]).strip()
-        user_key, account, shelf = await self._shelf_context(event)
+        user_key, account, _shelf = await self._shelf_context(event)
         if not account:
             yield event.plain_result(self._need_login_text())
             return
@@ -864,21 +860,23 @@ class FeatureCommandsMixin:
             if error:
                 yield event.plain_result(error)
             return
-        existing = (shelf.get("items") or {}).get(str(subject.get("id")))
-        updates: dict[str, Any] = {"rate": rate}
-        if not existing:
-            updates["status"] = 2
-        entry = self._prepare_entry(shelf, subject, **updates)
-        synced, err = await self._persist_shelf_entry(user_key, account, shelf, entry)
+        try:
+            entry = await self._update_remote_entry(
+                user_key, account, subject, rate=rate, default_status=2
+            )
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 评分写入", exc)
+            yield event.plain_result(self._remote_error_text("写入 Bangumi 评分", exc))
+            return
         note = (
-            f"已清除《{entry.get('title')}》的评分"
+            f"已清除《{entry.get('title')}》的评分并写入 Bangumi。"
             if rate == 0
-            else f"⭐ 已为《{entry.get('title')}》评分：{rate}/10"
+            else f"⭐ 已为《{entry.get('title')}》评分：{rate}/10 并写入 Bangumi。"
         )
-        yield event.plain_result(self._sync_feedback(note, synced, err))
+        yield event.plain_result(note)
 
     async def _impl_cmd_comment(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """写短评：/冻鳗 短评 <文本>（当前选择）或 /冻鳗 短评 <ID> <文本>。"""
+        """直接写入 Bangumi 短评：/冻鳗 短评 <文本> 或 /冻鳗 短评 <ID> <文本>。"""
         event.stop_event()
         usage = "用法：/冻鳗 短评 <短评内容>（使用当前选择）或 /冻鳗 短评 <ID> <短评内容>"
         if self.bangumi is None:
@@ -895,7 +893,7 @@ class FeatureCommandsMixin:
             raw_subject = first
             comment = rest.strip()
         comment = comment[:500]
-        user_key, account, shelf = await self._shelf_context(event)
+        user_key, account, _shelf = await self._shelf_context(event)
         if not account:
             yield event.plain_result(self._need_login_text())
             return
@@ -906,17 +904,20 @@ class FeatureCommandsMixin:
             if error:
                 yield event.plain_result(error)
             return
-        existing = (shelf.get("items") or {}).get(str(subject.get("id")))
-        updates: dict[str, Any] = {"comment": comment}
-        if not existing:
-            updates["status"] = 2
-        entry = self._prepare_entry(shelf, subject, **updates)
-        synced, err = await self._persist_shelf_entry(user_key, account, shelf, entry)
-        note = f"📝 已为《{entry.get('title')}》保存短评（{len(comment)} 字）"
-        yield event.plain_result(self._sync_feedback(note, synced, err))
+        try:
+            entry = await self._update_remote_entry(
+                user_key, account, subject, comment=comment, default_status=2
+            )
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 短评写入", exc)
+            yield event.plain_result(self._remote_error_text("写入 Bangumi 短评", exc))
+            return
+        yield event.plain_result(
+            f"📝 已为《{entry.get('title')}》保存短评（{len(comment)} 字）并写入 Bangumi。"
+        )
 
     async def _impl_cmd_progress(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """更新观看进度：/冻鳗 进度 <集数>（当前选择）或 /冻鳗 进度 <ID|名称> <集数>。"""
+        """直接写入 Bangumi 观看进度：/冻鳗 进度 <集数> 或 /冻鳗 进度 <ID|名称> <集数>。"""
         event.stop_event()
         usage = "用法：/冻鳗 进度 <集数>（使用当前选择）或 /冻鳗 进度 <ID|名称> <集数>"
         if self.bangumi is None:
@@ -929,7 +930,7 @@ class FeatureCommandsMixin:
             return
         progress = int(tokens[-1])
         raw_subject = " ".join(tokens[:-1]).strip()
-        user_key, account, shelf = await self._shelf_context(event)
+        user_key, account, _shelf = await self._shelf_context(event)
         if not account:
             yield event.plain_result(self._need_login_text())
             return
@@ -951,25 +952,32 @@ class FeatureCommandsMixin:
         if eps_total and progress > eps_total:
             yield event.plain_result(f"进度 {progress} 超过了条目总集数 {eps_total}。")
             return
-        existing = (shelf.get("items") or {}).get(str(subject.get("id")))
-        updates: dict[str, Any] = {"ep_status": progress}
-        if subject_type in (2, 5):
-            updates["progress_dirty"] = True
-        if not existing or int(existing.get("status") or 0) in (0, 1) and progress > 0:
-            updates["status"] = 3
-        entry = self._prepare_entry(shelf, subject, **updates)
-        synced, err = await self._persist_shelf_entry(user_key, account, shelf, entry)
+        try:
+            entry = await self._update_remote_entry(
+                user_key,
+                account,
+                subject,
+                ep_status=progress,
+                default_status=3,
+                auto_doing=True,
+                push_episodes=subject_type in (2, 5),
+            )
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 进度写入", exc)
+            yield event.plain_result(self._remote_error_text("写入 Bangumi 观看进度", exc))
+            return
         total_text = f"/{eps_total}" if eps_total else ""
-        note = f"📺 已将《{entry.get('title')}》的进度更新为 {progress}{total_text} 集"
-        yield event.plain_result(self._sync_feedback(note, synced, err))
+        yield event.plain_result(
+            f"📺 已将《{entry.get('title')}》的进度更新为 {progress}{total_text} 集并写入 Bangumi。"
+        )
 
     async def _impl_cmd_shelf(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """查看个人书架（可按状态筛选）。"""
+        """实时从 Bangumi 拉取后查看个人书架（可按状态筛选）。"""
         event.stop_event()
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
-        user_key, account, shelf = await self._shelf_context(event)
+        user_key, account, _shelf = await self._shelf_context(event)
         if not account:
             yield event.plain_result(self._need_login_text())
             return
@@ -985,6 +993,14 @@ class FeatureCommandsMixin:
                 )
                 return
             label = STATUS_NAMES.get(filter_status, raw)
+        try:
+            shelf, meta = await self._refresh_remote_shelf(user_key, account)
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 书架刷新", exc)
+            yield event.plain_result(
+                f"从 Bangumi 获取书架失败：{str(exc)[:200]}\n请稍后重试；不会展示过期的本地缓存。"
+            )
+            return
         entries = sorted_shelf_entries(shelf, filter_status)
         stats = shelf_stats(shelf)
         if not entries:
@@ -998,8 +1014,6 @@ class FeatureCommandsMixin:
                 extras.append(f"★{int(entry.get('rate'))}")
             if int(entry.get("ep_status") or 0):
                 extras.append(f"进度 {int(entry.get('ep_status'))}")
-            if entry.get("dirty") or entry.get("progress_dirty"):
-                extras.append("待同步")
             left = STATUS_NAMES.get(int(entry.get("status") or 0), "—")
             rows.append(
                 {
@@ -1012,14 +1026,12 @@ class FeatureCommandsMixin:
             f"{STATUS_NAMES[code]} {stats['by_status'].get(code, 0)}" for code in STATUS_ORDER
         )
         subtitle = f"{account.get('nickname') or account.get('username') or ''} ｜ {stats['total']} 部 ｜ {status_summary}"
-        dirty = sum(
-            1
-            for entry in (shelf.get("items") or {}).values()
-            if entry.get("dirty") or entry.get("progress_dirty")
-        )
         note = f"还有 {max(0, len(entries) - 18)} 部未显示" if len(entries) > 18 else ""
-        if dirty:
-            note = (note + "；" if note else "") + f"{dirty} 条待同步，发送 /冻鳗 同步"
+        if meta.get("truncated"):
+            note = (note + "；" if note else "") + "远端收藏超过 500 条，仅显示前 500 条"
+        note = (
+            note + "；" if note else ""
+        ) + f"实时拉取：{self._format_ts(meta.get('fetched_at'))}"
         async for result in self._send_list_card(
             event,
             kind=f"我的书架 · {label}",
@@ -1033,34 +1045,42 @@ class FeatureCommandsMixin:
             yield result
 
     async def _impl_cmd_stats(self, event: AstrMessageEvent):
-        """查看个人书架统计。"""
+        """生成 Bangumi 个人主页卡（资料 + 账号/收藏统计；/冻鳗 我的 同款）。"""
         event.stop_event()
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
-        user_key, account, shelf = await self._shelf_context(event)
+        user_key, account, _shelf = await self._shelf_context(event)
         if not account:
             yield event.plain_result(self._need_login_text())
             return
-        stats = shelf_stats(shelf)
-        if not stats["total"]:
+        token = to_text(account.get("access_token"))
+        try:
+            profile = await self.bangumi.get_me(token)
+            shelf, _meta = await self._refresh_remote_shelf(user_key, account)
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("Bangumi 个人主页", exc)
             yield event.plain_result(
-                "书架还是空的：登录后搜索并用 /冻鳗 想看 加入，统计会出现在这里。"
+                f"从 Bangumi 获取个人资料/收藏失败：{str(exc)[:200]}\n"
+                "请稍后重试；若令牌已过期请重新 /冻鳗 登录。"
             )
             return
-        nickname = account.get("nickname") or account.get("username") or ""
-        text = format_shelf_stats(stats, nickname=nickname)
-        rated = [
-            entry
-            for entry in (shelf.get("items") or {}).values()
-            if int(entry.get("rate") or 0) > 0
-        ]
-        if rated:
-            top = sorted(rated, key=lambda entry: -int(entry.get("rate") or 0))[:5]
-            text += "\n我的最高分：" + " ｜ ".join(
-                f"《{entry.get('title')}》★{int(entry.get('rate'))}" for entry in top
-            )
-        yield event.plain_result(text)
+        stats = build_profile_stats(profile, shelf)
+        avatar_url = to_text(profile.get("avatar_large") or profile.get("avatar") or "")
+        if avatar_url:
+            stats["avatar"] = await self.renderer.image_uri(avatar_url, max_width=260)
+        covers = await self._cover_uris([work.get("image") or "" for work in stats["top_works"]])
+        for work, uri in zip(stats["top_works"], covers, strict=False):
+            work["image"] = uri or ""
+        card = card_data.profile_card(stats=stats)
+        fallback = compose_profile_text(profile, stats)
+        async for result in self._send_card(event, "profile", card, fallback):
+            yield result
+
+    async def _impl_cmd_profile(self, event: AstrMessageEvent):
+        """个人资料卡：/冻鳗 我的（/资料 /个人 /名片）——与 /冻鳗 统计 同款。"""
+        async for result in self._impl_cmd_stats(event):
+            yield result
 
     # ================================================================ 订阅/简报
     async def _build_digest_card(

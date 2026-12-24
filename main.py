@@ -478,39 +478,39 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
         async for result in self._impl_cmd_logout(event):
             yield result
 
-    @acgn.command("同步", alias={"sync"})
+    @acgn.command("同步", alias={"sync", "刷新", "refresh"})
     async def cmd_sync(self, event: AstrMessageEvent):
-        """与 Bangumi 账号双向同步书架"""
+        """从 Bangumi 重新拉取全部收藏（远端为准，单向刷新）"""
         async for result in self._impl_cmd_sync(event):
             yield result
 
     @acgn.command("想看", alias={"wish"})
     async def cmd_want(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """把条目加入书架并标记为「想看」"""
+        """直接在 Bangumi 上把条目标记为「想看」"""
         async for result in self._impl_cmd_shelf_status(event, args, 1):
             yield result
 
     @acgn.command("在看", alias={"doing"})
     async def cmd_watching(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """把条目加入书架并标记为「在看」"""
+        """直接在 Bangumi 上把条目标记为「在看」"""
         async for result in self._impl_cmd_shelf_status(event, args, 3):
             yield result
 
     @acgn.command("看过", alias={"done", "completed"})
     async def cmd_watched(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """把条目加入书架并标记为「看过」"""
+        """直接在 Bangumi 上把条目标记为「看过」"""
         async for result in self._impl_cmd_shelf_status(event, args, 2):
             yield result
 
     @acgn.command("搁置", alias={"onhold", "on_hold"})
     async def cmd_onhold(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """把条目加入书架并标记为「搁置」"""
+        """直接在 Bangumi 上把条目标记为「搁置」"""
         async for result in self._impl_cmd_shelf_status(event, args, 4):
             yield result
 
     @acgn.command("抛弃", alias={"dropped", "drop"})
     async def cmd_dropped(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """把条目加入书架并标记为「抛弃」"""
+        """直接在 Bangumi 上把条目标记为「抛弃」"""
         async for result in self._impl_cmd_shelf_status(event, args, 5):
             yield result
 
@@ -534,14 +534,20 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
 
     @acgn.command("书架", alias={"shelf", "我的追番", "收藏"})
     async def cmd_shelf(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """查看个人书架（可筛选：想看/在看/看过/搁置/抛弃）"""
+        """实时从 Bangumi 拉取后查看个人书架（可筛选：想看/在看/看过/搁置/抛弃）"""
         async for result in self._impl_cmd_shelf(event, args):
             yield result
 
     @acgn.command("统计", alias={"stats"})
     async def cmd_stats(self, event: AstrMessageEvent):
-        """查看个人书架统计"""
+        """把 Bangumi 个人资料 + 收藏统计渲染成个人主页图片（实时拉取）"""
         async for result in self._impl_cmd_stats(event):
+            yield result
+
+    @acgn.command("我的", alias={"资料", "个人", "profile", "me", "名片"})
+    async def cmd_profile(self, event: AstrMessageEvent):
+        """生成 Bangumi 个人主页图片（资料 + 收藏统计；实时拉取）"""
+        async for result in self._impl_cmd_profile(event):
             yield result
 
     @acgn.command("订阅", alias={"subscribe"})
