@@ -226,6 +226,10 @@ def main() -> int:
         from astrbot_plugin_acgn_query import webui
 
         check("Web API json_response 导入成功", callable(webui._json_response))
+        check(
+            "Web API request 代理与 error_response 可用",
+            webui._web_request is not None and callable(webui._error_response),
+        )
     except Exception as exc:  # noqa: BLE001
         check("Web API json_response 导入成功", False, f"{type(exc).__name__}: {exc}")
 
@@ -298,12 +302,22 @@ def main() -> int:
         )
         check("工具管理器收到 9 个工具", sorted(host_ctx.tool_manager.funcs) == names)
         check(
-            "Web API 路由注册 2 条",
+            "Web API 路由注册 5 条",
             set(host_ctx.routes)
             == {
                 "/astrbot_plugin_acgn_query/status",
                 "/astrbot_plugin_acgn_query/check",
+                "/astrbot_plugin_acgn_query/config",
+                "/astrbot_plugin_acgn_query/accounts",
+                "/astrbot_plugin_acgn_query/accounts/action",
             },
+            str(host_ctx.routes),
+        )
+        check(
+            "Web API 新路由方法正确（config GET+POST / accounts GET / action POST）",
+            host_ctx.routes.get("/astrbot_plugin_acgn_query/config") == ["GET", "POST"]
+            and host_ctx.routes.get("/astrbot_plugin_acgn_query/accounts") == ["GET"]
+            and host_ctx.routes.get("/astrbot_plugin_acgn_query/accounts/action") == ["POST"],
             str(host_ctx.routes),
         )
         asyncio.run(host_plugin.terminate())

@@ -65,6 +65,7 @@ Bangumi 个人账号 / 书架（与 Bangumi 双向同步）：
 
 ────── 其他 ──────
 /冻鳗 状态                   运行状态、数据源与工具注册情况
+（WebUI 控制台：AstrBot 插件页 →「控制台」可编辑全部配置、管理用户登录信息）
 /冻鳗 偏好 [图片卡片|自动|纯文本|默认]  设置当前会话的输出形式（持久化）
 /冻鳗 重载                   重新读取配置（仅管理员）
 /冻鳗 指南                   显示本说明（别名 用法 / 说明书 / guide）
@@ -139,6 +140,7 @@ Moegirlpedia (narrative content)
 
 ────── Other ──────
 /acgn status                  Runtime status, data sources, registered tools
+(WebUI console: AstrBot plugin page → Console edits all config and manages user logins)
 /acgn pref [mode]             Per-session output format: 图片卡片 / 自动 / 纯文本 / 默认
 /acgn reload                  Reload config (admin only)
 /acgn guide                   Show this guide

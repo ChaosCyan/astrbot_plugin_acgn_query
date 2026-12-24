@@ -1,7 +1,8 @@
 """Dashboard 插件页面浏览器 E2E 测试（Playwright + Chromium）。
 
 用本地静态服务器托管 views/dashboard，并注入 mock 的 window.AstrBotPluginView 桥接，
-验证面板真实浏览器行为：首屏状态、数据源、工具列表、连通性探测、错误提示。
+验证控制台真实浏览器行为：总览/连通性、全量配置表单（保存/敏感字段/重置）、
+用户登录信息管理（列表/绑定/同步/退出/清空）与错误提示。
 
 CI 运行：
     pip install playwright && python -m playwright install --with-deps chromium
@@ -29,6 +30,7 @@ VERSION = (
     .group(1)
     .strip()
 )
+SCHEMA = json.loads((ROOT / "config.schema.json").read_text(encoding="utf-8"))
 
 PASS = 0
 FAIL = 0
@@ -44,6 +46,7 @@ def check(label: str, ok: bool, detail: str = "") -> None:
         print(f"  FAIL  {label}  {detail}")
 
 
+# ---------------------------------------------------------------- mock 数据
 MOCK_STATUS = {
     "display_name": "我是冻鳗糕手",
     "version": VERSION,
@@ -54,20 +57,37 @@ MOCK_STATUS = {
             "id": "bangumi",
             "name": "Bangumi",
             "enabled": True,
-            "detail": "重试 2 次，Access Token 已配置",
+            "detail": "重试 2 次，Access Token 已配置，2 位用户已登录",
+            "capabilities": [
+                "search",
+                "subject",
+                "characters",
+                "related",
+                "calendar",
+                "person",
+                "collection",
+            ],
         },
-        {"id": "moegirl", "name": "萌娘百科", "enabled": True, "detail": "匿名只读 · 标题前缀匹配"},
+        {
+            "id": "moegirl",
+            "name": "萌娘百科",
+            "enabled": True,
+            "detail": "匿名只读 · 标题前缀匹配 + 信息框",
+            "capabilities": ["search", "article", "infobox"],
+        },
         {
             "id": "anilist",
             "name": "AniList",
             "enabled": True,
             "detail": "公开 GraphQL · 多站评分 / 本季 / 推荐",
+            "capabilities": ["search", "compare", "seasonal", "recommendations"],
         },
         {
             "id": "trace_moe",
             "name": "trace.moe",
             "enabled": True,
             "detail": "免费匿名额度 · 以图搜番",
+            "capabilities": ["image_search", "quota"],
         },
     ],
     "features": {
@@ -87,7 +107,12 @@ MOCK_STATUS = {
     "session_ttl": 900,
     "option_limit": 10,
     "cover_limit": 4,
-    "links": {"moegirl": "https://zh.moegirl.org.cn/", "bangumi": "https://bgm.tv/"},
+    "links": {
+        "moegirl": "https://zh.moegirl.org.cn/",
+        "bangumi": "https://bgm.tv/",
+        "anilist": "https://anilist.co/",
+        "trace_moe": "https://trace.moe/",
+    },
 }
 
 MOCK_CHECK = {
@@ -98,6 +123,117 @@ MOCK_CHECK = {
         "trace_moe": {"ok": True, "ms": 32, "message": "配额 97/100（24h）"},
     }
 }
+
+MOCK_ACCOUNTS = {
+    "accounts": [
+        {
+            "user_key": "aiocqhttp:10001",
+            "platform": "aiocqhttp",
+            "sender_id": "10001",
+            "nickname": "测试员",
+            "username": "tester",
+            "user_id": 200,
+            "logged_in_at": 1798000000,
+            "last_sync_at": 1798003600,
+            "shelf_total": 5,
+            "by_status": {"1": 1, "2": 2, "3": 2},
+            "dirty": 1,
+            "has_token": True,
+        },
+        {
+            "user_key": "telegram:20002",
+            "platform": "telegram",
+            "sender_id": "20002",
+            "nickname": "追番人",
+            "username": "watcher",
+            "user_id": 300,
+            "logged_in_at": 1797900000,
+            "last_sync_at": 0,
+            "shelf_total": 2,
+            "by_status": {"1": 2},
+            "dirty": 0,
+            "has_token": True,
+        },
+    ],
+    "total": 2,
+    "shelf_total": 7,
+    "dirty_total": 1,
+}
+
+GROUP_ICONS = {
+    "general": "🎛️",
+    "network": "🌐",
+    "bangumi": "🎬",
+    "moegirl": "📖",
+    "anilist": "✨",
+    "trace_moe": "🔎",
+    "subscriptions": "📬",
+    "reply": "💬",
+}
+MOCK_CONFIG_OVERRIDES = {
+    "network.proxy": "http://127.0.0.1:7890",
+}
+
+
+def build_mock_config() -> dict:
+    """从真实 config.schema.json 生成 29 字段的 mock 配置表单数据。"""
+    groups: list[dict] = []
+
+    def field_payload(path: str, spec: dict) -> dict:
+        field = {
+            "path": path,
+            "key": path.split(".")[-1],
+            "type": spec.get("type", "string"),
+            "description": spec.get("description", ""),
+            "hint": spec.get("hint", ""),
+            "default": spec.get("default"),
+        }
+        for key in ("options", "labels", "subtitles", "slider"):
+            if key in spec:
+                field[key] = spec[key]
+        if spec.get("secret"):
+            field["secret"] = True
+            field["value"] = ""
+            field["has_value"] = True
+        else:
+            field["value"] = MOCK_CONFIG_OVERRIDES.get(path, spec.get("default"))
+        return field
+
+    enable_spec = SCHEMA["enable"]
+    groups.append(
+        {
+            "key": "general",
+            "title": "总开关",
+            "icon": GROUP_ICONS["general"],
+            "description": enable_spec.get("description", "总开关"),
+            "hint": enable_spec.get("hint", ""),
+            "fields": [field_payload("enable", enable_spec)],
+        }
+    )
+    for key, spec in SCHEMA.items():
+        if key == "enable":
+            continue
+        groups.append(
+            {
+                "key": key,
+                "title": spec.get("description", key),
+                "icon": GROUP_ICONS.get(key, "⚙️"),
+                "description": spec.get("description", key),
+                "hint": spec.get("hint", ""),
+                "fields": [
+                    field_payload(f"{key}.{sub_key}", sub_spec)
+                    for sub_key, sub_spec in spec["items"].items()
+                ],
+            }
+        )
+    return {
+        "groups": groups,
+        "field_count": sum(len(group["fields"]) for group in groups),
+        "schema_version": 1,
+    }
+
+
+MOCK_CONFIG = build_mock_config()
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -111,6 +247,45 @@ def start_server():
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     return httpd, f"http://127.0.0.1:{httpd.server_address[1]}"
+
+
+def mock_bridge_script() -> str:
+    return (
+        "window.__calls = [];\n"
+        "window.__lastConfigPost = null;\n"
+        "window.__configSaves = 0;\n"
+        "window.__lastAccountAction = null;\n"
+        "window.__dialogs = [];\n"
+        f"window.__mockStatus = {json.dumps(MOCK_STATUS, ensure_ascii=False)};\n"
+        f"window.__mockCheck = {json.dumps(MOCK_CHECK, ensure_ascii=False)};\n"
+        f"window.__mockConfig = {json.dumps(MOCK_CONFIG, ensure_ascii=False)};\n"
+        f"window.__mockAccounts = {json.dumps(MOCK_ACCOUNTS, ensure_ascii=False)};\n"
+        "window.AstrBotPluginView = {\n"
+        "  ready: async () => true,\n"
+        "  apiGet: async (path) => {\n"
+        "    window.__calls.push(['GET', path]);\n"
+        "    if (path === 'status') return window.__mockStatus;\n"
+        "    if (path === 'config') return window.__mockConfig;\n"
+        "    if (path === 'accounts') return window.__mockAccounts;\n"
+        "    throw new Error('unknown GET ' + path);\n"
+        "  },\n"
+        "  apiPost: async (path, body) => {\n"
+        "    window.__calls.push(['POST', path, body]);\n"
+        "    if (path === 'check') return window.__mockCheck;\n"
+        "    if (path === 'config') {\n"
+        "      window.__lastConfigPost = body;\n"
+        "      window.__configSaves += 1;\n"
+        "      return { ok: true, message: '配置已保存并生效' };\n"
+        "    }\n"
+        "    if (path === 'accounts/action') {\n"
+        "      window.__lastAccountAction = body;\n"
+        "      const labels = { bind: '已绑定 Bangumi 账号', sync: '同步完成', logout: '已退出 Bangumi 登录（书架保留）', clear_shelf: '已清空本地书架' };\n"
+        "      return { ok: true, message: labels[body.action] || '操作完成' };\n"
+        "    }\n"
+        "    throw new Error('unknown POST ' + path);\n"
+        "  },\n"
+        "};\n"
+    )
 
 
 def main() -> int:
@@ -130,37 +305,43 @@ def main() -> int:
             browser = (
                 p.chromium.launch(executable_path=executable) if executable else p.chromium.launch()
             )
-            page = browser.new_page(viewport={"width": 1100, "height": 1000})
+            page = browser.new_page(viewport={"width": 1180, "height": 1000})
             page_errors: list[str] = []
             page.on("pageerror", lambda exc: page_errors.append(str(exc)))
-            # 在页面脚本执行前注入 mock 桥接
-            page.add_init_script(
-                "window.__calls = [];"
-                f"window.__mockStatus = {json.dumps(MOCK_STATUS, ensure_ascii=False)};"
-                f"window.__mockCheck = {json.dumps(MOCK_CHECK, ensure_ascii=False)};"
-                "window.AstrBotPluginView = {"
-                "  ready: async () => true,"
-                "  apiGet: async (path) => { window.__calls.push(['GET', path]); return window.__mockStatus; },"
-                "  apiPost: async (path, body) => { window.__calls.push(['POST', path, body]); return window.__mockCheck; },"
-                "};"
-            )
+            dialogs: list[str] = []
+
+            def on_dialog(dialog):
+                dialogs.append(dialog.message)
+                dialog.accept()
+
+            page.on("dialog", on_dialog)
+            page.add_init_script(mock_bridge_script())
             page.goto(base_url + "/index.html", wait_until="networkidle")
             page.wait_for_function(
                 "document.getElementById('version').textContent === " + json.dumps("v" + VERSION)
             )
+            page.wait_for_function("document.querySelectorAll('#sources .source').length === 4")
 
+            # ---------------------------------------------------------- 总览
             check("页面标题", "冻鳗糕手" in page.title(), page.title())
             check("首屏插件名", page.text_content("#plugin-name") == "我是冻鳗糕手")
-            check(
-                "首屏版本号",
-                page.text_content("#version") == f"v{VERSION}",
-                page.text_content("#version"),
-            )
+            check("首屏版本号", page.text_content("#version") == f"v{VERSION}")
             check(
                 "AstrBot 版本徽标",
                 page.is_visible("#astrbot-version")
                 and "4.30.5" in (page.text_content("#astrbot-version") or ""),
             )
+            check(
+                "新品牌标识存在",
+                page.is_visible(".brand-mark") and "冻" in page.text_content(".brand-mark"),
+            )
+            check("三标签导航", page.locator(".nav-item").count() == 3)
+            check("统计卡片 6 个", page.locator(".stat-card").count() == 6)
+            check("统计：数据源 4/4", page.text_content("#stat-sources") == "4 / 4")
+            check("统计：登录用户 2", page.text_content("#stat-accounts") == "2")
+            check("统计：书架 7", page.text_content("#stat-shelf") == "7")
+            check("统计：订阅 3", page.text_content("#stat-subs") == "3")
+            check("统计：工具 9", page.text_content("#stat-tools") == "9")
             check("数据源渲染 4 个", page.locator(".source").count() == 4)
             check(
                 "数据源名称",
@@ -169,6 +350,7 @@ def main() -> int:
                 str(page.locator(".source-name").all_text_contents()),
             )
             check("启用状态圆点", page.locator(".source .dot.ok").count() == 4)
+            check("数据源能力标签", page.locator(".source .cap-chip").count() >= 8)
             check("工具 chip 数量 9", page.locator("#tools .chip").count() == 9)
             check("工具计数", "9 个已注册" in (page.text_content("#tool-count") or ""))
             config_text = page.text_content("#config") or ""
@@ -199,8 +381,15 @@ def main() -> int:
                 page.get_attribute("#link-anilist", "href") == "https://anilist.co/",
             )
             check("初始无错误横幅", page.locator("#banner.hidden").count() == 1)
+            calls = page.evaluate("window.__calls")
+            for path in ("status", "config", "accounts"):
+                check(
+                    f"初始化调用 GET {path}",
+                    any(c[0] == "GET" and c[1] == path for c in calls),
+                    str(calls),
+                )
 
-            # 点击“测试连通性”：3 成功 1 失败，检查结果行与提示
+            # ---------------------------------------------------------- 连通性
             page.click("#check")
             page.wait_for_function(
                 "document.getElementById('banner').textContent.includes('连通性检测完成')"
@@ -215,21 +404,323 @@ def main() -> int:
             check("探测消息内容", "HTTP 429" in (page.text_content("#sources") or ""))
             check(
                 "按钮恢复可用",
-                page.is_enabled("#check") and page.text_content("#check") == "测试连通性",
-            )
-            calls = page.evaluate("window.__calls")
-            check(
-                "调用 GET status",
-                any(c[0] == "GET" and c[1] == "status" for c in calls),
-                str(calls),
+                page.is_enabled("#check")
+                and (page.text_content("#check .btn-label") or "") == "测试连通性",
             )
             check(
                 "调用 POST check",
-                any(c[0] == "POST" and c[1] == "check" for c in calls),
-                str(calls),
+                any(c[0] == "POST" and c[1] == "check" for c in page.evaluate("window.__calls")),
             )
 
-            # 错误路径：apiGet 抛错时显示红色错误横幅
+            # ---------------------------------------------------------- 配置
+            page.click('.nav-item[data-tab="config"]')
+            page.wait_for_function("document.querySelectorAll('#config-form .field').length === 29")
+            check("切到配置页", page.text_content("#page-title") == "配置")
+            check("配置分组 8 个", page.locator("#config-form .group-card").count() == 8)
+            check("配置字段 29 个", page.locator("#config-form .field").count() == 29)
+            check("配置计数文案", page.text_content("#config-count") == "29")
+            check(
+                "全部关键分组标题",
+                all(
+                    title in (page.text_content("#config-form") or "")
+                    for title in (
+                        "网络设置",
+                        "Bangumi 设置",
+                        "萌娘百科设置",
+                        "AniList 扩展设置",
+                        "订阅与每日简报",
+                        "回复设置",
+                    )
+                ),
+            )
+            check(
+                "全部配置项路径存在（含开关/secret/时间）",
+                all(
+                    page.locator(f'#config-form .field[data-path="{path}"]').count() == 1
+                    for path in (
+                        "enable",
+                        "network.proxy",
+                        "network.bangumi_fallback_api_base",
+                        "bangumi.access_token",
+                        "moegirl.extract_max_chars",
+                        "anilist.enable",
+                        "trace_moe.enable",
+                        "subscriptions.default_time",
+                        "reply.render_mode",
+                        "reply.max_concurrent",
+                    )
+                ),
+            )
+            check(
+                "滑块字段 12 个",
+                page.locator('#config-form .field input[type="range"]').count() == 12,
+            )
+            check("下拉字段 1 个", page.locator("#config-form .field select").count() == 1)
+            check(
+                "密钥输入框 1 个",
+                page.locator('#config-form .field input[type="password"]').count() == 1,
+            )
+            check(
+                "开关字段 8 个",
+                page.locator('#config-form .switch input[type="checkbox"]').count() == 8,
+            )
+            secret_wrap = page.locator('#config-form .field[data-path="bangumi.access_token"]')
+            check(
+                "已设置密钥显示占位提示且不回显",
+                "已保存"
+                in (
+                    secret_wrap.locator('input[data-role="value"]').get_attribute("placeholder")
+                    or ""
+                )
+                and (page.text_content("#config-form") or "").count("access_token") >= 1
+                and "已配置" in (secret_wrap.text_content() or ""),
+            )
+            check(
+                "渲染模式下拉含副标题",
+                "需 AstrBot T2I"
+                in (
+                    page.locator(
+                        '#config-form .field[data-path="reply.render_mode"]'
+                    ).text_content()
+                    or ""
+                ),
+            )
+
+            # 修改整数字段 → dirty → 保存
+            num = page.locator(
+                '#config-form .field[data-path="network.timeout"] [data-role="value"]'
+            )
+            num.fill("25")
+            check("修改后出现未保存提示", page.is_visible("#config-dirty"))
+            check("配置页底部悬浮保存条出现", page.is_visible("#config-sticky"))
+            page.click("#config-save")
+            page.wait_for_function("window.__configSaves === 1")
+            post = page.evaluate("window.__lastConfigPost")
+            check(
+                "保存 payload 覆盖 28 个非空字段（29 项中 secret 留空不提交）",
+                len(post.get("values", {})) == 28 and len(post.get("values", {})) + 1 == 29,
+                str(len(post.get("values", {}))),
+            )
+            check(
+                "保存 payload 含修改后的超时",
+                post["values"].get("network.timeout") == 25,
+                str(post.get("values", {}).get("network.timeout")),
+            )
+            check(
+                "保存 payload 含下拉/布尔/滑块值",
+                post["values"].get("reply.render_mode") == "图片卡片"
+                and post["values"].get("enable") is True
+                and post["values"].get("reply.card_quality") == 92,
+            )
+            check(
+                "未填写的 secret 不出现在 values",
+                "bangumi.access_token" not in post.get("values", {}),
+            )
+            check("保存后无未保存提示", page.locator("#config-dirty.hidden").count() == 1)
+            page.wait_for_function(
+                "document.getElementById('banner').textContent.includes('配置已保存并生效')"
+            )
+
+            # 修改 secret + 时间 → 保存
+            page.fill(
+                '#config-form .field[data-path="bangumi.access_token"] [data-role="value"]',
+                "new-secret-token-e2e",
+            )
+            page.fill(
+                '#config-form .field[data-path="subscriptions.default_time"] [data-role="value"]',
+                "07:30",
+            )
+            page.click("#config-save")
+            page.wait_for_function("window.__configSaves === 2")
+            post = page.evaluate("window.__lastConfigPost")
+            check(
+                "secret 新值进入 payload",
+                post["values"].get("bangumi.access_token") == "new-secret-token-e2e",
+            )
+            check("时间值进入 payload", post["values"].get("subscriptions.default_time") == "07:30")
+            check(
+                "保存后页面不回显新 secret",
+                "new-secret-token-e2e" not in (page.text_content("#config-form") or ""),
+            )
+
+            # 清除 secret
+            page.check('#config-form .field[data-path="bangumi.access_token"] [data-role="clear"]')
+            page.click("#config-save")
+            page.wait_for_function("window.__configSaves === 3")
+            post = page.evaluate("window.__lastConfigPost")
+            check(
+                "清除 secret 通过 clear 列表提交",
+                post.get("clear") == ["bangumi.access_token"]
+                and "bangumi.access_token" not in post.get("values", {}),
+                str(post.get("clear")),
+            )
+
+            # 重置
+            num = page.locator(
+                '#config-form .field[data-path="network.timeout"] [data-role="value"]'
+            )
+            num.fill("33")
+            page.click("#config-reset")
+            check(
+                "重置恢复配置初值",
+                page.input_value(
+                    '#config-form .field[data-path="network.timeout"] [data-role="value"]'
+                )
+                == "15",
+            )
+            check("重置隐藏 dirty 提示", page.locator("#config-dirty.hidden").count() == 1)
+
+            # ---------------------------------------------------------- 用户账号
+            page.click('.nav-item[data-tab="accounts"]')
+            page.wait_for_function(
+                "document.querySelectorAll('#accounts-list .account-card').length === 2"
+            )
+            check("切到用户账号页", page.text_content("#page-title") == "用户账号")
+            check("账号卡片 2 个", page.locator("#accounts-list .account-card").count() == 2)
+            accounts_text = page.text_content("#accounts-list") or ""
+            check(
+                "账号昵称/用户名/UID 展示",
+                all(
+                    x in accounts_text
+                    for x in ("测试员", "@tester", "UID 200", "追番人", "@watcher", "UID 300")
+                ),
+            )
+            check(
+                "用户标识展示",
+                "aiocqhttp:10001" in accounts_text and "telegram:20002" in accounts_text,
+            )
+            check(
+                "登录时间/上次同步展示",
+                "登录时间" in accounts_text
+                and "上次同步" in accounts_text
+                and "尚未同步" not in accounts_text[: accounts_text.find("telegram:20002")],
+            )
+            check(
+                "书架/待同步展示", "5 条 · 1 条待同步" in accounts_text and "2 条" in accounts_text
+            )
+            check(
+                "账号统计条 4 项",
+                page.locator("#accounts-stats .mini-stat").count() == 4
+                and page.text_content("#accounts-total") == "2"
+                and page.text_content("#accounts-shelf") == "7"
+                and page.text_content("#accounts-dirty") == "1",
+            )
+            check(
+                "账号操作按钮齐全",
+                page.locator('#accounts-list [data-account-action="sync"]').count() == 2
+                and page.locator('#accounts-list [data-account-action="logout"]').count() == 2
+                and page.locator('#accounts-list [data-account-action="clear_shelf"]').count() == 2,
+            )
+            check("账号页不含令牌字段", "access_token" not in accounts_text)
+
+            # 管理员绑定
+            page.click("#account-form-toggle")
+            check(
+                "绑定表单展开",
+                page.is_visible("#account-form-wrap") and page.is_visible("#account-user-key"),
+            )
+            page.fill("#account-user-key", "aiocqhttp:88888")
+            page.fill("#account-token", "fake-token-e2e")
+            page.click("#account-bind")
+            page.wait_for_function(
+                "window.__lastAccountAction && window.__lastAccountAction.action === 'bind'"
+            )
+            action = page.evaluate("window.__lastAccountAction")
+            check(
+                "绑定提交 user_key/token",
+                action.get("user_key") == "aiocqhttp:88888"
+                and action.get("token") == "fake-token-e2e",
+                str(action),
+            )
+            page.wait_for_function("document.getElementById('account-token').value === ''")
+            check("绑定后清空令牌输入", page.input_value("#account-token") == "")
+            page.wait_for_function(
+                "document.getElementById('banner').textContent.includes('已绑定')"
+            )
+            page.wait_for_timeout(1000)
+            check("绑定成功后表单自动收起", page.locator("#account-form-wrap.hidden").count() == 1)
+
+            # 立即同步（无确认框）
+            page.locator("#accounts-list .account-card").first.locator(
+                '[data-account-action="sync"]'
+            ).click()
+            page.wait_for_function(
+                "window.__lastAccountAction && window.__lastAccountAction.action === 'sync'"
+            )
+            action = page.evaluate("window.__lastAccountAction")
+            check("同步提交 user_key", action.get("user_key") == "aiocqhttp:10001", str(action))
+            page.wait_for_function(
+                "document.getElementById('banner').textContent.includes('同步完成')"
+            )
+
+            # 退出登录（需确认）
+            before_dialogs = len(dialogs)
+            page.locator("#accounts-list .account-card").first.locator(
+                '[data-account-action="logout"]'
+            ).click()
+            page.wait_for_function(
+                "window.__lastAccountAction && window.__lastAccountAction.action === 'logout'"
+            )
+            check(
+                "退出登录弹出确认",
+                len(dialogs) == before_dialogs + 1 and "退出 Bangumi 登录" in dialogs[-1],
+                str(dialogs),
+            )
+            action = page.evaluate("window.__lastAccountAction")
+            check("退出提交 user_key", action.get("user_key") == "aiocqhttp:10001", str(action))
+            page.wait_for_function(
+                "document.getElementById('banner').textContent.includes('已退出')"
+            )
+
+            # 清空书架（需确认）
+            before_dialogs = len(dialogs)
+            page.locator("#accounts-list .account-card").first.locator(
+                '[data-account-action="clear_shelf"]'
+            ).click()
+            page.wait_for_function(
+                "window.__lastAccountAction && window.__lastAccountAction.action === 'clear_shelf'"
+            )
+            check(
+                "清空书架弹出确认",
+                len(dialogs) == before_dialogs + 1 and "清空该用户的本地书架" in dialogs[-1],
+                str(dialogs),
+            )
+            check(
+                "清空提交 user_key",
+                page.evaluate("window.__lastAccountAction").get("user_key") == "aiocqhttp:10001",
+            )
+            page.wait_for_function(
+                "document.getElementById('banner').textContent.includes('已清空')"
+            )
+
+            # 视觉层检查：渐变主按钮、玻璃卡片、侧栏
+            check(
+                "主按钮使用渐变",
+                "linear-gradient"
+                in (
+                    page.evaluate(
+                        "getComputedStyle(document.getElementById('check')).backgroundImage"
+                    )
+                    or ""
+                ),
+            )
+            check(
+                "卡片使用圆角与阴影",
+                "0px"
+                not in (
+                    page.evaluate(
+                        "getComputedStyle(document.querySelector('.stat-card')).borderRadius"
+                    )
+                    or "0px"
+                ),
+            )
+            check("侧栏在桌面视口可见", page.is_visible(".sidebar") and page.is_visible(".nav"))
+            check(
+                "无横向滚动条",
+                page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"),
+            )
+
+            # ---------------------------------------------------------- 错误路径
             page.evaluate(
                 "() => { window.AstrBotPluginView.apiGet = async () => { throw new Error('mock boom'); }; }"
             )

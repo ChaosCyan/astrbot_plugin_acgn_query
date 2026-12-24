@@ -1,12 +1,49 @@
-/* 我是冻鳗糕手 · 状态面板（AstrBot Plugin View Bridge）
+/* 我是冻鳗糕手 · 控制台
+ * AstrBot Plugin View Bridge：概览 / 全量配置编辑 / 用户登录信息管理
  * 文档：https://docs.astrbot.app/dev/star/guides/plugin-views/plugin-page.html
  */
 const bridge = window.AstrBotPluginView;
-
 const $ = (id) => document.getElementById(id);
 
-let status = null;
-let checkResult = null;
+const TAB_META = {
+  overview: {
+    title: "总览",
+    sub: "数据源、扩展功能与运行状态一目了然。",
+  },
+  config: {
+    title: "配置",
+    sub: "插件全部配置项都在这里，保存后立即热生效。",
+  },
+  accounts: {
+    title: "用户账号",
+    sub: "管理已登录用户的 Bangumi 账号、书架与同步；令牌始终不显示。",
+  },
+};
+
+const state = {
+  status: null,
+  config: null,
+  accounts: null,
+  checkResult: null,
+  activeTab: "overview",
+  configDirty: false,
+  configSaving: false,
+  accountsBusy: false,
+  initialised: false,
+};
+
+/* ------------------------------------------------------------ 基础工具 */
+function el(tag, className = "", text = undefined) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function errorText(err) {
+  if (!err) return "未知错误";
+  return err.message ? String(err.message) : String(err);
+}
 
 function showBanner(text, isError = false) {
   const banner = $("banner");
@@ -15,49 +52,131 @@ function showBanner(text, isError = false) {
 }
 
 function hideBanner() {
-  $("banner").className = "banner hidden";
+  const banner = $("banner");
+  if (!banner) return;
+  banner.className = "banner hidden";
+  banner.textContent = "";
+}
+
+function toast(text, type = "ok") {
+  const root = $("toast-root");
+  if (!root) return;
+  const node = el("div", "toast" + (type === "error" ? " error" : ""));
+  node.textContent = (type === "error" ? "⚠️ " : "✓ ") + text;
+  root.append(node);
+  window.setTimeout(() => {
+    node.classList.add("out");
+    window.setTimeout(() => node.remove(), 260);
+  }, 3200);
 }
 
 function setRows(dl, rows) {
+  if (!dl) return;
   dl.replaceChildren();
   for (const [label, value] of rows) {
-    const dt = document.createElement("dt");
-    dt.textContent = label;
-    const dd = document.createElement("dd");
-    dd.textContent = value === undefined || value === null || value === "" ? "—" : String(value);
-    dl.append(dt, dd);
+    dl.append(
+      el("dt", "", label),
+      el("dd", "", value === undefined || value === null || value === "" ? "—" : String(value))
+    );
   }
 }
 
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+function formatTime(seconds) {
+  const ts = Number(seconds);
+  if (!Number.isFinite(ts) || ts <= 0) return "—";
+  const date = new Date(ts * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  return (
+    date.getFullYear() +
+    "-" +
+    pad2(date.getMonth() + 1) +
+    "-" +
+    pad2(date.getDate()) +
+    " " +
+    pad2(date.getHours()) +
+    ":" +
+    pad2(date.getMinutes())
+  );
+}
+
+function shorten(text, limit) {
+  const value = String(text || "");
+  if (value.length <= limit) return value;
+  return value.slice(0, Math.max(0, limit - 1)) + "…";
+}
+
+/* ------------------------------------------------------------ 导航 / 标签页 */
+function switchTab(tab) {
+  if (!TAB_META[tab]) return;
+  state.activeTab = tab;
+  document.querySelectorAll(".nav-item").forEach((button) => {
+    const active = button.dataset.tab === tab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-current", active ? "page" : "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === "tab-" + tab);
+  });
+  $("page-title").textContent = TAB_META[tab].title;
+  $("page-sub").textContent = TAB_META[tab].sub;
+  if (tab === "config" && !state.config) loadConfig();
+  if (tab === "accounts" && !state.accounts) loadAccounts();
+  if (typeof updateConfigDirtyFlag === "function") updateConfigDirtyFlag();
+  try {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (err) {
+    window.scrollTo(0, 0);
+  }
+}
+
+function bindNavigation() {
+  document.querySelectorAll(".nav-item").forEach((button) => {
+    button.addEventListener("click", () => switchTab(button.dataset.tab));
+  });
+  document.querySelectorAll("[data-goto-tab]").forEach((button) => {
+    button.addEventListener("click", () => switchTab(button.dataset.gotoTab));
+  });
+}
+
+/* ------------------------------------------------------------ 总览渲染 */
 function renderSources() {
-  if (!status) return;
+  if (!state.status) return;
   const box = $("sources");
   box.replaceChildren();
-  for (const src of status.sources || []) {
-    const row = document.createElement("div");
-    row.className = "source";
+  for (const src of state.status.sources || []) {
+    const row = el("div", "source");
 
-    const dot = document.createElement("span");
-    dot.className = "dot " + (src.enabled ? "ok" : "off");
+    const dot = el("span", "dot " + (src.enabled ? "ok" : "off"));
+    dot.title = src.enabled ? "已启用" : "已关闭";
 
-    const main = document.createElement("div");
-    main.style.minWidth = "0";
+    const main = el("div", "source-main");
 
-    const name = document.createElement("div");
-    name.className = "source-name";
-    name.textContent = src.name;
-
-    const detail = document.createElement("div");
-    detail.className = "source-detail";
-    detail.textContent = src.enabled ? src.detail : "已关闭";
-
+    const name = el("div", "source-name", src.name);
+    const detail = el("div", "source-detail", src.enabled ? src.detail : "已关闭");
     main.append(name, detail);
 
-    const probe = checkResult && checkResult[src.id];
+    const capabilities = Array.isArray(src.capabilities) ? src.capabilities : [];
+    if (capabilities.length) {
+      const caps = el("div", "source-caps");
+      const shown = capabilities.slice(0, 5);
+      for (const cap of shown) caps.append(el("span", "cap-chip", cap));
+      if (capabilities.length > shown.length) {
+        caps.append(el("span", "cap-chip", "+" + (capabilities.length - shown.length)));
+      }
+      main.append(caps);
+    }
+
+    const probe = state.checkResult && state.checkResult[src.id];
     if (probe) {
-      const result = document.createElement("div");
-      result.className = "source-result " + (probe.ok ? "ok" : "bad");
-      result.textContent = (probe.ok ? "✓ " : "✗ ") + probe.message + " · " + probe.ms + " ms";
+      const result = el(
+        "div",
+        "source-result " + (probe.ok ? "ok" : "bad"),
+        (probe.ok ? "✓ " : "✗ ") + probe.message + " · " + probe.ms + " ms"
+      );
       main.append(result);
     }
 
@@ -67,6 +186,7 @@ function renderSources() {
 }
 
 function renderStatus(data) {
+  state.status = data;
   $("plugin-name").textContent = data.display_name || "我是冻鳗糕手";
   $("version").textContent = "v" + (data.version || "?");
   const astrbot = $("astrbot-version");
@@ -76,6 +196,30 @@ function renderStatus(data) {
   } else {
     astrbot.hidden = true;
   }
+
+  const sources = data.sources || [];
+  const sourcesOn = sources.filter((src) => src.enabled).length;
+  $("stat-sources").textContent = sourcesOn + " / " + sources.length;
+  $("stat-sources-sub").textContent = sourcesOn === sources.length ? "全部启用" : "部分已关闭";
+
+  const features = data.features || {};
+  const shelf = features.shelf || {};
+  const subs = features.subscriptions || {};
+  const quiz = features.quiz || {};
+  const accountsCount = Number(shelf.accounts || 0);
+  const entriesCount = Number(shelf.entries || 0);
+
+  $("stat-accounts").textContent = String(accountsCount);
+  $("stat-accounts-sub").textContent = shelf.enabled ? "Bangumi 令牌" : "书架已关闭";
+  $("stat-shelf").textContent = String(entriesCount);
+  $("stat-shelf-sub").textContent = "条个人收藏";
+  $("stat-subs").textContent = String(Number(subs.count || 0));
+  $("stat-subs-sub").textContent = "默认 " + (subs.default_time || "08:30");
+  $("stat-sessions").textContent = String(data.sessions ?? 0);
+  $("stat-sessions-sub").textContent = "候选 / 已选会话";
+  const tools = data.tools || [];
+  $("stat-tools").textContent = String(tools.length);
+  $("stat-tools-sub").textContent = "已注册工具";
 
   renderSources();
 
@@ -99,85 +243,625 @@ function renderStatus(data) {
     ["选择状态保留", data.session_ttl + " 秒"],
   ]);
 
-  const features = data.features || {};
-  const shelf = features.shelf || {};
-  const subs = features.subscriptions || {};
-  const quiz = features.quiz || {};
+  const switchSources = data.sources || [];
+  const extensionsOn = switchSources.filter(
+    (src) => (src.id === "anilist" || src.id === "trace_moe") && src.enabled
+  ).length;
   setRows($("features"), [
     [
       "Bangumi 个人书架",
       shelf.enabled
-        ? (shelf.accounts || 0) + " 位用户已登录 · " + (shelf.entries || 0) + " 条收藏"
+        ? accountsCount + " 位用户已登录 · " + entriesCount + " 条收藏"
         : "已关闭",
     ],
     [
       "每日简报订阅",
       subs.enabled
-        ? (subs.count || 0) + " 个会话 · 默认 " + (subs.default_time || "08:30")
+        ? Number(subs.count || 0) + " 个会话 · 默认 " + (subs.default_time || "08:30")
         : "已关闭",
     ],
     ["猜番 / 随机盲盒", quiz.enabled ? "可用" : "已关闭"],
-    ["AniList / trace.moe", (() => {
-      const on = (data.sources || []).filter(
-        (s) => (s.id === "anilist" || s.id === "trace_moe") && s.enabled
-      ).length;
-      return on + " / 2 已启用";
-    })()],
+    ["AniList / trace.moe", extensionsOn + " / 2 已启用"],
   ]);
 
-  const tools = $("tools");
-  tools.replaceChildren();
-  for (const name of data.tools || []) {
-    const chip = document.createElement("span");
-    chip.className = "chip";
-    chip.textContent = name;
-    tools.append(chip);
+  const toolsBox = $("tools");
+  toolsBox.replaceChildren();
+  for (const name of tools) {
+    toolsBox.append(el("span", "chip", name));
   }
-  $("tool-count").textContent = "（" + (data.tools || []).length + " 个已注册）";
+  $("tool-count").textContent = "（" + tools.length + " 个已注册）";
 
   const links = data.links || {};
   if (links.moegirl) $("link-moegirl").href = links.moegirl;
   if (links.bangumi) $("link-bangumi").href = links.bangumi;
+  if (links.anilist) $("link-anilist").href = links.anilist;
+  if (links.trace_moe) $("link-trace").href = links.trace_moe;
 }
 
 async function loadStatus() {
-  hideBanner();
   try {
-    status = await bridge.apiGet("status");
-    renderStatus(status);
+    const data = await bridge.apiGet("status");
+    renderStatus(data);
+    return true;
   } catch (err) {
-    showBanner("加载状态失败：" + (err && err.message ? err.message : err), true);
+    showBanner("加载状态失败：" + errorText(err), true);
+    return false;
   }
 }
 
-async function runCheck() {
-  const button = $("check");
-  button.disabled = true;
-  const original = button.textContent;
-  button.textContent = "测试中…";
+/* ------------------------------------------------------------ 配置表单 */
+function findField(path) {
+  if (!state.config) return null;
+  for (const group of state.config.groups || []) {
+    for (const field of group.fields || []) {
+      if (field.path === path) return field;
+    }
+  }
+  return null;
+}
+
+function updateConfigDirtyFlag() {
+  const pill = $("config-dirty");
+  if (pill) pill.classList.toggle("hidden", !state.configDirty);
+  const sticky = $("config-sticky");
+  if (sticky) sticky.classList.toggle("hidden", !(state.configDirty && state.activeTab === "config"));
+}
+
+function markConfigDirty() {
+  if (!state.config || state.configSaving) return;
+  state.configDirty = true;
+  updateConfigDirtyFlag();
+}
+
+function makeSwitchControl(field) {
+  const row = el("div", "switch-row");
+  const stateText = el("span", "switch-state", field.value ? "已启用" : "已关闭");
+  const label = el("label", "switch");
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = Boolean(field.value);
+  input.dataset.role = "value";
+  input.setAttribute("aria-label", field.description || field.path);
+  const track = el("span", "switch-track");
+  label.append(input, track);
+  input.addEventListener("change", () => {
+    stateText.textContent = input.checked ? "已启用" : "已关闭";
+  });
+  row.append(label, stateText);
+  return row;
+}
+
+function makeIntControl(field) {
+  const slider = field.slider || null;
+  if (!slider) {
+    const input = el("input");
+    input.type = "number";
+    input.dataset.role = "value";
+    input.value = field.value === undefined || field.value === null ? "" : String(field.value);
+    if (field.default !== undefined) input.placeholder = String(field.default);
+    return input;
+  }
+  const row = el("div", "range-row");
+  const range = el("input");
+  range.type = "range";
+  range.min = String(slider.min ?? 0);
+  range.max = String(slider.max ?? 100);
+  range.step = String(slider.step ?? 1);
+  range.value = String(field.value ?? field.default ?? slider.min ?? 0);
+  range.setAttribute("aria-label", field.description || field.path);
+  const number = el("input", "num-input");
+  number.type = "number";
+  number.min = range.min;
+  number.max = range.max;
+  number.step = range.step;
+  number.dataset.role = "value";
+  number.value = range.value;
+  range.addEventListener("input", () => {
+    number.value = range.value;
+  });
+  number.addEventListener("input", () => {
+    if (number.value !== "" && Number.isFinite(Number(number.value))) {
+      range.value = number.value;
+    }
+  });
+  row.append(range, number);
+  return row;
+}
+
+function makeSelectControl(field) {
+  const wrap = el("div", "select-control");
+  const select = el("select");
+  select.dataset.role = "value";
+  const options = Array.isArray(field.options) ? field.options : [];
+  const labels = Array.isArray(field.labels) ? field.labels : [];
+  const subtitles = Array.isArray(field.subtitles) ? field.subtitles : [];
+  options.forEach((option, index) => {
+    const opt = el("option", "", labels[index] || option);
+    opt.value = String(option);
+    select.append(opt);
+  });
+  select.value = String(field.value ?? "");
+  const sub = el("p", "select-sub", subtitles[options.indexOf(select.value)] || "");
+  select.addEventListener("change", () => {
+    const idx = options.indexOf(select.value);
+    sub.textContent = subtitles[idx] || "";
+  });
+  wrap.append(select);
+  if (subtitles.length) wrap.append(sub);
+  return wrap;
+}
+
+function makeSecretControl(field) {
+  const wrap = el("div", "secret-control");
+  const row = el("div", "secret-row");
+  const input = el("input");
+  input.type = "password";
+  input.dataset.role = "value";
+  input.autocomplete = "new-password";
+  input.placeholder = field.has_value ? "已保存，留空保持不变" : "未设置；粘贴新的个人令牌";
+  input.setAttribute("aria-label", field.description || field.path);
+  const pill = el("span", "secret-pill " + (field.has_value ? "set" : "unset"), field.has_value ? "已配置" : "未设置");
+  row.append(input, pill);
+
+  const clearLabel = el("label", "secret-clear");
+  const clearBox = el("input");
+  clearBox.type = "checkbox";
+  clearBox.dataset.role = "clear";
+  clearLabel.append(clearBox, document.createTextNode("清除已保存值"));
+  clearLabel.classList.toggle("hidden", !field.has_value);
+  clearBox.addEventListener("change", () => {
+    input.disabled = clearBox.checked;
+    if (clearBox.checked) input.value = "";
+    pill.textContent = clearBox.checked ? "保存后清除" : field.has_value ? "已配置" : "未设置";
+    pill.className = "secret-pill " + (clearBox.checked ? "unset" : field.has_value ? "set" : "unset");
+    markConfigDirty();
+  });
+
+  wrap.append(row, clearLabel);
+  return wrap;
+}
+
+function makeTextControl(field) {
+  const input = el("input");
+  input.type = "text";
+  input.dataset.role = "value";
+  input.value = field.value === undefined || field.value === null ? "" : String(field.value);
+  if (field.default !== undefined && field.default !== null && field.default !== "") {
+    input.placeholder = String(field.default);
+  }
+  input.setAttribute("aria-label", field.description || field.path);
+  return input;
+}
+
+function buildField(field) {
+  const isWide = [
+    "network.proxy",
+    "network.user_agent",
+    "network.bangumi_fallback_api_base",
+    "network.moegirl_fallback_api_base",
+    "bangumi.access_token",
+    "subscriptions.default_time",
+  ].includes(field.path);
+  const wrap = el("div", "field" + (isWide ? " wide" : ""));
+  wrap.dataset.path = field.path;
+
+  const top = el("div", "field-top");
+  top.append(
+    el("label", "field-label", field.description || field.path),
+    el("span", "field-path", field.path)
+  );
+  wrap.append(top);
+
+  if (field.secret) {
+    wrap.append(makeSecretControl(field));
+  } else if (field.type === "bool") {
+    wrap.append(makeSwitchControl(field));
+  } else if (field.type === "int") {
+    wrap.append(makeIntControl(field));
+  } else if (Array.isArray(field.options) && field.options.length) {
+    wrap.append(makeSelectControl(field));
+  } else {
+    wrap.append(makeTextControl(field));
+  }
+
+  if (field.hint) wrap.append(el("p", "field-hint", field.hint));
+  return wrap;
+}
+
+function renderConfig(data) {
+  state.config = data;
+  const form = $("config-form");
+  form.replaceChildren();
+  const groups = data.groups || [];
+  let count = 0;
+
+  for (const group of groups) {
+    const card = el("section", "group-card");
+    card.dataset.group = group.key;
+
+    const head = el("div", "group-head");
+    head.append(el("span", "group-icon", group.icon || "⚙️"));
+    const title = el("div", "group-title");
+    title.append(el("h4", "", group.title || group.key));
+    const groupHint = group.hint || group.description || "";
+    if (groupHint) title.append(el("p", "", groupHint));
+    head.append(title, el("span", "group-count", (group.fields || []).length + " 项"));
+    card.append(head);
+
+    const grid = el("div", "fields-grid");
+    const groupFields = group.fields || [];
+    for (const field of groupFields) {
+      const node = buildField(field);
+      if (groupFields.length === 1) node.classList.add("wide");
+      grid.append(node);
+      count += 1;
+    }
+    card.append(grid);
+    form.append(card);
+  }
+
+  $("config-count").textContent = String(data.field_count ?? count);
+  $("config-loading").classList.add("hidden");
+  state.configDirty = false;
+  updateConfigDirtyFlag();
+  $("config-reset").disabled = false;
+  $("config-save").disabled = false;
+}
+
+async function loadConfig(quiet = false) {
   try {
-    const res = await bridge.apiPost("check", {});
-    checkResult = (res && res.results) || {};
-    renderSources();
-    const okCount = Object.values(checkResult).filter((x) => x.ok).length;
-    showBanner("连通性检测完成：成功 " + okCount + " 个数据源");
+    const data = await bridge.apiGet("config");
+    renderConfig(data);
+    return true;
   } catch (err) {
-    showBanner("连通性检测失败：" + (err && err.message ? err.message : err), true);
+    const loading = $("config-loading");
+    if (loading) {
+      loading.textContent = "读取配置失败：" + errorText(err);
+      loading.classList.remove("hidden");
+    }
+    if (!quiet) showBanner("加载配置失败：" + errorText(err), true);
+    return false;
+  }
+}
+
+function collectConfigPayload() {
+  const values = {};
+  const clear = [];
+  const wraps = document.querySelectorAll("#config-form .field[data-path]");
+  wraps.forEach((wrap) => {
+    const path = wrap.dataset.path;
+    const field = findField(path);
+    if (!field) return;
+    if (field.secret) {
+      const input = wrap.querySelector('[data-role="value"]');
+      const clearBox = wrap.querySelector('[data-role="clear"]');
+      if (clearBox && clearBox.checked) {
+        clear.push(path);
+      } else if (input && input.value.trim() !== "") {
+        values[path] = input.value.trim();
+      }
+      return;
+    }
+    if (field.type === "bool") {
+      const input = wrap.querySelector('[data-role="value"]');
+      values[path] = Boolean(input && input.checked);
+      return;
+    }
+    const input = wrap.querySelector('[data-role="value"]');
+    if (!input) return;
+    if (field.type === "int") {
+      const raw = input.value.trim();
+      if (raw === "" || !Number.isFinite(Number(raw))) {
+        throw new Error("「" + (field.description || path) + "」必须填写数字");
+      }
+      values[path] = Number(raw);
+    } else {
+      values[path] = input.value;
+    }
+  });
+  return { values, clear };
+}
+
+async function saveConfig() {
+  if (state.configSaving) return;
+  const button = $("config-save");
+  let payload;
+  try {
+    payload = collectConfigPayload();
+  } catch (err) {
+    showBanner("保存配置失败：" + errorText(err), true);
+    toast(errorText(err), "error");
+    return;
+  }
+  state.configSaving = true;
+  button.disabled = true;
+  const stickyButton = $("config-sticky-save");
+  if (stickyButton) stickyButton.disabled = true;
+  const original = button.textContent;
+  button.textContent = "保存中…";
+  try {
+    const res = await bridge.apiPost("config", payload);
+    state.configDirty = false;
+    updateConfigDirtyFlag();
+    showBanner((res && res.message) || "配置已保存并生效");
+    toast((res && res.message) || "配置已保存并生效");
+    await Promise.all([loadStatus(), loadConfig(true), loadAccounts(true)]);
+  } catch (err) {
+    showBanner("保存配置失败：" + errorText(err), true);
+    toast("保存配置失败", "error");
   } finally {
+    state.configSaving = false;
     button.disabled = false;
     button.textContent = original;
+    if (stickyButton) stickyButton.disabled = false;
   }
+}
+
+function resetConfig() {
+  if (!state.config) return;
+  renderConfig(state.config);
+  hideBanner();
+  toast("已重置未保存的修改");
+}
+
+/* ------------------------------------------------------------ 用户账号 */
+function accountInitial(account) {
+  const source = account.nickname || account.username || "?";
+  return String(source).trim().slice(0, 1).toUpperCase() || "?";
+}
+
+function accountActionButton(label, action, account, extraClass = "") {
+  const button = el("button", "btn small " + extraClass, label);
+  button.type = "button";
+  button.dataset.accountAction = action;
+  button.dataset.userKey = account.user_key;
+  button.disabled = state.accountsBusy;
+  return button;
+}
+
+function renderAccounts(data) {
+  state.accounts = data;
+  const rows = data.accounts || [];
+  $("accounts-total").textContent = String(data.total ?? rows.length);
+  $("accounts-shelf").textContent = String(data.shelf_total ?? 0);
+  $("accounts-dirty").textContent = String(data.dirty_total ?? 0);
+
+  const list = $("accounts-list");
+  const empty = $("accounts-empty");
+  list.replaceChildren();
+  $("accounts-loading").classList.add("hidden");
+  empty.classList.toggle("hidden", rows.length > 0);
+
+  for (const account of rows) {
+    const card = el("article", "account-card");
+    card.dataset.userKey = account.user_key;
+
+    const top = el("div", "account-top");
+    top.append(el("div", "account-avatar", accountInitial(account)));
+    const nameWrap = el("div", "account-name-wrap");
+    nameWrap.append(
+      el("div", "account-name", account.nickname || account.username || "未命名用户"),
+      el(
+        "div",
+        "account-handle",
+        "@" + (account.username || "—") + " · UID " + (account.user_id ?? "—")
+      )
+    );
+    top.append(nameWrap, el("span", "account-pill", account.platform || "—"));
+    card.append(top);
+
+    const meta = el("div", "account-meta");
+    const metaRows = [
+      ["用户标识", account.user_key, ""],
+      ["登录时间", formatTime(account.logged_in_at), ""],
+      ["上次同步", formatTime(account.last_sync_at), ""],
+      [
+        "书架 / 待同步",
+        Number(account.shelf_total || 0) + " 条" + (account.dirty ? " · " + account.dirty + " 条待同步" : ""),
+        account.dirty ? "warn" : "",
+      ],
+    ];
+    for (const [label, value, cls] of metaRows) {
+      const item = el("div", "account-meta-item");
+      item.append(el("span", "", label), el("strong", cls, value));
+      meta.append(item);
+    }
+    card.append(meta);
+
+    const actions = el("div", "account-actions");
+    actions.append(
+      accountActionButton("立即同步", "sync", account),
+      accountActionButton("退出登录", "logout", account, "danger"),
+      accountActionButton("清空书架", "clear_shelf", account, "danger")
+    );
+    card.append(actions);
+    list.append(card);
+  }
+}
+
+async function loadAccounts(quiet = false) {
+  try {
+    const data = await bridge.apiGet("accounts");
+    renderAccounts(data);
+    return true;
+  } catch (err) {
+    const loading = $("accounts-loading");
+    if (loading) {
+      loading.textContent = "读取用户登录信息失败：" + errorText(err);
+      loading.classList.remove("hidden");
+    }
+    if (!quiet) showBanner("加载用户账号失败：" + errorText(err), true);
+    return false;
+  }
+}
+
+function setAccountFormVisible(visible) {
+  const wrap = $("account-form-wrap");
+  wrap.classList.toggle("hidden", !visible);
+  if (visible) {
+    $("account-form-msg").textContent = "";
+    $("account-form-msg").className = "inline-msg";
+    window.setTimeout(() => $("account-user-key").focus(), 30);
+  }
+}
+
+async function submitAccountBind(event) {
+  event.preventDefault();
+  if (state.accountsBusy) return;
+  const userKey = $("account-user-key").value.trim();
+  const token = $("account-token").value.trim();
+  const msg = $("account-form-msg");
+  if (!userKey || !token) {
+    msg.textContent = "请填写用户标识与个人令牌";
+    msg.className = "inline-msg error";
+    return;
+  }
+  state.accountsBusy = true;
+  const button = $("account-bind");
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "校验并同步中…";
+  msg.textContent = "正在通过 Bangumi 校验令牌并拉取收藏…";
+  msg.className = "inline-msg";
+  try {
+    const res = await bridge.apiPost("accounts/action", {
+      action: "bind",
+      user_key: userKey,
+      token,
+    });
+    $("account-token").value = "";
+    $("account-user-key").value = "";
+    msg.textContent = (res && res.message) || "绑定成功";
+    msg.className = "inline-msg ok";
+    showBanner((res && res.message) || "绑定成功");
+    toast((res && res.message) || "绑定成功");
+    await Promise.all([loadAccounts(true), loadStatus()]);
+    window.setTimeout(() => setAccountFormVisible(false), 900);
+  } catch (err) {
+    // 不保留令牌输入，避免它停留在页面 DOM 中
+    $("account-token").value = "";
+    msg.textContent = "绑定失败：" + errorText(err);
+    msg.className = "inline-msg error";
+    showBanner("绑定失败：" + errorText(err), true);
+    toast("绑定失败", "error");
+  } finally {
+    state.accountsBusy = false;
+    button.disabled = false;
+    button.textContent = original;
+    if (state.accounts) renderAccounts(state.accounts);
+  }
+}
+
+async function handleAccountAction(action, userKey) {
+  if (state.accountsBusy) return;
+  let question = "";
+  if (action === "logout") {
+    question = "确定让该用户退出 Bangumi 登录吗？\n\n仅删除登录令牌，本地书架会保留；用户可重新登录恢复同步。";
+  } else if (action === "clear_shelf") {
+    question =
+      "确定清空该用户的本地书架吗？\n\n此操作只删除插件存储中的本地书架，不会删除 Bangumi 网站上的收藏；下次同步会重新拉取。";
+  }
+  if (question && !window.confirm(question)) return;
+
+  state.accountsBusy = true;
+  renderAccounts(state.accounts || { accounts: [], total: 0, shelf_total: 0, dirty_total: 0 });
+  try {
+    const res = await bridge.apiPost("accounts/action", { action, user_key: userKey });
+    const message = (res && res.message) || "操作完成";
+    showBanner(message);
+    toast(message);
+    await Promise.all([loadAccounts(true), loadStatus()]);
+  } catch (err) {
+    showBanner("操作失败：" + errorText(err), true);
+    toast("操作失败", "error");
+    await loadAccounts(true);
+  } finally {
+    state.accountsBusy = false;
+    renderAccounts(state.accounts || { accounts: [], total: 0, shelf_total: 0, dirty_total: 0 });
+  }
+}
+
+function bindAccountsEvents() {
+  $("accounts-refresh").addEventListener("click", async () => {
+    await Promise.all([loadAccounts(false), loadStatus()]);
+    toast("用户信息已刷新");
+  });
+  $("account-form-toggle").addEventListener("click", () => {
+    setAccountFormVisible($("account-form-wrap").classList.contains("hidden"));
+  });
+  $("account-form-close").addEventListener("click", () => setAccountFormVisible(false));
+  document.querySelectorAll("[data-open-bind]").forEach((button) => {
+    button.addEventListener("click", () => setAccountFormVisible(true));
+  });
+  $("account-form").addEventListener("submit", submitAccountBind);
+  $("accounts-list").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-account-action]");
+    if (!button) return;
+    handleAccountAction(button.dataset.accountAction, button.dataset.userKey);
+  });
+}
+
+/* ------------------------------------------------------------ 连通性 */
+async function runCheck() {
+  const button = $("check");
+  if (!button || button.disabled) return;
+  const label = button.querySelector(".btn-label") || button;
+  const original = label.textContent;
+  button.disabled = true;
+  label.textContent = "测试中…";
+  try {
+    const res = await bridge.apiPost("check", {});
+    state.checkResult = (res && res.results) || {};
+    renderSources();
+    const okCount = Object.values(state.checkResult).filter((item) => item.ok).length;
+    showBanner("连通性检测完成：成功 " + okCount + " 个数据源");
+  } catch (err) {
+    showBanner("连通性检测失败：" + errorText(err), true);
+  } finally {
+    button.disabled = false;
+    label.textContent = original;
+  }
+}
+
+/* ------------------------------------------------------------ 刷新 / 启动 */
+async function refreshAll(showMessage = false) {
+  hideBanner();
+  const ok = await loadStatus();
+  if (ok) {
+    await Promise.allSettled([loadConfig(true), loadAccounts(true)]);
+  }
+  if (showMessage && ok) toast("已刷新状态、配置与用户信息");
+}
+
+function bindGlobalEvents() {
+  bindNavigation();
+  bindAccountsEvents();
+  $("refresh").addEventListener("click", () => refreshAll(true));
+  $("check").addEventListener("click", runCheck);
+  $("config-save").addEventListener("click", saveConfig);
+  $("config-reset").addEventListener("click", resetConfig);
+  $("config-sticky-save").addEventListener("click", saveConfig);
+  $("config-sticky-reset").addEventListener("click", resetConfig);
+
+  const form = $("config-form");
+  form.addEventListener("input", markConfigDirty);
+  form.addEventListener("change", markConfigDirty);
 }
 
 async function init() {
   if (!bridge) {
-    showBanner("未检测到 AstrBotPluginView：请从 AstrBot Dashboard 的插件页面打开本面板。", true);
+    showBanner("未检测到 AstrBotPluginView：请从 AstrBot Dashboard 的插件页面打开本控制台。", true);
     return;
   }
-  await bridge.ready();
-  $("refresh").addEventListener("click", loadStatus);
-  $("check").addEventListener("click", runCheck);
-  await loadStatus();
+  try {
+    await bridge.ready();
+  } catch (err) {
+    showBanner("AstrBot 面板桥接初始化失败：" + errorText(err), true);
+    return;
+  }
+  bindGlobalEvents();
+  await refreshAll(false);
+  state.initialised = true;
 }
 
 init();

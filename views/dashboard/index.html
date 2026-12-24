@@ -3,74 +3,296 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>我是冻鳗糕手 · 状态面板</title>
+    <title>我是冻鳗糕手 · 控制台</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <main class="wrap">
-      <header class="hero">
-        <div class="hero-text">
-          <div class="title-row">
+    <div class="ambient ambient-one" aria-hidden="true"></div>
+    <div class="ambient ambient-two" aria-hidden="true"></div>
+
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><span>冻</span></div>
+          <div class="brand-text">
             <h1 id="plugin-name">我是冻鳗糕手</h1>
-            <span class="badge" id="version">v—</span>
-            <span class="badge muted" id="astrbot-version" hidden></span>
+            <p>ACGN 综合助手 · 控制台</p>
           </div>
-          <p class="sub">ACGN 综合助手 · 插件状态面板</p>
         </div>
-        <div class="actions">
-          <button type="button" id="refresh">刷新状态</button>
-          <button type="button" id="check" class="primary">测试连通性</button>
+
+        <div class="badge-row">
+          <span class="badge accent" id="version">v—</span>
+          <span class="badge muted" id="astrbot-version" hidden></span>
         </div>
-      </header>
 
-      <div id="banner" class="banner hidden" role="status"></div>
+        <nav class="nav" aria-label="面板导航">
+          <button type="button" class="nav-item active" data-tab="overview">
+            <span class="nav-icon" aria-hidden="true">📊</span>
+            <span class="nav-copy"><strong>总览</strong><small>运行状态与数据源</small></span>
+          </button>
+          <button type="button" class="nav-item" data-tab="config">
+            <span class="nav-icon" aria-hidden="true">⚙️</span>
+            <span class="nav-copy"><strong>配置</strong><small>全部配置项 · 热生效</small></span>
+          </button>
+          <button type="button" class="nav-item" data-tab="accounts">
+            <span class="nav-icon" aria-hidden="true">👥</span>
+            <span class="nav-copy"><strong>用户账号</strong><small>Bangumi 登录管理</small></span>
+          </button>
+        </nav>
 
-      <section class="grid">
-        <article class="card wide">
-          <h2>数据源</h2>
-          <div id="sources" class="source-list"></div>
-        </article>
+        <div class="sidebar-foot">
+          <div class="side-note">
+            <span class="side-note-icon" aria-hidden="true">✦</span>
+            <p>所有配置均可在此面板修改并立即热生效；用户令牌只保存在插件存储中，不显示、不导出。</p>
+          </div>
+          <div class="side-links">
+            <span>数据来源</span>
+            <a id="link-moegirl" href="https://zh.moegirl.org.cn/" target="_blank" rel="noreferrer">萌娘百科</a>
+            <a id="link-bangumi" href="https://bgm.tv/" target="_blank" rel="noreferrer">Bangumi</a>
+            <a id="link-anilist" href="https://anilist.co/" target="_blank" rel="noreferrer">AniList</a>
+            <a id="link-trace" href="https://trace.moe/" target="_blank" rel="noreferrer">trace.moe</a>
+          </div>
+        </div>
+      </aside>
 
-        <article class="card">
-          <h2>运行配置</h2>
-          <dl id="config" class="kv"></dl>
-        </article>
+      <main class="main">
+        <header class="topbar">
+          <div class="topbar-title">
+            <div class="eyebrow">ACGN MASTER CONSOLE</div>
+            <h2 id="page-title">总览</h2>
+            <p id="page-sub">数据源、扩展功能与运行状态一目了然。</p>
+          </div>
+          <div class="topbar-actions">
+            <button type="button" id="refresh" class="btn ghost" title="重新读取状态、配置与用户信息">
+              <span aria-hidden="true">↻</span> 刷新
+            </button>
+            <button type="button" id="check" class="btn primary" title="同时探测四个数据源">
+              <span aria-hidden="true">⚡</span> <span class="btn-label">测试连通性</span>
+            </button>
+          </div>
+        </header>
 
-        <article class="card">
-          <h2>会话状态</h2>
-          <dl id="session" class="kv"></dl>
-        </article>
+        <div id="banner" class="banner hidden" role="status"></div>
 
-        <article class="card wide">
-          <h2>扩展功能</h2>
-          <dl id="features" class="kv"></dl>
-          <p class="foot-note">
-            个人书架与 Bangumi 账号双向同步；每日简报由后台定时推送（部分平台不支持主动消息）。
-          </p>
-        </article>
+        <!-- ============================================================ 总览 -->
+        <section id="tab-overview" class="tab-panel active" aria-label="总览">
+          <div class="stats-grid">
+            <article class="stat-card">
+              <div class="stat-icon tint-violet" aria-hidden="true">🛰️</div>
+              <div class="stat-body">
+                <div class="stat-label">数据源</div>
+                <div class="stat-value" id="stat-sources">—</div>
+                <div class="stat-sub" id="stat-sources-sub">—</div>
+              </div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-icon tint-pink" aria-hidden="true">👥</div>
+              <div class="stat-body">
+                <div class="stat-label">已登录用户</div>
+                <div class="stat-value" id="stat-accounts">—</div>
+                <div class="stat-sub" id="stat-accounts-sub">—</div>
+              </div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-icon tint-amber" aria-hidden="true">📚</div>
+              <div class="stat-body">
+                <div class="stat-label">书架收藏</div>
+                <div class="stat-value" id="stat-shelf">—</div>
+                <div class="stat-sub" id="stat-shelf-sub">—</div>
+              </div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-icon tint-sky" aria-hidden="true">📬</div>
+              <div class="stat-body">
+                <div class="stat-label">简报订阅</div>
+                <div class="stat-value" id="stat-subs">—</div>
+                <div class="stat-sub" id="stat-subs-sub">—</div>
+              </div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-icon tint-mint" aria-hidden="true">💬</div>
+              <div class="stat-body">
+                <div class="stat-label">活跃会话</div>
+                <div class="stat-value" id="stat-sessions">—</div>
+                <div class="stat-sub" id="stat-sessions-sub">—</div>
+              </div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-icon tint-violet" aria-hidden="true">🧰</div>
+              <div class="stat-body">
+                <div class="stat-label">LLM 工具</div>
+                <div class="stat-value" id="stat-tools">—</div>
+                <div class="stat-sub" id="stat-tools-sub">自然语言自动调用</div>
+              </div>
+            </article>
+          </div>
 
-        <article class="card wide">
-          <h2>LLM 工具 <small id="tool-count"></small></h2>
-          <div id="tools" class="chips"></div>
-          <p class="foot-note">
-            自然语言提问时由模型自动调用；修改工具相关配置后请重载插件。
-          </p>
-        </article>
-      </section>
+          <div class="grid grid-main">
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h3>数据源</h3>
+                  <p class="card-note">四大数据源的启用状态、能力与连通性检测结果</p>
+                </div>
+                <span class="card-kicker">SOURCES</span>
+              </div>
+              <div id="sources" class="source-list"></div>
+            </article>
 
-      <footer class="foot">
-        <span>数据来源：</span>
-        <a id="link-moegirl" href="https://zh.moegirl.org.cn/" target="_blank" rel="noreferrer">萌娘百科</a>
-        <span>·</span>
-        <a id="link-bangumi" href="https://bgm.tv/" target="_blank" rel="noreferrer">Bangumi</a>
-        <span>·</span>
-        <a id="link-anilist" href="https://anilist.co/" target="_blank" rel="noreferrer">AniList</a>
-        <span>·</span>
-        <a id="link-trace" href="https://trace.moe/" target="_blank" rel="noreferrer">trace.moe</a>
-        <span class="sep">|</span>
-        <span>我是冻鳗糕手</span>
-      </footer>
-    </main>
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h3>扩展功能</h3>
+                  <p class="card-note">书架 / 订阅 / 互动玩法</p>
+                </div>
+                <span class="card-kicker">EXTENSIONS</span>
+              </div>
+              <dl id="features" class="kv"></dl>
+              <div class="feature-foot">
+                <button type="button" class="link-btn" data-goto-tab="accounts">管理用户账号 <span>→</span></button>
+                <button type="button" class="link-btn" data-goto-tab="config">编辑全部配置 <span>→</span></button>
+              </div>
+            </article>
+          </div>
+
+          <div class="grid grid-three">
+            <article class="card">
+              <div class="card-head">
+                <h3>运行配置</h3>
+                <span class="card-kicker">RUNTIME</span>
+              </div>
+              <dl id="config" class="kv"></dl>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <h3>会话状态</h3>
+                <span class="card-kicker">SESSIONS</span>
+              </div>
+              <dl id="session" class="kv"></dl>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <h3>LLM 工具 <small id="tool-count"></small></h3>
+                <span class="card-kicker">TOOLS</span>
+              </div>
+              <div id="tools" class="chips"></div>
+              <p class="foot-note">自然语言提问时由模型自动调用；修改工具相关配置后会自动重新注册。</p>
+            </article>
+          </div>
+        </section>
+
+        <!-- ============================================================ 配置 -->
+        <section id="tab-config" class="tab-panel" aria-label="配置">
+          <div class="section-head">
+            <div>
+              <h3>全部配置项</h3>
+              <p>
+                覆盖 <strong id="config-count">—</strong> 个配置项：总开关、网络、Bangumi、萌娘百科、AniList、
+                trace.moe、订阅简报、回复与渲染。保存后立即热应用；令牌字段不会回显已保存的值。
+              </p>
+            </div>
+            <div class="config-actions">
+              <span id="config-dirty" class="dirty-pill hidden">● 有未保存修改</span>
+              <button type="button" id="config-reset" class="btn ghost">重置</button>
+              <button type="button" id="config-save" class="btn primary">💾 保存并应用</button>
+            </div>
+          </div>
+
+          <div id="config-loading" class="loading">正在读取配置…</div>
+          <form id="config-form" class="config-form" autocomplete="off" novalidate></form>
+
+          <div class="config-foot-note">
+            <span aria-hidden="true">ⓘ</span>
+            敏感字段（如 Bangumi Access Token）只会在你填入新值时更新；留空表示保持原值。若需清除已保存的令牌，
+            勾选对应字段的「清除已保存值」后保存即可。配置保存在 AstrBot 的插件配置文件中。
+          </div>
+        </section>
+
+        <!-- ============================================================ 用户账号 -->
+        <section id="tab-accounts" class="tab-panel" aria-label="用户账号">
+          <div class="section-head">
+            <div>
+              <h3>Bangumi 用户登录信息</h3>
+              <p>
+                按「平台 + 发送者 ID」分别保存账号；这里只展示昵称、UID、登录时间与书架统计，
+                <strong>绝不显示个人令牌</strong>。可代为绑定 / 更新、退出登录、清空本地书架或立即同步。
+              </p>
+            </div>
+            <div class="accounts-actions">
+              <button type="button" id="accounts-refresh" class="btn ghost">↻ 刷新</button>
+              <button type="button" id="account-form-toggle" class="btn primary">＋ 添加 / 更新登录</button>
+            </div>
+          </div>
+
+          <div id="account-form-wrap" class="card account-form-card hidden">
+            <div class="card-head">
+              <div>
+                <h3>为 AstrBot 用户绑定 Bangumi 账号</h3>
+                <p class="card-note">
+                  用户标识由「平台:发送者ID」组成，例如 <code>aiocqhttp:123456789</code>；
+                  也可让用户先私聊机器人 <code>/冻鳗 账号</code> 查看自己的标识。
+                </p>
+              </div>
+              <button type="button" id="account-form-close" class="icon-btn" aria-label="关闭">✕</button>
+            </div>
+            <form id="account-form" class="account-form" autocomplete="off">
+              <label class="form-field">
+                <span class="form-label">AstrBot 用户标识 <em>必填</em></span>
+                <input id="account-user-key" name="user_key" type="text" placeholder="aiocqhttp:123456789" required />
+                <span class="form-hint">平台名与用户 ID 用英文冒号分隔，需与聊天事件中的一致。</span>
+              </label>
+              <label class="form-field">
+                <span class="form-label">Bangumi 个人令牌 <em>必填</em></span>
+                <input id="account-token" name="token" type="password" placeholder="粘贴个人令牌（仅本次提交，不保存到浏览器）" required autocomplete="new-password" />
+                <span class="form-hint">
+                  在
+                  <a href="https://next.bgm.tv/demo/access-token" target="_blank" rel="noreferrer">next.bgm.tv/demo/access-token</a>
+                  生成；提交后经 Bangumi 校验并立即拉取同步，令牌仅写入插件存储。
+                </span>
+              </label>
+              <div class="account-form-actions">
+                <button type="submit" id="account-bind" class="btn primary">校验并绑定</button>
+                <span id="account-form-msg" class="inline-msg" role="status"></span>
+              </div>
+            </form>
+          </div>
+
+          <div id="accounts-stats" class="accounts-stats">
+            <div class="mini-stat"><span>已登录用户</span><strong id="accounts-total">—</strong></div>
+            <div class="mini-stat"><span>书架条目</span><strong id="accounts-shelf">—</strong></div>
+            <div class="mini-stat"><span>待同步</span><strong id="accounts-dirty">—</strong></div>
+            <div class="mini-stat"><span>安全提示</span><strong>令牌不显示</strong></div>
+          </div>
+
+          <div id="accounts-loading" class="loading">正在读取用户登录信息…</div>
+          <div id="accounts-list" class="accounts-list"></div>
+          <div id="accounts-empty" class="empty hidden">
+            <div class="empty-icon" aria-hidden="true">🌱</div>
+            <h4>还没有用户登录 Bangumi</h4>
+            <p>让用户私聊机器人发送 <code>/冻鳗 登录 &lt;个人令牌&gt;</code>，或点击右上角「添加 / 更新登录」由管理员代为绑定。</p>
+            <button type="button" class="btn primary" data-open-bind>＋ 添加第一个登录</button>
+          </div>
+        </section>
+
+        <div id="config-sticky" class="config-sticky hidden" role="region" aria-label="未保存配置操作">
+          <span class="config-sticky-label"><i aria-hidden="true"></i> 有未保存修改</span>
+          <div class="config-sticky-actions">
+            <button type="button" id="config-sticky-reset" class="btn ghost">重置</button>
+            <button type="button" id="config-sticky-save" class="btn primary">💾 保存并应用</button>
+          </div>
+        </div>
+
+        <footer class="page-foot">
+          <span>我是冻鳗糕手 · AstrBot 插件控制台</span>
+          <span class="dot-sep">·</span>
+          <span>配置与账号数据均保存在本机插件存储中</span>
+          <span class="dot-sep">·</span>
+          <a href="https://github.com/ChaosCyan/astrbot_plugin_acgn_query" target="_blank" rel="noreferrer">GitHub</a>
+        </footer>
+      </main>
+    </div>
+
+    <div id="toast-root" aria-live="polite"></div>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

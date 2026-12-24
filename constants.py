@@ -2,5 +2,5 @@
 
 LOG_PREFIX = "[冻鳗]"
 PLUGIN_NAME = "astrbot_plugin_acgn_query"
-PLUGIN_VERSION = "1.4.0"
+PLUGIN_VERSION = "1.4.1"
 PLUGIN_DISPLAY_NAME = "我是冻鳗糕手"

@@ -16,6 +16,7 @@ python tests/test_selection.py
 python tests/test_tools_contract.py
 python tests/test_plugin_smoke.py
 python tests/test_v14_features.py
+python tests/test_webui_console.py
 python tests/test_market_compliance.py
 # 3. 代码风格（CI 同样检查）
 pip install ruff
@@ -46,7 +47,8 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 | `commands.py` | `CommandsMixin`：基础 23 个指令实现体（`_impl_cmd_*`）与搜索/卡片/发送辅助 |
 | `features.py` | `FeatureCommandsMixin`：v1.4 的 AniList/书架/登录/订阅/猜番/以图搜番等 21 个新指令与后台调度 |
 | `prefs.py` | `PrefsMixin`：每会话渲染偏好（`context.storage` 持久化） |
-| `webui.py` | `WebUIMixin`：Dashboard 状态接口与连通性探测；不包含任何密钥 |
+| `webui.py` | `WebUIMixin`：Dashboard 状态/连通性/配置/用户账号 API；不包含任何密钥 |
+| `core/console.py` | WebUI 控制台后端：schema 动态表单、配置校验/保存/回滚、用户登录信息列表与绑定/退出/清空/同步 |
 | `texts.py` / `constants.py` | 中英文帮助文本 / 插件元信息常量 |
 | `core/http.py` | 统一 HTTP：代理、超时、并发限制、TTL 缓存、**按 host 限速、429 退避** |
 | `core/bangumi.py` | Bangumi API 客户端、每用户 token、收藏/剧集进度/浏览接口与格式化 |
@@ -59,7 +61,7 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 | `core/providers.py` | Provider 注册表：能力矩阵、启停状态、Dashboard 数据源与扩展功能统计 |
 | `core/logging_utils.py` | 失败日志分级（HttpError→warning，未知异常→error+堆栈） |
 | `tools/acgn.py` | 9 个 LLM FunctionTool 及 `ToolContext` |
-| `views/dashboard/` | Dashboard 插件页前端（`AstrBotPluginView` 桥接） |
+| `views/dashboard/` | WebUI 控制台前端（`AstrBotPluginView` 桥接）：总览 / 配置 / 用户账号三标签页，暗色 + 响应式 |
 
 ## 开发约定
 
@@ -69,7 +71,8 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 - 卡片字段的截断/上限放在 `core/cards.py` 并用测试锁定；模板只负责展示。
 - 新增指令/工具时同步更新 `texts.py` 帮助文本、`README.md`、`tests/test_routing.py` / `test_tools_contract.py` / `test_plugin_smoke.py`；新功能须补 `test_v14_features.py` 或对应测试。
 - 新增数据源时先在 `core/providers.py` 登记 spec/能力，客户端保持独立可测，接入 `main._apply_config` 与配置 schema/i18n。
-- **用户隐私**：Bangumi 个人令牌仅存 `context.storage`（`bangumi:account:v1:{platform}:{sender}`），不得写入日志、回复或 Dashboard；登录指令只在私聊接受。书架键 `shelf:v1:*`，订阅键 `digest:v1:*`；改动数据模型时注意 `version`/迁移与 500 条截断保护。
+- **用户隐私**：Bangumi 个人令牌仅存 `context.storage`（`bangumi:account:v1:{platform}:{sender}`），不得写入日志、回复或 Dashboard；聊天登录指令只在私聊接受。WebUI 的 `/accounts` 只返回公开摘要，`/config` 对 secret 只返回 `has_value`；`bind` 表单提交后前端立即清空令牌输入。书架键 `shelf:v1:*`，订阅键 `digest:v1:*`；改动数据模型时注意 `version`/迁移与 500 条截断保护。
+- **新增配置项**：只要写进 `config.schema.json`（并同步 `_conf_schema.json` / i18n），WebUI 配置页就会自动生成对应控件；带 `slider` 的 int 自动 clamp，带 `options` 的 string 自动下拉。新增 Web API 时记得在 `WebUIMixin._register_web_views` 注册并补 `test_webui_console.py` / `test_dashboard_e2e.py`。
 
 ## 提交与发布
 

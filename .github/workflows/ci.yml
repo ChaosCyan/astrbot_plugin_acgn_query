@@ -46,6 +46,7 @@ jobs:
           python tests/test_tools_contract.py
           python tests/test_plugin_smoke.py
           python tests/test_v14_features.py
+          python tests/test_webui_console.py
       - name: Market compliance
         run: python tests/test_market_compliance.py
 

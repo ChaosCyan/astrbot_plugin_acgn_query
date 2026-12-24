@@ -1,7 +1,7 @@
 # 我是冻鳗糕手 · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.1-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-aiocqhttp%20%7C%20qq__official%20%7C%20more-9147FF)](#支持的平台)
@@ -20,6 +20,15 @@
 | ![候选卡](docs/screenshots/options-card.jpg) | ![列表卡](docs/screenshots/list-card.jpg) |
 
 > 卡片内容**只保留关键信息**，完整内容仍可通过文本模式查看（`render_mode = 纯文本`）。
+
+### WebUI 控制台（v1.4.1 · 全新界面）
+
+| 总览：数据源 / 扩展功能 / 运行状态 | 用户账号：登录信息管理（令牌不回显） |
+| :---: | :---: |
+| ![控制台总览](docs/screenshots/console-overview.jpg) | ![用户账号管理](docs/screenshots/console-accounts.jpg) |
+| **配置：全部 29 个配置项在线编辑、保存即热生效** | **管理员为用户绑定 / 更新 Bangumi 登录** |
+| ![控制台配置页](docs/screenshots/console-config.jpg) | ![绑定登录表单](docs/screenshots/console-account-bind.jpg) |
+
 
 ## 功能特性
 
@@ -49,7 +58,7 @@
 | 健壮性 | 双 API 地址回退、超时/速率/404 分类错误提示、图片完整性校验、正文长度自适应截断 |
 | 插件封面 | 插件目录下的 `logo.png` 即面板外显封面图（256×256，官方推荐尺寸） |
 | 国际化 | WebUI 英文环境下显示英文插件名、描述与配置项文案（`.astrbot-plugin/i18n/en-US.json`）；en-US 会话提供英文帮助与状态回复；附 `README_EN.md` |
-| **WebUI 状态面板** | 插件页独立视图 `views/dashboard`：**四数据源**状态、配置摘要、已注册工具、会话数、**书架/订阅/猜番扩展功能统计**；一键「测试连通性」同时探测四个源 |
+| **WebUI 控制台** | 插件页独立视图 `views/dashboard`：**全部 29 个配置项在线编辑并热生效**、**多用户 Bangumi 登录信息管理**（绑定/退出/清空书架/立即同步，令牌永不回显）、四数据源状态、扩展统计、一键四源连通性检测；全新玻璃拟态视觉 + 暗色主题 + 响应式布局 |
 | **失败日志** | 指令查询失败会写入 AstrBot 日志：预期内网络/接口失败为黄色 `warning`，未预期异常为红色 `error` + 堆栈；日志前缀 `[冻鳗]` |
 | **每会话输出偏好** | `/冻鳗 偏好 [图片卡片|自动|纯文本|默认]`，通过 `context.storage` 持久化，重载/重启后仍生效 |
 
@@ -150,6 +159,9 @@ docker restart astrbot                 # 或在面板中重载插件
 ## 配置
 
 面板 → **插件 → 我是冻鳗糕手 → 配置**：
+
+> 全部配置项（共 29 项，含总开关、`network` / `bangumi` / `moegirl` / `anilist` / `trace_moe` / `subscriptions` / `reply`）也可以直接在
+> **WebUI 控制台 → 配置** 中在线编辑：滑块/开关/下拉/密钥字段按 schema 自动生成，保存即热生效；`bangumi.access_token` 等 secret 字段不会回显，留空保持原值，勾选「清除已保存值」才会清除。
 
 ### 网络
 
@@ -300,18 +312,44 @@ docker restart astrbot                 # 或在面板中重载插件
 - `/冻鳗 猜番`：从 Bangumi 高分池随机出 4 选 1 封面题；`/冻鳗 猜 A-D` 或 `1-4` 作答，`提示`/`跳过`/`结束` 控制；答对自动展示作品详情并累计本会话得分；题目池需要条目有封面；
 - **隐私**：个人令牌仅保存在 `context.storage`，不写入日志、不显示在 `/账号` 或 Dashboard 中；Dashboard 只显示「已登录用户数 / 收藏总条数 / 订阅数」。
 
-### WebUI 状态面板
+### WebUI 控制台（v1.4.1）
 
-新版 AstrBot 的插件详情页提供一个「**状态面板**」视图（`views/dashboard/`）：
+新版 AstrBot 的插件详情页提供一个「**控制台**」视图（`views/dashboard/`），采用侧栏 + 分页布局、玻璃拟态卡片、渐变主按钮、暗色主题与响应式设计，包含三个标签页：
 
-- 四数据源开关与详情（Bangumi 重试次数 / 备用 API / Token 配置情况；萌娘百科匿名只读；AniList 与 trace.moe 启用状态）；
-- 网络与渲染配置摘要（代理会把账号密码隐藏为只保留主机端口）；已注册的 LLM 工具；
-- 当前活跃会话数、候选上限等；
-- **扩展功能**：Bangumi 书架登录人数/收藏条数、每日简报订阅数、猜番/盲盒状态；
-- 「**测试连通性**」按钮：同时探测四个数据源（Bangumi 搜索 / 萌百搜索 / AniList 搜索 / trace.moe 配额）并返回耗时与结果。
+**① 总览**
 
-后端通过 `context.register_web_api` 注册 `/{插件名}/status`（GET）与 `/{插件名}/check`（POST）；
-旧版 AstrBot 没有该 API 时会静默跳过注册，不影响其他功能。
+- 6 个统计卡：数据源 / 已登录用户 / 书架收藏 / 简报订阅 / 活跃会话 / LLM 工具；
+- 四数据源状态与能力标签（Bangumi / 萌娘百科 / AniList / trace.moe），异步检测结果内联显示耗时与消息；
+- 扩展功能（书架、订阅、猜番/盲盒）、运行配置摘要、会话状态、已注册工具和四源页脚链接；
+- 「**测试连通性**」按钮：同时探测四个数据源并给出成功数量横幅。
+
+**② 配置（全部 29 个配置项，编辑后热生效）**
+
+- 表单**直接由 `config.schema.json` 动态生成**，覆盖总开关、`network`（7）、`bangumi`（5）、`moegirl`（3）、`anilist`（1）、`trace_moe`（1）、`subscriptions`（2）、`reply`（9）；
+- 按字段类型自动渲染：布尔 → 开关；整数 → 滑块 + 数字输入（带 min/max/step）；下拉 → 选项 + 副标题；字符串 → 输入框；secret → 密码框 + 已配置状态；
+- **修改提示**：有未保存修改时显示 `● 有未保存修改`；「重置」恢复上次加载值；「保存并应用」提交后返回新状态并自动刷新页面数据；
+- **安全**：`bangumi.access_token` 只显示「已配置 / 未设置」，API 永不回传明文；留空表示保持原值，输入新值才更新；「清除已保存值」单独提交 `clear` 列表；
+- **服务端校验**：未知键拒绝、类型/整数/布尔校验、选项校验、滑块越界自动 clamp、`default_time` 规范为 `HH:MM`；保存失败会回滚内存配置并恢复运行状态；
+- 保存后自动 `_apply_config()` 热应用（重建客户端/工具/摘要），并刷新书架/订阅计数。
+
+**③ 用户账号（Bangumi 登录信息管理）**
+
+- 列出所有已登录用户的**公开摘要**：昵称、`@username`、UID、用户标识（`平台:发送者ID`）、登录时间、上次同步时间、书架条数、待同步条数；**永不返回或显示 access_token**；
+- 管理员可为任意 AstrBot 用户**绑定 / 更新** Bangumi 个人令牌：经 `GET /v0/me` 校验后保存，并立即拉取同步；
+- 支持**立即同步**、**退出登录**（保留本地书架）、**清空本地书架**（不影响 Bangumi 网站收藏）——后两者带确认提示；
+- 表单提交后会**立即清空令牌输入框**；错误提示也不回显令牌；令牌只保存在插件 `context.storage` 中。
+
+**后端 API 路由**（`context.register_web_api`，旧版 AstrBot 无此 API 时静默跳过）：
+
+| 路由 | 方法 | 说明 |
+| --- | --- | --- |
+| `/{插件名}/status` | GET | 总览状态（不含任何密钥） |
+| `/{插件名}/check` | POST | 四数据源连通性探测 |
+| `/{插件名}/config` | GET / POST | 读取动态配置表单（secret 仅 `has_value`）/ 校验并保存全部配置 |
+| `/{插件名}/accounts` | GET | 已登录用户公开摘要列表 |
+| `/{插件名}/accounts/action` | POST | `bind` / `logout` / `clear_shelf` / `sync` 账号管理动作 |
+
+> 全部路由沿用 AstrBot Dashboard 的登录鉴权；响应均为业务 JSON（不含 token）。
 
 前缀以你 AstrBot 的 `wake_prefix` 为准（`/`、`.`、`。` 等）。
 
@@ -367,6 +405,11 @@ docker restart astrbot                 # 或在面板中重载插件
 | 萌百条目改了名 / 同名角色搜不到 | 插件自带四级标题回退与 opensearch 候选建议；同名角色请带作品名括号查询（如「某某(作品名)」） |
 | 搜索后 `/冻鳗 选择` 说没有清单 | 候选状态默认保留 900 秒，超时需重新搜索；跨群不共享。候选/已选条目会写入 `context.storage`，重载/重启后仍可恢复（仍在 TTL 内） |
 | 萌百信息框/资料表字段缺失 | 插件只解析 `.moe-infobox`（含旧版 `table.moe-infobox`）与 `.acml-dataPanel`；极少数特殊模板可能不识别，此时卡片/文本自动退化为旧版（正文节选），不影响查询 |
+| WebUI 配置改错了 / 想恢复默认 | 控制台「配置」页点「重置」只会还原未保存修改；已保存的错误值可查 `config.schema.json` 默认值后手动改回，或到 AstrBot 插件配置页恢复；`network.timeout` 等滑块字段超出范围会被后端 clamp |
+| WebUI 配置里的 Access Token 显示为空 | 这是安全设计：secret 字段不会回显已保存值，只显示「已配置」。留空保存 = 保持原值；要改就填新值，要清除就勾选「清除已保存值」后保存 |
+| WebUI 用户账号页看不到用户标识 | 让用户在聊天中私聊机器人发送 `/冻鳗 账号` 查看；标识格式为 `平台:发送者ID`（如 `aiocqhttp:123456789`）。也可直接由管理员在控制台绑定 |
+| 管理员在 WebUI 退出登录后书架还在 | 「退出登录」只清 Bangumi 令牌、保留本地书架；需要清空请再点「清空书架」（仅清本地，不动 Bangumi 网站收藏） |
+| WebUI 面板打不开 / 配置页空白 | 需要支持插件 Web API/View 的 AstrBot（建议 4.30+）；老版本只能用聊天指令与 AstrBot 自带插件配置页。确认从 AstrBot Dashboard 的插件页打开 |
 | 登录提示令牌无效/过期 | 到 https://next.bgm.tv/demo/access-token 重新生成个人令牌（约 1 年有效），**私聊**发送 `/冻鳗 登录 <新令牌>`；不要在群里粘贴令牌 |
 | 群里发送 `/冻鳗 登录 <令牌>` | 插件会拒绝并提示私聊；请立刻撤回群消息，并到 Bangumi 令牌页吊销旧令牌后重新生成 |
 | 书架修改没有出现在 Bangumi | 看 `/冻鳗 书架` 是否有「待同步」；有则发送 `/冻鳗 同步` 重试；`/冻鳗 账号` 可确认登录账号是否是你预期的账号 |
@@ -411,17 +454,18 @@ python tests/test_selection.py             # 候选选择流程
 python tests/test_tools_contract.py        # FunctionTool 契约
 python tests/test_plugin_smoke.py          # 插件实例化/注册/热更新
 python tests/test_v14_features.py          # v1.4：AniList/trace/书架同步/订阅/猜番
+python tests/test_webui_console.py         # WebUI：配置校验/保存回滚/账号管理/路由/前端静态
 python tests/test_market_compliance.py     # 上架规范自检（metadata/包体/依赖）
 python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 
 # 真实 AstrBot 宿主 & Dashboard 浏览器测试（CI 独立 job）
 python -m pip install playwright && python -m playwright install chromium
-python tests/test_dashboard_e2e.py         # 面板 UI（mock AstrBotPluginView 桥接）
+python tests/test_dashboard_e2e.py         # 控制台 UI（总览/配置/账号/错误路径，83 项 Playwright）
 python -m pip install astrbot==4.30.5
 python tests/test_real_host.py             # 真实注册表 / 44 个指令 / 9 个 FunctionTool
 ```
 
-当前全部用例：**离线 819 项 + 联网 35 项，共 854 项全部通过**；另有 Dashboard 浏览器 E2E 25 项、真实 AstrBot 4.30.5 宿主测试 53 项（CI `host-compat` job）。
+当前全部用例：**离线 911 项 + 联网 35 项，共 946 项全部通过**；另有 Dashboard 浏览器 E2E **83 项**、真实 AstrBot 4.30.5 宿主测试 **55 项**（CI `host-compat` job）。
 
 卡片视觉预览（需要 `playwright` 与 chromium）：
 
@@ -446,7 +490,7 @@ astrbot_plugin_acgn_query/
 ├── commands.py             # CommandsMixin：基础 23 个指令实现体 + 搜索/卡片/发送辅助
 ├── features.py             # FeatureCommandsMixin：AniList/书架/登录/订阅/猜番/以图搜番等 21 个新指令 + 调度
 ├── prefs.py                # PrefsMixin：每会话渲染偏好（context.storage 持久化）
-├── webui.py                # WebUIMixin：Dashboard 状态/连通性 API（无密钥）
+├── webui.py                # WebUIMixin：Dashboard 状态/连通性/配置/用户账号 API（无密钥）
 ├── constants.py / texts.py # 元信息常量 / 中英文帮助文本
 ├── CONTRIBUTING.md         # 贡献指南（开发约定/结构/发布流程）
 ├── metadata.yaml           # 插件元信息（市场据此生成 plugin_id）
@@ -461,7 +505,7 @@ astrbot_plugin_acgn_query/
 ├── CHANGELOG.md            # 更新日志
 ├── PUBLISH.md              # 上架市场发布清单（维护者用）
 ├── docs/screenshots/       # README 截图
-├── views/dashboard/        # WebUI 状态面板（index.html / app.js / style.css）
+├── views/dashboard/        # WebUI 控制台（index.html / app.js / style.css，三标签页 / 暗色 / 响应式）
 ├── README_EN.md            # 英文简明说明
 ├── templates/              # 图片卡片模板（内联 CSS，无外部依赖）
 │   ├── card_subject.html   # 作品详情卡：封面+评分+标签+简介+剧集+角色CV
@@ -484,7 +528,8 @@ astrbot_plugin_acgn_query/
 │   ├── shelf.py            # 个人书架模型 / 多用户账号存储 / 双向同步
 │   ├── digest.py           # 订阅存储 / 每日简报合成
 │   ├── quiz.py             # 猜番出题 & 作答解析
-│   └── providers.py        # Provider 注册表 / 能力矩阵 / Dashboard 数据源
+│   ├── providers.py        # Provider 注册表 / 能力矩阵 / Dashboard 数据源
+│   └── console.py          # WebUI 控制台后端：schema 动态表单 / 配置校验保存回滚 / 用户登录信息管理
 ├── tools/
 │   └── acgn.py             # 9 个 FunctionTool（信息框注入、人物/角色作品、handler 依赖绑定）
 └── tests/
@@ -495,8 +540,9 @@ astrbot_plugin_acgn_query/
     ├── test_tools_contract.py  # 复刻 AstrBot FunctionTool 契约测试
     ├── test_plugin_smoke.py    # 插件实例化/注册/中文指令/图卡降级/热更新测试
     ├── test_v14_features.py    # v1.4 功能：AniList/trace/书架同步/订阅/猜番/模板
+    ├── test_webui_console.py   # WebUI：配置 schema 全覆盖/校验/保存回滚/账号管理/路由/前端静态
     ├── test_market_compliance.py # 上架规范自检
-    ├── test_dashboard_e2e.py   # Dashboard 面板 Playwright 浏览器 E2E
+    ├── test_dashboard_e2e.py   # 控制台 Playwright 浏览器 E2E（总览/配置/账号/错误路径）
     ├── test_real_host.py       # 真实 AstrBot 注册表 + FunctionTool 冒烟
     ├── verify_live.py          # 两数据源端到端联网验证（支持 --proxy）
     └── render_preview.py       # 卡片视觉预览（真实数据 + Playwright 截图）

@@ -60,8 +60,9 @@ LOGIN_HELP = (
     "1. 浏览器登录 https://bgm.tv 后打开 https://next.bgm.tv/demo/access-token 生成个人令牌；\n"
     "2. **在私聊中**发送：/冻鳗 登录 <个人令牌>（令牌等同密码，请勿在群里粘贴）；\n"
     "3. 登录成功后可用 /冻鳗 想看、在看、看过、评分、进度、书架、同步 等指令；\n"
-    "4. /冻鳗 账号 查看状态，/冻鳗 登出 退出登录。\n"
-    "每个 AstrBot 用户的登录信息与书架相互独立。"
+    "4. /冻鳗 账号 查看状态，/冻鳗 登出 退出登录；\n"
+    "5. 管理员也可在 AstrBot 插件的 WebUI 控制台「用户账号」页代为绑定/更新/退出/清空书架/同步。\n"
+    "每个 AstrBot 用户的登录信息与书架相互独立；个人令牌在 WebUI 中也绝不显示。"
 )
 
 _DIGEST_CHECK_INTERVAL = 30.0
@@ -699,6 +700,9 @@ class FeatureCommandsMixin:
             "nickname": me.get("nickname") or me.get("username") or "",
             "user_id": me.get("id"),
             "logged_in_at": int(time.time()),
+            "last_sync_at": int(old_account.get("last_sync_at") or 0)
+            if old_account and old_account.get("user_id") == me.get("id")
+            else 0,
         }
         await self.userdata.save_account(user_key, account)
         shelf = await self.userdata.get_shelf(user_key)
@@ -706,6 +710,9 @@ class FeatureCommandsMixin:
         try:
             outcome = await sync_shelf(self.bangumi, account, shelf)
             await self.userdata.save_shelf(user_key, shelf)
+            if not outcome.get("errors"):
+                account["last_sync_at"] = int(time.time())
+                await self.userdata.save_account(user_key, account)
             sync_note = (
                 f"已同步 Bangumi 收藏：拉取 {outcome['pulled']} 条，推送 {outcome['pushed']} 条"
                 f"（远端共 {outcome['remote_total']} 条）"
@@ -772,6 +779,9 @@ class FeatureCommandsMixin:
         try:
             outcome = await sync_shelf(self.bangumi, account, shelf)
             await self.userdata.save_shelf(user_key, shelf)
+            if not outcome.get("errors"):
+                account["last_sync_at"] = int(time.time())
+                await self.userdata.save_account(user_key, account)
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 同步", exc)
             yield event.plain_result(f"同步失败：{exc}")

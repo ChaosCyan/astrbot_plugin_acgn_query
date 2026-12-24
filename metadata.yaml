@@ -7,9 +7,9 @@ desc: |
   - 用 Bangumi 个人令牌（私聊）登录后可维护个人 ACGN 书架：想看/在看/看过/搁置/抛弃、评分、短评、观看进度、统计，
     并与你的 Bangumi 账号双向同步；多用户账号与书架相互隔离；
   - 以图搜番（trace.moe）、随机盲盒、猜番互动、每日 ACGN 简报订阅；
-  - 5 套图文卡片模板、代理与限速退避、Dashboard 四数据源状态与扩展功能面板。
+  - 5 套图文卡片模板、代理与限速退避；WebUI 控制台支持全部 29 个配置项在线编辑热生效、多用户 Bangumi 登录信息管理（令牌永不回显）与四数据源状态/连通性检测。
   Bangumi / 萌娘百科 / AniList 均匿名可读；个人令牌仅用于你自己的 Bangumi 收藏同步，不写入日志或面板。
-version: "1.4.0"
+version: "1.4.1"
 author: ChaosCyan
 repo: https://github.com/ChaosCyan/astrbot_plugin_acgn_query
 social_link: https://github.com/ChaosCyan
@@ -41,5 +41,5 @@ tags:
 views:
   - name: dashboard
     target: plugin_page
-    title: 状态面板
-    description: 查看四数据源状态、配置摘要、扩展功能统计并测试连通性
+    title: 控制台
+    description: 全量配置编辑 / Bangumi 用户登录管理 / 四数据源状态与连通性检测

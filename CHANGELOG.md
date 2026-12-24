@@ -2,6 +2,32 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.1] - 2026-12-24
+
+### 新增：WebUI 完整控制台
+
+- **全部 29 个配置项在线编辑**（`/config` GET/POST）：配置表单直接由 `config.schema.json` 动态生成，
+  覆盖总开关、网络、Bangumi、萌娘百科、AniList、trace.moe、订阅简报、回复/渲染；
+  布尔开关 / 滑块+数字 / 下拉+副标题 / 密钥字段自动渲染；有未保存修改提示、重置、保存并立即可热生效；
+  服务端校验类型/选项/范围并自动 clamp，`subscriptions.default_time` 规范为 `HH:MM`；保存失败回滚配置与运行状态。
+- **secret 字段安全**：`bangumi.access_token` 只返回 `has_value`，绝不回传明文；留空保持原值，填新值才更新，
+  支持「清除已保存值」走独立 `clear` 列表。
+- **多用户 Bangumi 登录信息管理**（`/accounts` GET、`/accounts/action` POST）：
+  - 列表展示每个已登录用户的昵称 / @username / UID / 用户标识 / 登录时间 / 上次同步 / 书架条目 / 待同步数，
+    **永不返回 access_token**；
+  - 管理员可在面板中代为绑定/更新个人令牌（`/v0/me` 校验 + 立即拉取同步）、立即同步、退出登录（保留书架）、
+    清空本地书架（不影响 Bangumi 网站收藏）；退出/清空带确认；绑定后立即清空前端令牌输入；
+  - 聊天登录/同步也会记录 `last_sync_at`，与面板一致。
+- **Dashboard 视觉重做**：侧栏 + 三标签页（总览 / 配置 / 用户账号）、玻璃拟态卡片、渐变主按钮、开关/滑块/密钥组件、
+  6 个统计卡、数据源能力标签、Toast 提示、暗色主题（`data-theme` + `prefers-color-scheme`）与移动端响应式布局；
+  保留四数据源状态、扩展功能统计与四源连通性检测。
+- **新增模块/路由/测试**：`core/console.py`；`/{插件名}/config`、`/accounts`、`/accounts/action`；
+  `tests/test_webui_console.py` 92 项；Dashboard E2E 扩至 83 项（总览/配置保存/secret/重置/账号绑定/同步/退出/清空/错误路径）。
+
+### 验证
+
+- 离线测试 **911 项**全过（新增 console 92 项）；Dashboard E2E **83 项**；真实 AstrBot 4.30.5 宿主 **55 项**；ruff / 严格合规 78 项通过。
+
 ## [1.4.0] - 2026-12-24
 
 ### 新增（ACGN 综合体验）

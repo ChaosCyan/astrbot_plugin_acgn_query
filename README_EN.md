@@ -1,7 +1,7 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.1-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
@@ -14,6 +14,15 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 | Subject detail card | Moegirlpedia page card |
 | :---: | :---: |
 | ![subject](docs/screenshots/subject-card.jpg) | ![moegirl](docs/screenshots/moegirl-card.jpg) |
+
+### WebUI console (v1.4.1)
+
+| Overview: sources / extensions / runtime | User accounts: login management (tokens never echoed) |
+| :---: | :---: |
+| ![Console overview](docs/screenshots/console-overview.jpg) | ![Account management](docs/screenshots/console-accounts.jpg) |
+| **Config: all 29 fields editable, hot-applied on save** | **Admin binding / updating a Bangumi login** |
+| ![Console config](docs/screenshots/console-config.jpg) | ![Bind login form](docs/screenshots/console-account-bind.jpg) |
+
 
 ## Features
 
@@ -44,8 +53,7 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
   automatic title fallback (full/half-width brackets, base title) and candidate suggestions.
 - **Per-session preferences**: `/冻鳗 偏好 [图片卡片|自动|纯文本|默认]` persists the output format via
   AstrBot `context.storage`.
-- **WebUI dashboard**: a plugin page (status panel) showing four data-source statuses, config summary,
-  registered tools, session count, **shelf/subscription/quiz feature stats**, and a 4-source connectivity test button.
+- **WebUI console**: a full plugin-page console — **all 29 config fields editable online with hot-apply**, **multi-user Bangumi login management** (bind/update, logout, clear shelf, sync; tokens are never returned), four-source overview, extension stats and a 4-source connectivity test; redesigned glass UI with dark theme and responsive layout.
 - **i18n**: English metadata/config text and English help/status replies; Chinese by default.
 
 ## Installation
@@ -141,6 +149,15 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 
 > Daily digests rely on a background loop that starts only in a real AstrBot host with `cron_manager`; proactive messages use `context.send_message` (not supported by `qq_official`). Time is server-local; missed deliveries are caught up after restart.
 
+## WebUI console
+
+AstrBot's plugin page hosts a three-tab console (`views/dashboard/`): **Overview**, **Config**, **User accounts**.
+
+- **Overview**: six stat cards, four data sources with capability chips and inline probe results, extension features, runtime config summary, session info and the 9 LLM tools.
+- **Config**: the form is generated dynamically from `config.schema.json` and covers **all 29 fields** (master switch + `network` / `bangumi` / `moegirl` / `anilist` / `trace_moe` / `subscriptions` / `reply`). Bool → switch, int → slider + number, options → select with subtitles, secret → password + configured state. Unsaved changes are highlighted; reset restores loaded values; save validates server-side (types, options, clamps), applies immediately and rolls back on failure. The secret `bangumi.access_token` is never echoed: leave blank to keep it, type a new value to replace, or tick "clear saved value" to clear it.
+- **User accounts**: lists every signed-in AstrBot user with nickname / @username / UID / user key (`platform:sender_id`) / login time / last sync / shelf & dirty counts — never the access token. Admins can bind or update a user's Bangumi personal token (validated via `/v0/me` and synced immediately), trigger a sync, log the user out (keeps local shelf) or clear the local shelf (does not touch Bangumi's website). Token inputs are cleared after submit and never appear in responses or logs.
+- **Routes**: `/{plugin}/status` (GET), `/check` (POST), `/config` (GET/POST), `/accounts` (GET), `/accounts/action` (POST: `bind` / `logout` / `clear_shelf` / `sync`). All are behind AstrBot Dashboard authentication; older AstrBot without plugin web APIs skips registration silently.
+
 ## LLM tools
 
 `moegirl_search`, `moegirl_article` (includes infobox facts), `bangumi_search`, `bangumi_subject`,
@@ -160,6 +177,8 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 - **Moegirlpedia infobox fields missing** → only `.moe-infobox` (including legacy `table.moe-infobox`) and `.acml-dataPanel` are parsed;
   unusual templates fall back to plain excerpt without affecting the query.
 - **Login token invalid / expired** → create a fresh token at https://next.bgm.tv/demo/access-token and send it in DM again.
+- **WebUI config / account management** → open the plugin page console. Only AstrBot 4.30+ supports plugin web APIs; older hosts fall back to chat commands + AstrBot's native plugin config page. Secrets are write-only in the console; blank means keep.
+- **Token field shows blank in WebUI** → intended: secrets are never echoed. It shows 已配置/未设置; tick “清除已保存值” to clear, or type a new token to replace.
 - **Daily digest not received** → check `/冻鳗 订阅 HH:MM` (server-local time), Platform support for proactive messages (`qq_official` is unsupported), and the `[冻鳗] 发送每日简报失败` log.
 - **trace.moe no match / quota** → use a clear cropped screenshot in the same message; free anonymous quota ≈100/24h per IP; no match also happens for non-anime images.
 - **AniList comparison unmatched** → AniList search is weak for Chinese titles; try the original/romaji title or specify a Bangumi ID.
@@ -176,15 +195,16 @@ python tests/test_selection.py
 python tests/test_tools_contract.py
 python tests/test_plugin_smoke.py
 python tests/test_v14_features.py
+python tests/test_webui_console.py
 python tests/test_market_compliance.py
 python tests/verify_live.py --proxy http://127.0.0.1:7890
 
 # CI-only checks
-python tests/test_dashboard_e2e.py   # Playwright dashboard E2E (needs playwright + chromium)
+python tests/test_dashboard_e2e.py   # Playwright console E2E: overview/config/accounts/errors (83 checks)
 python tests/test_real_host.py       # real AstrBot 4.30.5 host smoke (44 commands, 9 tools)
 ```
 
-Current offline suite: **819 checks**; plus 35 live checks, 25 dashboard browser checks and 53 real-host checks.
+Current offline suite: **911 checks**; plus 35 live checks, 83 dashboard browser checks and 55 real-host checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guidelines.
 
 - The plugin follows the [AstrBot plugin docs](https://docs.astrbot.app/dev/star/plugin-new.html) and

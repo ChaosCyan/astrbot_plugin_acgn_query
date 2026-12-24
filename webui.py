@@ -1,6 +1,6 @@
-"""Dashboard 插件页 Web API（状态概览 / 连通性检查）。
+"""Dashboard 插件页 Web API（状态概览 / 连通性 / 配置编辑 / 用户登录管理）。
 
-旧版 AstrBot 没有 ``register_web_api`` 时自动跳过；数据中不包含任何密钥。
+旧版 AstrBot 没有 ``register_web_api`` 时自动跳过；任何响应都不包含 token 明文。
 """
 
 from __future__ import annotations
@@ -21,11 +21,17 @@ from .core.providers import (
 from .core.utils import to_text
 
 try:  # AstrBot >= 4.30 插件 Web API
+    from astrbot.api.web import error_response as _error_response
     from astrbot.api.web import json_response as _json_response
+    from astrbot.api.web import request as _web_request
 except Exception:  # 旧版本没有 Web API：handler 可以直接返回 dict
+    _web_request = None  # type: ignore[assignment]
 
     def _json_response(data: Any, status_code: int = 200) -> Any:  # type: ignore[misc]
         return data
+
+    def _error_response(message: str, status_code: int = 400) -> Any:  # type: ignore[misc]
+        return {"status": "error", "message": message, "status_code": status_code}
 
 
 class WebUIMixin:
@@ -105,10 +111,47 @@ class WebUIMixin:
         try:
             register(f"/{PLUGIN_NAME}/status", self.web_api_status, ["GET"], "插件状态概览")
             register(f"/{PLUGIN_NAME}/check", self.web_api_check, ["POST"], "测试数据源连通性")
+            register(
+                f"/{PLUGIN_NAME}/config",
+                self.web_api_config,
+                ["GET", "POST"],
+                "读取 / 保存全部插件配置",
+            )
+            register(
+                f"/{PLUGIN_NAME}/accounts",
+                self.web_api_accounts,
+                ["GET"],
+                "已登录用户信息列表（不含令牌）",
+            )
+            register(
+                f"/{PLUGIN_NAME}/accounts/action",
+                self.web_api_account_action,
+                ["POST"],
+                "管理用户登录信息（绑定/退出/清空书架/同步）",
+            )
         except Exception as exc:  # noqa: BLE001
             logger.debug(f"{LOG_PREFIX} 注册插件 Web API 失败（旧版 AstrBot？）: {exc}")
             return
         self._views_registered = True
+
+    @staticmethod
+    def _web_method() -> str:
+        """当前 Web API 请求的 HTTP 方法（离线单测/旧宿主无 request 时返回空串）。"""
+        try:
+            return to_text(getattr(_web_request, "method", "")).upper()
+        except Exception:  # noqa: BLE001
+            return ""
+
+    @staticmethod
+    async def _web_json_payload() -> dict[str, Any]:
+        """读取当前请求的 JSON body；解析失败或无 request 上下文时返回空 dict。"""
+        if _web_request is None:
+            return {}
+        try:
+            payload = await _web_request.json(default={})
+        except Exception:  # noqa: BLE001
+            return {}
+        return payload if isinstance(payload, dict) else {}
 
     async def web_api_status(self, **_kwargs: Any) -> Any:
         """GET status：Dashboard 面板首屏数据。"""
@@ -162,3 +205,67 @@ class WebUIMixin:
         probes = await asyncio.gather(*(probe(kind) for kind in PROVIDER_IDS))
         results = dict(zip(PROVIDER_IDS, probes, strict=True))
         return _json_response({"results": results})
+
+    async def web_api_config(self, **_kwargs: Any) -> Any:
+        """GET / POST config：读取全部配置表单（secret 不回传明文）或校验并保存。"""
+        from .core import console
+
+        if self._web_method() == "POST":
+            payload = await self._web_json_payload()
+            ok, errors = await console.apply_config_updates(self, payload)
+            if not ok:
+                return _error_response("；".join(errors) or "保存配置失败", 400)
+            return _json_response(
+                {
+                    "ok": True,
+                    "message": "配置已保存并生效",
+                    "config": console.build_config_payload(self),
+                }
+            )
+        return _json_response(console.build_config_payload(self))
+
+    async def web_api_accounts(self, **_kwargs: Any) -> Any:
+        """GET accounts：列出所有已登录用户的公开信息（永不含 access_token）。"""
+        from .core import console
+
+        try:
+            data = await console.list_accounts(self)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_PREFIX} 读取用户登录信息失败：{type(exc).__name__}: {exc}")
+            return _error_response("读取用户登录信息失败", 500)
+        return _json_response(data)
+
+    async def web_api_account_action(self, **_kwargs: Any) -> Any:
+        """POST accounts/action：绑定/更新令牌、退出登录、清空书架、立即同步。"""
+        from .core import console
+
+        payload = await self._web_json_payload()
+        action = to_text(payload.get("action")).strip()
+        user_key = to_text(payload.get("user_key")).strip()
+        try:
+            if action == "bind":
+                token = to_text(payload.get("token")).strip()
+                result = await console.bind_account(self, user_key, token)
+            elif action == "logout":
+                result = await console.logout_account(self, user_key)
+            elif action == "clear_shelf":
+                result = await console.clear_user_shelf(self, user_key)
+            elif action == "sync":
+                result = await console.sync_account(self, user_key)
+            else:
+                return _error_response("不支持的操作", 400)
+        except ValueError as exc:
+            return _error_response(str(exc) or "请求参数错误", 400)
+        except Exception as exc:  # noqa: BLE001
+            # 注意：绝不记录请求体（可能包含个人令牌）；bind 失败时日志也不带异常详情。
+            detail = (
+                type(exc).__name__
+                if action == "bind"
+                else f"{type(exc).__name__}: {str(exc)[:160]}"
+            )
+            logger.warning(f"{LOG_PREFIX} 用户登录信息操作失败（{action}）：{detail}")
+            return _error_response(
+                f"操作失败：{str(exc)[:240] or type(exc).__name__}",
+                502 if action == "bind" else 400,
+            )
+        return _json_response({"ok": True, **result})
