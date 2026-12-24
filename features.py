@@ -30,8 +30,10 @@ from .core import bangumi as bgm_fmt
 from .core import cards as card_data
 from .core.anilist import pick_best_media
 from .core.digest import (
+    MAX_DIGEST_ITEMS,
     SubscriptionStore,
-    build_digest,
+    build_digest_payload,
+    compose_digest,
     is_due,
     parse_digest_time,
 )
@@ -1059,89 +1061,242 @@ class FeatureCommandsMixin:
         yield event.plain_result(text)
 
     # ================================================================ 订阅/简报
+    async def _build_digest_card(
+        self, now: dt.datetime | None = None
+    ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        """构建今日新番卡片（名称 + 封面）与文本降级、原始 payload。"""
+        payload = await build_digest_payload(self, now=now)
+        shown = (payload.get("items") or [])[:MAX_DIGEST_ITEMS]
+        urls = [to_text(item.get("image")) for item in shown]
+        covers = await self._cover_uris(urls) if urls else []
+        card_items = [
+            {
+                "title": to_text(item.get("name")) or "未命名",
+                "cover": covers[index] if index < len(covers) else "",
+                "rating": to_text(item.get("rating")),
+                "air_date": to_text(item.get("air_date")),
+            }
+            for index, item in enumerate(shown)
+        ]
+        card = card_data.digest_card(
+            date_label=to_text(payload.get("date_label")),
+            weekday_label=to_text(payload.get("weekday_label")),
+            items=card_items,
+            total=int(payload.get("total") or 0),
+            error=to_text(payload.get("calendar_error")),
+            footer="回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 手动查看",
+        )
+        text = compose_digest(
+            payload.get("calendar_days"),
+            now=payload.get("now"),
+            calendar_error=to_text(payload.get("calendar_error")),
+        )
+        return card, text, payload
+
     async def _impl_cmd_subscribe(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """订阅/退订每日 ACGN 简报。"""
+        """每个会话独立配置每日新番推送：开启 / 关闭 / 推送时间。"""
         event.stop_event()
         if not self._summary.get("subscriptions_enabled", True):
-            yield event.plain_result("订阅/每日简报已在插件配置中关闭。")
+            yield event.plain_result("订阅 / 每日新番推送已在插件配置中关闭。")
             return
         store = SubscriptionStore(getattr(self.context, "storage", None))
         scope = self._scope(event)
         current = await store.get(scope)
-        usage = (
-            "用法：/冻鳗 订阅 [HH:MM] 开启/修改每日简报；/冻鳗 订阅 关闭 退订；"
-            "不带参数查看当前状态。"
+        default_time = parse_digest_time(self._summary.get("digest_time") or "08:30") or "08:30"
+        saved_time = (
+            parse_digest_time((current or {}).get("time"), default=default_time) or default_time
         )
+        enabled = bool(current.get("enabled", True)) if current else False
+        session = to_text(getattr(event, "unified_msg_origin", ""))
         raw = "" if args is GreedyStr else to_text(args).strip()
+        usage = (
+            "用法：/冻鳗 订阅 开启 [HH:MM]（开启，可带时间）；/冻鳗 订阅 HH:MM（设置并开启）；"
+            "/冻鳗 订阅 关闭（关闭本会话推送）；/冻鳗 订阅（查看状态）；"
+            "/冻鳗 今日新番（立即查看今日新番图）。"
+        )
+
+        def make_record(*, time_text: str, enabled_flag: bool, last_date: str) -> dict[str, Any]:
+            return {
+                "session": session,
+                "time": time_text,
+                "enabled": enabled_flag,
+                "last_date": last_date,
+                "owner": user_key_from_event(event),
+                "updated_at": int(time.time()),
+            }
+
         if not raw:
-            if current and current.get("enabled"):
+            if current and enabled:
                 yield event.plain_result(
-                    f"📬 本会话已订阅每日 ACGN 简报：每天 {current.get('time')}（服务器本地时间）。\n"
-                    f"上次发送：{current.get('last_date') or '尚未发送'} ｜ /冻鳗 订阅 关闭 可退订。"
+                    f"📬 本会话已开启每日新番推送：每天 {saved_time}（服务器本地时间）。\n"
+                    f"上次推送：{current.get('last_date') or '尚未推送'} ｜ "
+                    "发送 /冻鳗 订阅 关闭 可关闭本会话推送；/冻鳗 今日新番 可立即查看。"
+                )
+            elif current:
+                yield event.plain_result(
+                    f"📪 本会话的每日新番推送已关闭（原定每天 {saved_time}）。\n"
+                    "发送 /冻鳗 订阅 开启 [HH:MM] 或 /冻鳗 订阅 HH:MM 重新开启；"
+                    "/冻鳗 今日新番 可立即查看。"
                 )
             else:
-                default_time = self._summary.get("digest_time") or "08:30"
                 yield event.plain_result(
-                    f"本会话尚未订阅每日简报。\n{usage}\n默认时间：{default_time}"
+                    f"本会话尚未开启每日新番推送。\n{usage}\n默认时间：{default_time}（每个会话独立设置）。"
                 )
             return
-        if raw in ("关闭", "关", "取消", "退订", "off", "stop"):
-            await store.delete(scope)
+
+        tokens = raw.replace("：", ":").split()
+        head = tokens[0].lower()
+
+        if head in ("关闭", "关", "取消", "退订", "off", "stop", "disable"):
+            if not session:
+                yield event.plain_result("无法获取当前会话标识，操作失败。")
+                return
+            record = make_record(
+                time_text=saved_time,
+                enabled_flag=False,
+                last_date=to_text((current or {}).get("last_date")),
+            )
+            if not await store.save(scope, record):
+                yield event.plain_result("保存订阅失败（当前宿主没有 context.storage？）。")
+                return
             await self._refresh_feature_counts()
-            yield event.plain_result("已关闭本会话的每日 ACGN 简报订阅。")
+            yield event.plain_result(
+                f"📪 已关闭本会话的每日新番推送（原定每天 {saved_time}，时间已保留）。\n"
+                "发送 /冻鳗 订阅 开启 可重新开启；/冻鳗 今日新番 仍可随时手动查看。"
+            )
             return
-        time_text = raw
-        if raw in ("开启", "on", "默认"):
-            time_text = (current or {}).get("time") or self._summary.get("digest_time") or "08:30"
-        normalized = parse_digest_time(time_text)
-        if normalized is None:
-            yield event.plain_result(usage)
-            return
-        record = {
-            "session": to_text(getattr(event, "unified_msg_origin", "")),
-            "time": normalized,
-            "enabled": True,
-            "last_date": (current or {}).get("last_date", ""),
-            "owner": user_key_from_event(event),
-            "updated_at": int(time.time()),
-        }
-        if not record["session"]:
+
+        target_time: str | None = None
+        if head in ("开启", "开", "on", "enable", "打开"):
+            target_time = saved_time
+            if len(tokens) > 1:
+                target_time = parse_digest_time(tokens[1])
+                if target_time is None:
+                    yield event.plain_result(f"时间格式不正确：{tokens[1]}\n{usage}")
+                    return
+        elif head in ("时间", "设置", "set", "time"):
+            if len(tokens) < 2:
+                yield event.plain_result(usage)
+                return
+            target_time = parse_digest_time(tokens[1])
+            if target_time is None:
+                yield event.plain_result(f"时间格式不正确：{tokens[1]}\n{usage}")
+                return
+        else:
+            target_time = parse_digest_time(tokens[0])
+            if target_time is None:
+                yield event.plain_result(usage)
+                return
+            if len(tokens) > 1 and tokens[1].lower() not in ("开启", "on", "enable"):
+                yield event.plain_result(usage)
+                return
+
+        if not session:
             yield event.plain_result("无法获取当前会话标识，订阅失败。")
             return
-        saved = await store.save(scope, record)
-        if not saved:
+        record = make_record(
+            time_text=target_time,
+            enabled_flag=True,
+            last_date=to_text((current or {}).get("last_date")),
+        )
+        if not await store.save(scope, record):
             yield event.plain_result("保存订阅失败（当前宿主没有 context.storage？）。")
             return
         await self._refresh_feature_counts()
         yield event.plain_result(
-            f"✅ 已订阅每日 ACGN 简报：每天 {normalized}（服务器本地时间）。\n"
-            "内容：今日 Bangumi 放送 + 你的在看/今日更新；发送 /冻鳗 订阅 关闭 可退订。"
+            f"✅ 已订阅每日新番推送：每天 {target_time}（服务器本地时间，仅本会话）。\n"
+            "内容：当日更新的新番名称与封面（渲染为一张图）；"
+            "发送 /冻鳗 订阅 关闭 可关闭；/冻鳗 今日新番 可立即查看。"
         )
 
+    async def _impl_cmd_today(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """手动立即查看/推送今日新番（名称 + 封面，一张图片）。"""
+        event.stop_event()
+        if self.bangumi is None:
+            yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
+            return
+        try:
+            card, fallback, payload = await self._build_digest_card()
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("今日新番", exc)
+            yield event.plain_result(f"获取今日新番失败：{str(exc)[:160]}")
+            return
+        items = payload.get("items") or []
+        error = to_text(payload.get("calendar_error"))
+        if not items:
+            if error:
+                yield event.plain_result(f"获取今日新番失败：{error[:160]}")
+            else:
+                yield event.plain_result(
+                    f"📺 今日新番 · {payload.get('date_label')}（{payload.get('weekday_label')}）\n"
+                    "今日 Bangumi 放送表暂无可展示的新番。"
+                )
+            return
+        async for result in self._send_card(event, "digest", card, fallback):
+            yield result
+        # 已开启订阅的会话手动触发后记为“今日已推送”，避免当天定时重复发送；
+        # 未订阅会话只即时查看，不产生任何订阅记录。
+        scope = self._scope(event)
+        store = SubscriptionStore(getattr(self.context, "storage", None))
+        record = await store.get(scope)
+        if record and record.get("enabled", True):
+            record["last_date"] = payload["now"].date().isoformat()
+            record["updated_at"] = int(time.time())
+            await store.save(scope, record)
+
     async def _maybe_send_digests(self, now: dt.datetime | None = None) -> int:
-        """检查所有订阅，发送到期的每日简报；返回发送条数（便于测试）。"""
+        """检查所有已开启订阅，到点发送今日新番图；返回成功发送条数（便于测试）。"""
         moment = now or dt.datetime.now()
         if not self._summary.get("subscriptions_enabled", True):
             return 0
         store = SubscriptionStore(getattr(self.context, "storage", None))
         records = await store.list_all()
+        due = [(scope, record) for scope, record in records if is_due(record, moment)]
+        if not due:
+            return 0
+
+        # 内容与个人无关：同一轮所有到期会话共用同一份今日新番图和文本。
+        card: dict[str, Any] | None = None
+        fallback = ""
+        payload: dict[str, Any] = {}
+        try:
+            card, fallback, payload = await self._build_digest_card(now=moment)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_PREFIX} 构建今日新番简报失败: {exc}")
+            fallback = compose_digest(
+                [],
+                now=moment,
+                calendar_error=f"今日新番数据生成失败：{str(exc)[:80]}",
+            )
+
+        image_path: str | None = None
+        if card is not None and (payload.get("items") or []) and not payload.get("calendar_error"):
+            try:
+                image_path = await self.renderer.render("digest", card)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"{LOG_PREFIX} 今日新番图渲染失败，将改发文本: {exc}")
+                image_path = None
+
         sent_count = 0
-        for scope, record in records:
-            if not is_due(record, moment):
-                continue
-            text = await build_digest(self, record, now=moment)
+        for scope, record in due:
             session = to_text(record.get("session"))
             sent = False
             try:
                 if session and callable(getattr(self.context, "send_message", None)):
                     from astrbot.api.event import MessageChain
 
-                    await self.context.send_message(session, MessageChain().message(text))
+                    if image_path:
+                        chain = MessageChain().file_image(image_path)
+                    else:
+                        chain = MessageChain().message(fallback)
+                    await self.context.send_message(session, chain)
                     sent = True
                 else:
-                    logger.warning(f"{LOG_PREFIX} 无法主动发送日报（缺少 session 或 send_message）")
+                    logger.warning(
+                        f"{LOG_PREFIX} 无法主动发送今日新番（缺少 session 或 send_message）"
+                    )
             except Exception as exc:  # noqa: BLE001
-                logger.warning(f"{LOG_PREFIX} 发送每日简报失败: {exc}")
+                logger.warning(f"{LOG_PREFIX} 发送今日新番失败: {exc}")
             record["last_date"] = moment.date().isoformat()
             await store.save(scope, record)
             if sent:

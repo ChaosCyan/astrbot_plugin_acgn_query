@@ -543,8 +543,14 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
 
     @acgn.command("订阅", alias={"subscribe"})
     async def cmd_subscribe(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """订阅每日 ACGN 简报：/冻鳗 订阅 08:30；/冻鳗 订阅 关闭 退订"""
+        """逐会话配置每日新番推送：/冻鳗 订阅 开启 [HH:MM]｜HH:MM｜关闭"""
         async for result in self._impl_cmd_subscribe(event, args):
+            yield result
+
+    @acgn.command("今日新番", alias={"today", "今日", "今日番剧"})
+    async def cmd_today(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """手动立即查看/推送今日新番（名称 + 封面，一张图）"""
+        async for result in self._impl_cmd_today(event, args):
             yield result
 
     @acgn.command("猜番", alias={"猜", "quiz"})

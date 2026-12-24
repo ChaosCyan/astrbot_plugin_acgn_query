@@ -488,6 +488,16 @@ def test_frontend_static() -> None:
         "存在三标签导航",
         all(f'data-tab="{tab}"' in html for tab in ("overview", "config", "accounts")),
     )
+    metadata_text = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
+    view_block = metadata_text.split("views:", 1)[-1]
+    view_title = re.search(r"^\s*title:\s*(.+?)\s*$", view_block, re.M)
+    check(
+        "控制台视图标题使用插件名（不是「控制台」）",
+        view_title is not None
+        and view_title.group(1).strip() == "我是冻鳗糕手"
+        and "title: 控制台" not in metadata_text,
+        view_title.group(1) if view_title else "missing",
+    )
     check(
         "保留既有 E2E 选择器",
         all(

@@ -36,9 +36,14 @@ if _event_stub is not None and not hasattr(_event_stub, "MessageChain"):
     class _FakeMessageChain:
         def __init__(self, chain=None):
             self._text = ""
+            self.images = []
 
         def message(self, text):
             self._text = str(text)
+            return self
+
+        def file_image(self, path):
+            self.images.append(str(path))
             return self
 
         def get_plain_text(self):
@@ -328,15 +333,26 @@ class FakeBgm:
         return {"total": len(items), "items": items[: int(limit)]}
 
     async def get_calendar(self):
-        return [
+        weekdays = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+        items = [
             {
-                "weekday_id": 4,
-                "weekday": "星期四",
-                "items": [
-                    {"id": 12345, "name": "命运石之门", "air_date": "20:00", "rating": "8.8 分"},
-                    {"id": 50001, "name": "追番动画", "air_date": "21:00", "rating": "9.0 分"},
-                ],
-            }
+                "id": 12345,
+                "name": "命运石之门",
+                "air_date": "2011-04-06",
+                "rating": "8.8 分",
+                "image": "https://example.invalid/12345.jpg",
+            },
+            {
+                "id": 50001,
+                "name": "追番动画",
+                "air_date": "2020-01-01",
+                "rating": "9.0 分",
+                "image": "https://example.invalid/50001.jpg",
+            },
+        ]
+        return [
+            {"weekday_id": index, "weekday": weekdays[index - 1], "items": items}
+            for index in range(1, 8)
         ]
 
 
@@ -673,7 +689,7 @@ def test_anilist_unit() -> None:
     check("作答解析非法", quiz_mod.parse_choice("Z") is None and quiz_mod.parse_choice("9") is None)
     check("池子不足返回 None", quiz_mod.build_quiz(pool[:2]) is None)
 
-    # digest
+    # digest（v1.4.2：逐会话启停/时间；内容只保留今日新番）
     digest_mod = importlib.import_module(f"{PACKAGE}.core.digest")
     check("时间解析 8:5", digest_mod.parse_digest_time("8:5") == "08:05")
     check("时间解析 20", digest_mod.parse_digest_time("20") == "20:00")
@@ -683,6 +699,8 @@ def test_anilist_unit() -> None:
     check("到点应发送", digest_mod.is_due(rec, now) is True)
     check("同一天不重复", digest_mod.is_due({**rec, "last_date": "2026-12-24"}, now) is False)
     check("未到点不发", digest_mod.is_due(rec, dt.datetime(2026, 12, 24, 8, 29)) is False)
+    check("关闭后不发", digest_mod.is_due({**rec, "enabled": False}, now) is False)
+
     shelf = {
         "items": {
             str(12345): {"subject_id": 12345, "title": "命运石之门", "status": 3, "ep_status": 2}
@@ -693,21 +711,69 @@ def test_anilist_unit() -> None:
             "weekday_id": 4,
             "weekday": "星期四",
             "items": [
-                {"id": 12345, "name": "命运石之门", "air_date": "20:00", "rating": "8.8 分"},
-                {"id": 999, "name": "其他新番", "air_date": "21:00", "rating": "7.9 分"},
+                {"id": 12345, "name": "命运石之门", "air_date": "2011-04-06", "rating": "8.8 分"},
+                {"id": 999, "name": "其他新番", "air_date": "2020-01-01", "rating": "7.9 分"},
             ],
-        }
+        },
+        {
+            "weekday_id": 5,
+            "weekday": "星期五",
+            "items": [
+                {"id": 777, "name": "明天的新番", "air_date": "2021-01-01", "rating": "8.0 分"}
+            ],
+        },
     ]
-    text = digest_mod.compose_digest(calendar, shelf, "测试员", now=now)
-    check("简报含日期/星期", "2026-12-24" in text and "星期四" in text)
-    check("简报含个人今日更新", "今日更新（你的追番）" in text and "命运石之门" in text)
-    check("简报含今日放送", "其他新番" in text and "今日放送" in text)
+    today_items = digest_mod.select_today_items(calendar, now)
+    check("只选今天（星期四）的新番", [i["id"] for i in today_items] == [12345, 999])
+    check("其他星期不混入", all(i["id"] != 777 for i in today_items))
     check(
-        "简报无放送降级",
+        "非今日返回空",
+        digest_mod.select_today_items(calendar, dt.datetime(2026, 12, 26, 8, 30)) == [],
+    )
+
+    text = digest_mod.compose_digest(calendar, shelf, "测试员", now=now)
+    check("文本含日期/星期", "2026-12-24" in text and "星期四" in text)
+    check(
+        "文本仅含今日新番", "命运石之门" in text and "其他新番" in text and "明天的新番" not in text
+    )
+    check(
+        "文本不再包含个人追番",
+        "你的追番" not in text and "测试员" not in text and "今日更新（你的追番）" not in text,
+    )
+    check("文本使用今日新番文案", "今日新番" in text and "今日共 2 部新番" in text)
+    check(
+        "放送表获取失败降级",
         "获取失败"
         in digest_mod.compose_digest([], shelf, "测试员", now=now, calendar_error="timeout"),
     )
-    check("简报无账号也能生成", "今日放送" in digest_mod.compose_digest(calendar, None, now=now))
+    check("无放送时降级", "暂无可展示的新番" in digest_mod.compose_digest([], None, now=now))
+    many = [
+        {"id": i, "name": f"新番{i}", "air_date": "2020-01-01", "rating": "8.0 分"}
+        for i in range(1, 31)
+    ]
+    many_days = [{"weekday_id": 4, "weekday": "星期四", "items": many}]
+    many_text = digest_mod.compose_digest(many_days, now=now)
+    check(
+        "超过 24 部只展示前 24",
+        "展示前 24 部" in many_text and "新番24" in many_text and "新番25" not in many_text,
+    )
+    check("注明剩余数量", "还有 6 部" in many_text)
+
+    # 订阅存储：逐会话关闭时保留记录，但调度/计数忽略
+    store = digest_mod.SubscriptionStore(FakeStorage())
+    base_record = {
+        "session": "aiocqhttp:GroupMessage:g1",
+        "time": "09:00",
+        "enabled": False,
+        "last_date": "",
+    }
+    run(store.save("aiocqhttp:g1", base_record))
+    check("关闭记录保留但不计入订阅数", run(store.count()) == 0 and run(store.count_all()) == 1)
+    check("默认 list_all 排除关闭会话", run(store.list_all()) == [])
+    check("include_disabled 可取回关闭记录", len(run(store.list_all(include_disabled=True))) == 1)
+    run(store.save("aiocqhttp:g1", {**base_record, "enabled": True}))
+    check("重新开启后计入订阅数", run(store.count()) == 1)
+    check("另一会话互不影响", run(store.get("aiocqhttp:other")) is None)
 
     # providers
     providers = importlib.import_module(f"{PACKAGE}.core.providers")
@@ -1071,39 +1137,205 @@ def test_commands() -> None:
     run(_collect(plugin.cmd_image_search(no_image_ev, "")))
     check("无图时提示", "没有在当前消息里找到图片" in "\n".join(no_image_ev.outputs))
 
-    # 订阅 + 日报
-    sub_ev = VEvent(private=True, sender="u1")
-    run(_collect(plugin.cmd_subscribe(sub_ev, "09:15")))
+    # 订阅 + 今日新番：逐会话启停/时间、封面图卡、手动触发
+    digest_mod = importlib.import_module(f"{PACKAGE}.core.digest")
+    store = digest_mod.SubscriptionStore(ctx.storage)
+    covers_seen: list[str] = []
+
+    async def fake_cover_uri(url, **kwargs):
+        covers_seen.append(str(url))
+        return "data:image/jpeg;base64,COVER" if url else ""
+
+    plugin.renderer.image_uri = fake_cover_uri
+    rendered: dict[str, list] = {"calls": []}
+
+    async def fake_render(kind, card, **kwargs):
+        rendered["calls"].append((kind, card))
+        return "E:/fake/daily-digest.jpg"
+
+    plugin.renderer.render = fake_render
+
+    # 手动 /冻鳗 今日新番（文本偏好会话 → 文本降级；图片偏好会话 → 图片）
+    manual_text_ev = VEvent(private=True, sender="u4")
+    run(_collect(plugin.cmd_today(manual_text_ev, "")))
+    manual_text = "\n".join(manual_text_ev.outputs)
     check(
-        "订阅成功",
-        "已订阅每日 ACGN 简报：每天 09:15" in "\n".join(sub_ev.outputs),
-        str(sub_ev.outputs),
+        "今日新番手动文本降级",
+        "今日新番" in manual_text
+        and "命运石之门" in manual_text
+        and "追番动画" in manual_text
+        and "你的追番" not in manual_text,
+        manual_text[:220],
+    )
+    manual_img_ev = VEvent(private=True, sender="u5")
+    plugin._prefs[plugin._scope(manual_img_ev)] = "图片卡片"
+    before_calls = len(rendered["calls"])
+    run(_collect(plugin.cmd_today(manual_img_ev, "")))
+    check(
+        "今日新番手动出图",
+        manual_img_ev.images == ["E:/fake/daily-digest.jpg"]
+        and len(rendered["calls"]) == before_calls + 1,
+        str(manual_img_ev.images),
+    )
+    manual_card = rendered["calls"][-1][1]
+    check(
+        "手动图卡含名称/封面/日期",
+        [i["title"] for i in manual_card["items"]] == ["命运石之门", "追番动画"]
+        and all(i["cover"].startswith("data:image") for i in manual_card["items"])
+        and manual_card["date_label"] == dt.datetime.now().strftime("%Y-%m-%d")
+        and manual_card["total"] == 2,
     )
     check(
-        "订阅计数",
-        plugin._summary.get("subscription_count") == 1,
-        str(plugin._summary.get("subscription_count")),
+        "手动触发不产生订阅记录",
+        run(store.get(plugin._scope(manual_text_ev))) is None and run(store.count()) == 0,
+    )
+
+    # 会话 A：09:15；会话 B：10:30（各自独立）
+    sub_ev = VEvent(private=True, sender="u1")
+    run(_collect(plugin.cmd_subscribe(sub_ev, "09:15")))
+    sub_text = "\n".join(sub_ev.outputs)
+    check(
+        "订阅成功",
+        "已订阅每日新番推送：每天 09:15" in sub_text and "仅本会话" in sub_text,
+        sub_text,
+    )
+    check("订阅计数 1", plugin._summary.get("subscription_count") == 1)
+    scope1 = plugin._scope(sub_ev)
+    rec1 = run(store.get(scope1))
+    check(
+        "订阅记录含时间/会话/开启",
+        rec1 is not None
+        and rec1["time"] == "09:15"
+        and rec1["enabled"] is True
+        and rec1["session"] == sub_ev.unified_msg_origin,
+        str(rec1),
     )
     sub_ev2 = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_subscribe(sub_ev2, "")))
-    check("查看订阅状态", "每天 09:15" in "\n".join(sub_ev2.outputs))
+    check("查看订阅状态", "已开启每日新番推送：每天 09:15" in "\n".join(sub_ev2.outputs))
+
+    other_ev = VEvent(private=False, sender="u2", group="g1")
+    run(_collect(plugin.cmd_subscribe(other_ev, "10:30")))
+    scope2 = plugin._scope(other_ev)
+    rec2 = run(store.get(scope2))
+    check(
+        "另一会话独立时间",
+        rec2 is not None
+        and rec2["time"] == "10:30"
+        and rec2["session"] == other_ev.unified_msg_origin,
+        str(rec2),
+    )
+    check("会话1时间不受影响", run(store.get(scope1))["time"] == "09:15")
+    check("订阅计数 2（两会话）", plugin._summary.get("subscription_count") == 2)
+
+    # 单独关闭会话 B：只影响 B，时间保留可重新开启
+    close_ev = VEvent(private=False, sender="u2", group="g1")
+    run(_collect(plugin.cmd_subscribe(close_ev, "关闭")))
+    check(
+        "关闭仅影响当前会话",
+        "已关闭本会话" in "\n".join(close_ev.outputs)
+        and plugin._summary.get("subscription_count") == 1,
+    )
+    rec2_closed = run(store.get(scope2))
+    check(
+        "关闭保留时间与记录",
+        rec2_closed is not None
+        and rec2_closed["enabled"] is False
+        and rec2_closed["time"] == "10:30",
+        str(rec2_closed),
+    )
+    check("关闭后 list_all 排除", scope2 not in [scope for scope, _ in run(store.list_all())])
+    status_closed = VEvent(private=False, sender="u2", group="g1")
+    run(_collect(plugin.cmd_subscribe(status_closed, "")))
+    closed_text = "\n".join(status_closed.outputs)
+    check("关闭状态可查看", "已关闭" in closed_text and "10:30" in closed_text, closed_text)
+    reopen_ev = VEvent(private=False, sender="u2", group="g1")
+    run(_collect(plugin.cmd_subscribe(reopen_ev, "开启")))
+    check(
+        "开启沿用原时间",
+        "每天 10:30" in "\n".join(reopen_ev.outputs) and run(store.get(scope2))["enabled"] is True,
+    )
+    check("开启后计数 2", plugin._summary.get("subscription_count") == 2)
+
+    # 已订阅会话手动 /今日新番：立即发送并把今天记为已推送（当天定时不重复）
+    manual_sub_ev = VEvent(private=True, sender="u7")
+    run(_collect(plugin.cmd_subscribe(manual_sub_ev, "23:59")))
+    check("新增订阅用于手动触发测试", plugin._summary.get("subscription_count") == 3)
+    run(_collect(plugin.cmd_today(manual_sub_ev, "")))
+    manual_sub_text = "\n".join(manual_sub_ev.outputs)
+    check(
+        "已订阅会话手动触发成功",
+        "今日新番" in manual_sub_text and "命运石之门" in manual_sub_text,
+        manual_sub_text[:220],
+    )
+    rec7 = run(store.get(plugin._scope(manual_sub_ev)))
+    check(
+        "已订阅会话手动触发记为今日已推送",
+        rec7 is not None
+        and rec7["last_date"] == dt.datetime.now().date().isoformat()
+        and rec7["enabled"] is True,
+        str(rec7),
+    )
+
+    # 09:15 只推给会话 A（图片卡片）；会话 B 未到点、手动触发过的 u7 不重复
+    covers_seen.clear()
     sent = run(plugin._maybe_send_digests(dt.datetime(2026, 12, 24, 9, 15)))
-    check("到点发送日报", sent == 1 and len(ctx.sent) == 1, f"sent={sent} ctx.sent={len(ctx.sent)}")
+    check(
+        "到点只发当前到期的会话",
+        sent == 1 and len(ctx.sent) == 1 and ctx.sent[0][0] == sub_ev.unified_msg_origin,
+        f"sent={sent} ctx.sent={len(ctx.sent)}",
+    )
     if ctx.sent:
         chain = ctx.sent[0][1]
-        plain = chain.get_plain_text() if hasattr(chain, "get_plain_text") else str(chain)
         check(
-            "日报含今日放送与个人追番",
-            "每日简报" in plain and "今日放送" in plain and "追番动画" in plain,
-            plain[:240],
+            "定时推送为图片消息",
+            getattr(chain, "images", []) == ["E:/fake/daily-digest.jpg"]
+            and chain.get_plain_text() == "",
+            f"images={getattr(chain, 'images', None)} text={chain.get_plain_text()!r}",
         )
-        check("日报发送到订阅会话", ctx.sent[0][0] == sub_ev.unified_msg_origin)
-    check("同日不重复发送", run(plugin._maybe_send_digests(dt.datetime(2026, 12, 24, 9, 16))) == 0)
-    sub_ev3 = VEvent(private=True, sender="u1")
-    run(_collect(plugin.cmd_subscribe(sub_ev3, "关闭")))
+        card = rendered["calls"][-1][1]
+        check("图片为今日新番卡", rendered["calls"][-1][0] == "digest")
+        check(
+            "卡片含名称/封面且不含个人追番",
+            [i["title"] for i in card["items"]] == ["命运石之门", "追番动画"]
+            and all(i["cover"].startswith("data:image") for i in card["items"])
+            and "你的追番" not in str(card)
+            and "测试员" not in str(card),
+        )
+        check("卡片日期/总数", card["date_label"] == "2026-12-24" and card["total"] == 2)
+        check("卡片最多 24 部", len(card["items"]) <= 24)
     check(
-        "退订成功",
-        "已关闭" in "\n".join(sub_ev3.outputs) and plugin._summary.get("subscription_count") == 0,
+        "仅下载今日新番封面（一次推送只构建一次）",
+        covers_seen == ["https://example.invalid/12345.jpg", "https://example.invalid/50001.jpg"],
+        str(covers_seen),
+    )
+    check("同日不重复发送", run(plugin._maybe_send_digests(dt.datetime(2026, 12, 24, 9, 16))) == 0)
+    sent_later = run(plugin._maybe_send_digests(dt.datetime(2026, 12, 24, 10, 30)))
+    check(
+        "10:30 推送到会话 B（各会话独立）",
+        sent_later == 1 and len(ctx.sent) == 2 and ctx.sent[1][0] == other_ev.unified_msg_origin,
+        f"sent={sent_later} ctx.sent={len(ctx.sent)}",
+    )
+    check(
+        "第二次推送复用同一图片",
+        len(ctx.sent) == 2
+        and getattr(ctx.sent[1][1], "images", []) == ["E:/fake/daily-digest.jpg"],
+    )
+
+    # 关闭 B 后，次日只推 A（关闭会话被调度忽略）
+    close_ev2 = VEvent(private=False, sender="u2", group="g1")
+    run(_collect(plugin.cmd_subscribe(close_ev2, "关闭")))
+    sent_next = run(plugin._maybe_send_digests(dt.datetime(2026, 12, 25, 9, 15)))
+    check(
+        "关闭的会话不再推送",
+        sent_next == 1 and len(ctx.sent) == 3 and ctx.sent[2][0] == sub_ev.unified_msg_origin,
+        f"sent={sent_next} ctx.sent={len(ctx.sent)}",
+    )
+    check(
+        "跨天再次到期可发送（图片）",
+        len(ctx.sent) == 3
+        and getattr(ctx.sent[2][1], "images", []) == ["E:/fake/daily-digest.jpg"],
+        str(getattr(ctx.sent[2][1], "images", None)) if len(ctx.sent) > 2 else "no send",
     )
 
     # 猜番
@@ -1173,6 +1405,49 @@ def test_quiz_card_render() -> None:
         "quiz 模板满足视口约定",
         'name="viewport"' in html and "width=820" in html and "width: 776px" in html,
     )
+
+    digest = cards.digest_card(
+        date_label="2026-12-24",
+        weekday_label="星期四",
+        items=[
+            {
+                "title": "命运石之门",
+                "cover": "data:image/jpeg;base64,AAA",
+                "rating": "8.8 分",
+                "air_date": "2011-04-06",
+            },
+            {
+                "title": "追番动画",
+                "cover": "data:image/jpeg;base64,BBB",
+                "rating": "9.0 分",
+                "air_date": "2020-01-01",
+            },
+        ],
+        total=12,
+        footer="回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 手动查看",
+    )
+    html_d = env.get_template("card_digest.html").render(card=digest)
+    check(
+        "digest 模板渲染名称/封面",
+        "命运石之门" in html_d and "data:image/jpeg;base64,AAA" in html_d and "追番动画" in html_d,
+    )
+    check(
+        "digest 模板渲染日期/总数",
+        "2026-12-24" in html_d and "星期四" in html_d and "今日共 12 部" in html_d,
+    )
+    check("digest 模板提示超出条目", "展示前 2 部" in html_d and "今天暂时没有" not in html_d)
+    check("digest 模板含水印与订阅提示", "我是冻鳗糕手" in html_d and "/冻鳗 订阅 关闭" in html_d)
+    check(
+        "digest 模板满足视口约定",
+        'name="viewport"' in html_d
+        and "width=820" in html_d
+        and "width: 776px" in html_d
+        and "min-height: 100vh" in html_d,
+    )
+    empty_html = env.get_template("card_digest.html").render(
+        card=cards.digest_card(date_label="2026-12-24", weekday_label="星期四", error="timeout")
+    )
+    check("digest 模板空态/错误", "今天暂时没有" in empty_html and "timeout" in empty_html)
 
 
 def main() -> int:

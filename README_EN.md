@@ -1,7 +1,7 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.1-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.2-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
@@ -15,7 +15,7 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 | :---: | :---: |
 | ![subject](docs/screenshots/subject-card.jpg) | ![moegirl](docs/screenshots/moegirl-card.jpg) |
 
-### WebUI console (v1.4.1)
+### WebUI console (v1.4.1+)
 
 | Overview: sources / extensions / runtime | User accounts: login management (tokens never echoed) |
 | :---: | :---: |
@@ -30,7 +30,7 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
 - **Personal ACGN shelf + Bangumi sync**: sign in with your own Bangumi personal access token (DM only); `/冻鳗 想看/在看/看过/搁置/抛弃`, `/冻鳗 评分`, `/冻鳗 短评`, `/冻鳗 进度`, `/冻鳗 书架`, `/冻鳗 统计`; two-way sync with `/冻鳗 同步`. Multiple AstrBot users each keep separate tokens/shelves.
 - **Discovery**: `/冻鳗 对比` (Bangumi × AniList scores), `/冻鳗 本季` (AniList seasonal chart), `/冻鳗 推荐` (AniList recommendations), `/冻鳗 随机` (random pick from Bangumi top pool).
 - **Screenshot search**: `/冻鳗 以图搜番` with a screenshot in the same message (trace.moe; free quota ≈100/24h per IP).
-- **Daily digest**: `/冻鳗 订阅 HH:MM` pushes today's Bangumi airing + your watching list via `context.send_message` (not supported on `qq_official`).
+- **Per-session daily new-anime push**: each chat independently configures `/冻鳗 订阅 开启 [HH:MM]` / `关闭` / `HH:MM`; at the scheduled time the bot sends **today's Bangumi airing anime** as **one image** (covers + titles, up to 24; no personal shelf data); `/冻鳗 今日新番` triggers it manually right now. `context.send_message` is required (not supported on `qq_official`).
 - **Guess-the-anime quiz**: `/冻鳗 猜番` → cover + 4 options; answer with `/冻鳗 猜 A-D`, use `提示 / 跳过 / 结束`.
 - **Provider registry**: unified capability/status registry for all four sources + separate `anilist`, `trace_moe`, `subscriptions` config groups.
 - **Bangumi category shortcuts**: `/冻鳗 动画 <kw>` (anime), `/冻鳗 书籍 <kw>` (books), `/冻鳗 游戏 <kw>` (games),
@@ -39,8 +39,8 @@ via natural-language LLM tools or Chinese-style commands, rendering bright ACGN-
   and the model queries real data before answering.
 - **Commands**: `/冻鳗` (alias `/acgn`) with search, candidate selection, subject details, episodes,
   characters, related works, daily calendar, person profiles, and person/character works.
-- **Image cards**: 5 dedicated HTML templates — subject detail, Moegirlpedia article, candidate options,
-  list card, quiz card — with covers/images, grades, tags, episodes, cast, **staff credits**, and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
+- **Image cards**: 6 dedicated HTML templates — subject detail, Moegirlpedia article, candidate options,
+  list card, quiz card, today's-new-anime grid — with covers/images, grades, tags, episodes, cast, **staff credits**, and more. Moegirlpedia cards also show infobox facts and data-panel fields (name, colors, height, age, voice actor, abilities, school, …).
 - **Works lists**: `/冻鳗 作品 <personID> [N]` for a person's works (with staff roles such as 补间动画/OP・ED 分镜);
   `/冻鳗 作品 角色 <characterID> [N]` for a character's appearances (主角/配角). The `bangumi_person` LLM tool includes top 12 works.
 - **Facts in text & LLM**: Moegirlpedia text replies and the `moegirl_article` tool now include `【基本信息】` and data-panel fields
@@ -136,7 +136,10 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃 [ID\|name]` | Add to shelf with status |
 | `/冻鳗 评分 …` / `/冻鳗 短评 …` / `/冻鳗 进度 …` | Rate / comment / episode progress (syncs to Bangumi) |
 | `/冻鳗 书架 [status]` / `/冻鳗 统计` / `/冻鳗 同步` | Shelf list / stats / two-way sync |
-| `/冻鳗 订阅 [HH:MM\|关闭]` | Daily digest subscription |
+| `/冻鳗 订阅` | Show this session's daily new-anime push status (enabled / time / last sent) |
+| `/冻鳗 订阅 开启 [HH:MM]` / `/冻鳗 订阅 HH:MM` / `/冻鳗 订阅 时间 HH:MM` | Enable / set time **for this session only** |
+| `/冻鳗 订阅 关闭` | Disable this session's push (time is kept; `开启` reuses it) |
+| `/冻鳗 今日新番` | **Manually trigger today's new-anime image now** (no subscription needed; in an enabled subscribed session it marks today as delivered to avoid a duplicate scheduled push) |
 | `/冻鳗 指南` | Guide (aliases 用法 / 说明书 / `guide`) |
 
 ## Personal shelf & Bangumi account
@@ -147,7 +150,21 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 4. Local shelf edits push immediately to Bangumi; `/冻鳗 同步` pulls remote updates first, then pushes local dirty entries (local wins on conflict). Remote collection deletions are only mirrored when the remote list is complete (up to 500 entries are fetched; above that deletion detection is skipped). Progress for anime/live-action is pushed through Bangumi's episode-collection API; books use `ep_status`. Bangumi v0 has no uncollect endpoint, so removal is done on the website then `/冻鳗 同步`.
 5. Tokens are stored only in plugin `context.storage`; they are never logged, shown by `/冻鳗 账号`, or returned by the dashboard (only aggregate counts are shown).
 
-> Daily digests rely on a background loop that starts only in a real AstrBot host with `cron_manager`; proactive messages use `context.send_message` (not supported by `qq_official`). Time is server-local; missed deliveries are caught up after restart.
+> Subscriptions are per session and independent; see the next section for the v1.4.2 daily new-anime push details.
+
+## Daily new-anime push (v1.4.2)
+
+![Today's new-anime card (real Bangumi calendar, 12 titles)](docs/screenshots/digest-card.jpg)
+
+- **Per-session settings**: each conversation (group / private chat) stores its own `enabled` flag and `time`:
+  - `/冻鳗 订阅` → show whether this session is enabled, its time and last delivery;
+  - `/冻鳗 订阅 HH:MM` → set time & enable; `/冻鳗 订阅 开启 [HH:MM]` → enable (optionally change time);
+  - `/冻鳗 订阅 时间 HH:MM` → change time & enable; `/冻鳗 订阅 关闭` → disable **this session only** and keep the time;
+  - re-enabling after a close reuses the stored time; other sessions are never affected.
+- **Content = today's new anime only**: selects today's entries from Bangumi's on-air calendar and renders **titles + covers into a single image** (`card_digest.html`: 4-column cover grid, up to 24 titles, rating + start date, overflow note). Personal "watching" entries and nicknames are no longer mixed in.
+- **`/冻鳗 今日新番`** works in any session: it immediately sends the same today's-new-anime image (falls back to text under `纯文本` preference or when rendering fails). It does not require a subscription; in a non-subscribed session it is a pure on-demand view, while in an enabled subscribed session it marks today as delivered so the scheduled push will not repeat (enabled/time are unchanged).
+- **Background push**: on a real AstrBot host with `cron_manager`, due subscriptions are checked every 30 s; all due sessions in the same tick share one calendar fetch + one render. The image is sent via `context.send_message` (text fallback on failure). `qq_official` does not support proactive messages; missed pushes are caught up after restart. Server-local time.
+- **Global config** `subscriptions.enable` / `subscriptions.default_time` still exists (editable in the WebUI config tab); `default_time` is only the default for newly enabled sessions.
 
 ## WebUI console
 
@@ -179,7 +196,10 @@ AstrBot's plugin page hosts a three-tab console (`views/dashboard/`): **Overview
 - **Login token invalid / expired** → create a fresh token at https://next.bgm.tv/demo/access-token and send it in DM again.
 - **WebUI config / account management** → open the plugin page console. Only AstrBot 4.30+ supports plugin web APIs; older hosts fall back to chat commands + AstrBot's native plugin config page. Secrets are write-only in the console; blank means keep.
 - **Token field shows blank in WebUI** → intended: secrets are never echoed. It shows 已配置/未设置; tick “清除已保存值” to clear, or type a new token to replace.
-- **Daily digest not received** → check `/冻鳗 订阅 HH:MM` (server-local time), Platform support for proactive messages (`qq_official` is unsupported), and the `[冻鳗] 发送每日简报失败` log.
+- **Daily new-anime push not received** → run `/冻鳗 订阅` in that exact chat to confirm it is enabled and the time has passed (server-local); subscriptions are per session; check platform support for proactive messages (`qq_official` is unsupported) and the `[冻鳗] 发送今日新番失败` log; use `/冻鳗 今日新番` to verify data/rendering immediately.
+- **Want to stop pushes for one group only** → `/冻鳗 订阅 关闭` in that group keeps its time and affects only that group; `/冻鳗 订阅 开启` re-enables it later.
+- **Today's image has no personal watching list** → intended since v1.4.2: the push contains today's Bangumi on-air anime only (covers + names, max 24); use `/冻鳗 书架` or `/冻鳗 放送` for personal lists.
+- **Today's new-anime arrives as text only** → check `render_mode`, AstrBot T2I remote strategy and `templates/card_digest.html`; text fallback still lists all titles/ratings/dates.
 - **trace.moe no match / quota** → use a clear cropped screenshot in the same message; free anonymous quota ≈100/24h per IP; no match also happens for non-anime images.
 - **AniList comparison unmatched** → AniList search is weak for Chinese titles; try the original/romaji title or specify a Bangumi ID.
 
@@ -204,7 +224,7 @@ python tests/test_dashboard_e2e.py   # Playwright console E2E: overview/config/a
 python tests/test_real_host.py       # real AstrBot 4.30.5 host smoke (44 commands, 9 tools)
 ```
 
-Current offline suite: **911 checks**; plus 35 live checks, 83 dashboard browser checks and 55 real-host checks.
+Current offline suite: **960 checks**; plus 35 live checks, 83 dashboard browser checks and 56 real-host checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guidelines.
 
 - The plugin follows the [AstrBot plugin docs](https://docs.astrbot.app/dev/star/plugin-new.html) and

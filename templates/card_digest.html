@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=820">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 820px; margin: 0 auto; padding: 22px; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #33344a;
+    background:
+      radial-gradient(circle at 10% 6%, rgba(255,193,135,.44), transparent 42%),
+      radial-gradient(circle at 90% 10%, rgba(158,148,255,.42), transparent 45%),
+      radial-gradient(circle at 52% 100%, rgba(255,150,210,.34), transparent 52%),
+      linear-gradient(140deg, #fff8ef 0%, #f5f1ff 55%, #fff0f8 100%);
+  }
+  .card {
+    width: 776px; position: relative; overflow: hidden;
+    padding: 24px 26px 16px; border-radius: 30px; border: 1.5px solid #fff;
+    background: rgba(255,255,255,.93); box-shadow: 0 18px 46px rgba(120,110,210,.20);
+  }
+  .card::before, .card::after { content: ""; position: absolute; border-radius: 50%; filter: blur(10px); }
+  .card::before { width: 250px; height: 250px; left: -90px; top: -110px;
+    background: linear-gradient(135deg, #ffe0b8, #fff0d0); opacity: .62; }
+  .card::after { width: 270px; height: 270px; right: -90px; bottom: -120px;
+    background: linear-gradient(135deg, #d7e6ff, #ffd9f0); opacity: .58; }
+  .inner { position: relative; z-index: 1; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 15px; border-radius: 999px;
+    font-size: 13.5px; font-weight: 700; color: #fff; letter-spacing: .6px;
+    background: linear-gradient(120deg, #ff9a5c, #ff6f9f); box-shadow: 0 6px 15px rgba(255,140,150,.35);
+  }
+  .tagline { font-size: 11.5px; color: #a6a9c2; }
+
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin: 12px 2px 14px; }
+  h1 { font-size: 25px; line-height: 1.25; color: #2b2c40; font-weight: 800; letter-spacing: .2px; }
+  .head-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-bottom: 2px; }
+  .date-line { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px;
+    background: #f4f0ff; border: 1px solid #e8e1ff; color: #7d6bb8; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .count-line { font-size: 11px; color: #9da0ba; }
+
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 12px; }
+  .item { min-width: 0; }
+  .cover-wrap { width: 100%; height: 228px; border-radius: 13px; overflow: hidden; background: #f0ecff;
+    border: 2px solid #fff; box-shadow: 0 8px 18px rgba(120,110,190,.18); }
+  .cover-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover-wrap .ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+    color: #b7afd8; font-size: 26px; background: linear-gradient(135deg, #ffeadf, #eceaff); }
+  .name { margin-top: 7px; min-height: 34px; font-size: 12.5px; line-height: 1.42; font-weight: 700;
+    color: #34364f; text-align: center;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .meta { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 3px 7px;
+    margin-top: 4px; min-height: 14px; font-size: 10px; color: #9b9eb8; }
+  .meta .rating { color: #e8863f; font-weight: 800; }
+  .meta .dot { opacity: .45; }
+
+  .empty { padding: 70px 24px 76px; text-align: center; }
+  .empty .icon { font-size: 42px; }
+  .empty h2 { margin-top: 8px; font-size: 17px; color: #454764; font-weight: 750; }
+  .empty p { margin-top: 6px; font-size: 12px; color: #9698b3; line-height: 1.7; }
+
+  .more { margin-top: 13px; padding: 7px 12px; border-radius: 10px; background: #fdf7ef;
+    border: 1px dashed #f5dfc7; color: #b58555; font-size: 11px; text-align: center; }
+
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: 14px;
+    margin-top: 14px; padding-top: 11px; border-top: 1px dashed #e6e6f5; font-size: 11px; color: #a3a6bd; }
+  .wm { font-weight: 700; letter-spacing: .5px;
+    background: linear-gradient(120deg, #ff9a5a, #ff7fae); -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="inner">
+      <div class="topbar">
+        <span class="badge">{{ card.badge }}</span>
+        <span class="tagline">Bangumi 每日放送 · 今天更新的动画</span>
+      </div>
+
+      <div class="head">
+        <h1>{{ card.title }}</h1>
+        <div class="head-right">
+          <span class="date-line">📅 {{ card.date_label }} · {{ card.weekday_label }}</span>
+          <span class="count-line">今日共 {{ card.total }} 部</span>
+        </div>
+      </div>
+
+      {% if card['items'] %}
+      <div class="grid">
+        {% for item in card['items'] %}
+        <div class="item">
+          <div class="cover-wrap">
+            {% if item.cover %}<img src="{{ item.cover }}" alt="{{ item.title }}">
+            {% else %}<div class="ph">🎬</div>{% endif %}
+          </div>
+          <div class="name">{{ item.title }}</div>
+          <div class="meta">
+            {% if item.rating %}<span class="rating">★ {{ item.rating }}</span>{% endif %}
+            {% if item.rating and item.air_date %}<span class="dot">·</span>{% endif %}
+            {% if item.air_date %}<span>{{ item.air_date }}</span>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      {% if card.more %}
+      <div class="more">今日共 {{ card.total }} 部，本图展示前 {{ card.shown }} 部；完整放送表可发送 /冻鳗 放送 查看。</div>
+      {% endif %}
+      {% else %}
+      <div class="empty">
+        <div class="icon">🍿</div>
+        <h2>今天暂时没有可展示的新番</h2>
+        <p>{{ card.error if card.error else "Bangumi 今日放送表暂无条目，明天再来看看吧。" }}</p>
+      </div>
+      {% endif %}
+
+      <div class="foot">
+        <span>回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 手动查看</span>
+        <span class="wm">我是冻鳗糕手</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

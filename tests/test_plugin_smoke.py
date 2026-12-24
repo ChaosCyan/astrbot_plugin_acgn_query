@@ -220,6 +220,7 @@ def main() -> int:
         "cmd_shelf",
         "cmd_stats",
         "cmd_subscribe",
+        "cmd_today",
         "cmd_quiz",
     ]:
         fn = getattr(plugin, cmd, None)
@@ -276,9 +277,11 @@ def main() -> int:
         "书架",
         "统计",
         "订阅",
+        "今日新番",
         "猜番",
     ]:
         check(f"子指令「{name}」已注册", f'@acgn.command("{name}"' in source)
+    check("帮助文本含新指令 今日新番", "/冻鳗 今日新番" in main_mod.HELP_TEXT)
     check("说明指令不再叫 帮助", '@acgn.command("帮助"' not in source)
     check("说明指令不含 help 别名", 'alias={"help"' not in source)
     check("帮助文本使用中文前缀 /冻鳗", "/冻鳗" in main_mod.HELP_TEXT)

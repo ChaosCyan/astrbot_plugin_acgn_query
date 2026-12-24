@@ -668,6 +668,13 @@ class BangumiClient:
                         "name": pick(item, "name_cn", "name", default=""),
                         "air_date": to_text(item.get("air_date")),
                         "rating": format_rating(item.get("rating")),
+                        "image": pick(
+                            item.get("images") or {},
+                            "large",
+                            "common",
+                            "medium",
+                            default="",
+                        ),
                     }
                 )
             days.append(

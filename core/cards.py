@@ -386,3 +386,43 @@ def quiz_card(
         "note": clip(note, 90),
         "round": int(round_no or 0),
     }
+
+
+def digest_card(
+    *,
+    date_label: str = "",
+    weekday_label: str = "",
+    items: Iterable[Any] = (),
+    total: int = 0,
+    error: str = "",
+    footer: str = "",
+) -> dict:
+    """今日新番卡片：封面 + 名称网格（用于每日推送与 /冻鳗 今日新番）。"""
+    rows: list[dict] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        title = item.get("title") or item.get("name") or item.get("name_cn") or ""
+        rating = re.split(r"\s*/\s*", to_text(item.get("rating")))[0].strip()
+        rows.append(
+            {
+                "title": clip(title, 42),
+                "cover": to_text(item.get("cover") or item.get("image")),
+                "rating": clip(rating, 16),
+                "air_date": clip(item.get("air_date"), 14),
+            }
+        )
+    total_count = max(int(total or 0), len(rows))
+    return {
+        "kind": "digest",
+        "badge": "📺 今日新番",
+        "title": "今日更新的新番",
+        "date_label": esc(date_label),
+        "weekday_label": esc(weekday_label),
+        "items": rows,
+        "total": total_count,
+        "shown": len(rows),
+        "more": max(0, total_count - len(rows)),
+        "error": clip(error, 120),
+        "footer": clip(footer, 120),
+    }

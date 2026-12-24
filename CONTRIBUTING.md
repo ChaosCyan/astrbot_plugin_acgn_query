@@ -57,7 +57,7 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 | `core/cards.py` / `core/render.py` / `templates/` | 卡片数据整形、HTML 渲染与回退 |
 | `core/selection.py` | 候选/已选状态（可序列化，支持 `context.storage` 恢复） |
 | `core/anilist.py` / `core/tracemoe.py` | AniList GraphQL 客户端（搜索/本季/推荐/标题匹配）/ trace.moe 以图搜番 |
-| `core/shelf.py` / `core/digest.py` / `core/quiz.py` | 个人书架与 Bangumi 双向同步 / 订阅与每日简报 / 猜番逻辑 |
+| `core/shelf.py` / `core/digest.py` / `core/quiz.py` | 个人书架与 Bangumi 双向同步 / 逐会话订阅、今日新番筛选与文本降级 / 猜番逻辑 |
 | `core/providers.py` | Provider 注册表：能力矩阵、启停状态、Dashboard 数据源与扩展功能统计 |
 | `core/logging_utils.py` | 失败日志分级（HttpError→warning，未知异常→error+堆栈） |
 | `tools/acgn.py` | 9 个 LLM FunctionTool 及 `ToolContext` |
@@ -72,6 +72,7 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 - 新增指令/工具时同步更新 `texts.py` 帮助文本、`README.md`、`tests/test_routing.py` / `test_tools_contract.py` / `test_plugin_smoke.py`；新功能须补 `test_v14_features.py` 或对应测试。
 - 新增数据源时先在 `core/providers.py` 登记 spec/能力，客户端保持独立可测，接入 `main._apply_config` 与配置 schema/i18n。
 - **用户隐私**：Bangumi 个人令牌仅存 `context.storage`（`bangumi:account:v1:{platform}:{sender}`），不得写入日志、回复或 Dashboard；聊天登录指令只在私聊接受。WebUI 的 `/accounts` 只返回公开摘要，`/config` 对 secret 只返回 `has_value`；`bind` 表单提交后前端立即清空令牌输入。书架键 `shelf:v1:*`，订阅键 `digest:v1:*`；改动数据模型时注意 `version`/迁移与 500 条截断保护。
+- **每日新番推送**：订阅按会话保存 `enabled` / `time`（`digest:v1:*`），关闭时保留记录；内容只取 Bangumi 当日放送表，名称为封面由 `card_digest.html` 渲染为一张图（最多 24 部）；`/冻鳗 今日新番` 为手动入口（未订阅仅即时查看；已开启订阅的会话会记为今日已推送，避免当天定时重复）。改内容时同步 `core/digest.py`、`features.py`（`_build_digest_card` / `_maybe_send_digests` / `_impl_cmd_today`）、模板与 `test_v14_features.py`。
 - **新增配置项**：只要写进 `config.schema.json`（并同步 `_conf_schema.json` / i18n），WebUI 配置页就会自动生成对应控件；带 `slider` 的 int 自动 clamp，带 `options` 的 string 自动下拉。新增 Web API 时记得在 `WebUIMixin._register_web_views` 注册并补 `test_webui_console.py` / `test_dashboard_e2e.py`。
 
 ## 提交与发布

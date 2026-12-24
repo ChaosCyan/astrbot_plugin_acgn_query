@@ -61,7 +61,8 @@ Bangumi 个人账号 / 书架（与 Bangumi 双向同步）：
 /冻鳗 书架 [状态]            查看书架（想看/在看/看过/搁置/抛弃）
 /冻鳗 统计                   收藏统计
 /冻鳗 同步                   与 Bangumi 账号双向同步
-/冻鳗 订阅 [HH:MM]           每日 ACGN 简报（/冻鳗 订阅 关闭 退订）
+/冻鳗 订阅 开启|关闭|HH:MM   本会话每日新番推送（逐会话独立开关与时间）
+/冻鳗 今日新番                 手动立即查看今日新番（名称+封面，一张图）
 
 ────── 其他 ──────
 /冻鳗 状态                   运行状态、数据源与工具注册情况
@@ -136,7 +137,8 @@ Moegirlpedia (narrative content)
 /acgn shelf [status]         View personal shelf
 /acgn stats                  Shelf stats
 /acgn sync                   Two-way sync with your Bangumi account
-/acgn subscribe [HH:MM]      Daily digest subscription (关闭 to unsubscribe)
+/acgn subscribe 开启|关闭|HH:MM  Per-session daily new-anime push (own on/off & time)
+/acgn 今日新番                Manually get today's new anime (covers + titles, one image)
 
 ────── Other ──────
 /acgn status                  Runtime status, data sources, registered tools

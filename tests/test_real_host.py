@@ -3,7 +3,7 @@
 与离线测试不同：这里**不 stub astrbot**，使用 pip 安装的真实 AstrBot（4.30.5）验证：
 1. 插件模块可以用真实 AstrBot API 导入；
 2. @filter.command_group / @acgn.command 注册到真实 star_handlers_registry，
-   且 44 个指令与指令组子命令过滤器完整（AstrBot 会按 handler 模块路径绑定插件类）；
+   且 45 个指令与指令组子命令过滤器完整（AstrBot 会按 handler 模块路径绑定插件类）；
 3. build_tools() 产出 9 个真实 FunctionTool 实例，参数 schema 合法；
 4. Web API 的 json_response 导入路径可用。
 
@@ -111,10 +111,11 @@ def main() -> int:
         "cmd_shelf",
         "cmd_stats",
         "cmd_subscribe",
+        "cmd_today",
         "cmd_quiz",
     }
     missing = expected_cmds - set(by_name)
-    check("44 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
+    check("45 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
     check("指令组 handler 注册", "acgn" in by_name, str(sorted(by_name)))
     check(
         "指令 handler 均为异步生成器",
@@ -166,6 +167,7 @@ def main() -> int:
         "书架",
         "统计",
         "订阅",
+        "今日新番",
         "猜番",
         "状态",
         "偏好",
