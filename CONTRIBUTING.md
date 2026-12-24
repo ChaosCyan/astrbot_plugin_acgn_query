@@ -17,6 +17,7 @@ python tests/test_tools_contract.py
 python tests/test_plugin_smoke.py
 python tests/test_v14_features.py
 python tests/test_webui_console.py
+python tests/test_storage_compat.py
 python tests/test_market_compliance.py
 # 3. 代码风格（CI 同样检查）
 pip install ruff
@@ -49,6 +50,7 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 | `prefs.py` | `PrefsMixin`：每会话渲染偏好（`context.storage` 持久化） |
 | `webui.py` | `WebUIMixin`：Dashboard 状态/连通性/配置/用户账号/逐会话订阅 API；不包含任何密钥 |
 | `core/console.py` | WebUI 控制台后端：schema 动态表单、配置校验/保存/回滚、用户登录信息列表与绑定/退出/清空/同步、逐会话订阅 CRUD |
+| `core/storage.py` | 存储兼容层：新版 `context.storage` ↔ AstrBot 4.30.5 Star KV（`PluginKVStorage` + key 索引） |
 | `texts.py` / `constants.py` | 中英文帮助文本 / 插件元信息常量 |
 | `core/http.py` | 统一 HTTP：代理、超时、并发限制、TTL 缓存、**按 host 限速、429 退避** |
 | `core/bangumi.py` | Bangumi API 客户端、每用户 token、收藏/剧集进度/浏览接口与格式化 |
@@ -65,6 +67,8 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 
 ## 开发约定
 
+- **存储统一入口**：一律使用 `self.storage`（`main.__init__` 里 `resolve_storage(self, context)` 自动选择新版 `context.storage` 或 AstrBot 4.30.5 的 Star KV）；**不要直接读 `self.context.storage`** —— 4.30.5 的 `Context` 没有该属性。新增持久化键时确保通过 `self.storage` 写入（KV 适配器靠索引枚举 keys）；`test_real_host.py` 必须保持无 `context.storage` 的真实形态，`test_storage_compat.py` 覆盖 KV-only 路径。
+- **WebUI error_response**：真实 `astrbot.api.web.error_response(message, *, status_code=...)` 的 `status_code` 是 keyword-only；在 `webui.py` 必须写 `_error_response(msg, status_code=400)`，否则异常处理会抛 TypeError 被兜底成 `Internal server error`（`test_storage_compat.py` 用 keyword-only 假实现锁定）。
 - **不新增运行时重依赖**：解析 HTML 用标准库 `HTMLParser`，不要引入 BeautifulSoup 等。
 - 新的用户可见错误必须通过 `_log_failure` / `log_failure` 记日志：预期内网络失败用 `warning`，未预期异常用 `error(..., exc_info=True)`。
 - 修改 `config.schema.json` 时同步修改 `_conf_schema.json`（两者必须一致，测试会校验）与 `.astrbot-plugin/i18n/en-US.json`。

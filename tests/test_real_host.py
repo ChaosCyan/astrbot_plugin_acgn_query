@@ -245,22 +245,7 @@ def main() -> int:
     )
 
     # ---- 用真实 Context 子类做最小宿主：实例化 + initialize + 工具注册 + Web API 路由
-    class _Storage:
-        def __init__(self):
-            self.data = {}
-
-        async def get(self, key, default=None):
-            return self.data.get(key, default)
-
-        async def set(self, key, value):
-            self.data[key] = value
-
-        async def delete(self, key):
-            self.data.pop(key, None)
-
-        async def keys(self):
-            return sorted(self.data)
-
+    # 注意：真实 AstrBot 4.30.5 的 Context 没有 storage；插件持久化走 Star 的 KV 方法。
     class _ToolManager:
         def __init__(self):
             self.funcs = {}
@@ -272,7 +257,6 @@ def main() -> int:
         """只实现插件用到的 Context 接口；instanceof 仍是真实 AstrBot Context。"""
 
         def __init__(self):
-            self.storage = _Storage()
             self.tool_manager = _ToolManager()
             self.routes = {}
             self.added = []
@@ -294,9 +278,21 @@ def main() -> int:
     host_ctx = _MiniContext()
     try:
         host_plugin = main_mod.AcgnQueryPlugin(host_ctx, {"enable": True})
+        # 真实宿主由 StarManager 注入以下属性（KV 命名空间依赖 plugin_id）
+        host_plugin.name = "acgn_host_test"
+        host_plugin.author = "local"
+        host_plugin.plugin_id = "local/acgn_host_test"
         asyncio.run(host_plugin.initialize())
+        from astrbot_plugin_acgn_query.core import console as console_mod
+        from astrbot_plugin_acgn_query.core.storage import PluginKVStorage
+
         check("真实 Context 子类实例化插件", isinstance(host_plugin, main_mod.AcgnQueryPlugin))
         check("插件 context 为真实 Context", isinstance(host_plugin.context, Context))
+        check("真实 AstrBot 4.30.5 Context 无 storage 属性", not hasattr(host_ctx, "storage"))
+        check(
+            "插件存储自动适配真实 Star KV（非 context.storage）",
+            isinstance(host_plugin.storage, PluginKVStorage) and host_plugin.userdata.available,
+        )
         check(
             "initialize 注册 9 个真实 FunctionTool",
             len(host_ctx.added) == 9 and all(isinstance(t, FunctionTool) for t in host_ctx.added),
@@ -326,6 +322,39 @@ def main() -> int:
             and host_ctx.routes.get("/astrbot_plugin_acgn_query/subscriptions/action") == ["POST"],
             str(host_ctx.routes),
         )
+        kv_saved = asyncio.run(
+            console_mod.save_subscription(
+                host_plugin,
+                {
+                    "session": "default:GroupMessage:523528830",
+                    "time": "08:30",
+                    "enabled": True,
+                    "scope": "",
+                },
+            )
+        )
+        check(
+            "真实 4.30.5 KV 存储：WebUI 新增订阅成功",
+            kv_saved.get("subscription", {}).get("scope") == "group:default:523528830",
+            str(kv_saved)[:160],
+        )
+        kv_listed = asyncio.run(console_mod.list_subscriptions(host_plugin))
+        check(
+            "真实 4.30.5 KV 存储：订阅列表可读回",
+            kv_listed.get("total") == 1
+            and kv_listed["subscriptions"][0]["session_label"] == "群聊 · 523528830",
+            str(kv_listed)[:200],
+        )
+        kv_keys = asyncio.run(host_plugin.storage.keys())
+        check(
+            "真实 4.30.5 KV 存储：key 索引可枚举",
+            "digest:v1:group:default:523528830" in kv_keys,
+            str(kv_keys),
+        )
+        # 清理测试 KV 数据，避免污染真实 sp 存储
+        for key in list(kv_keys):
+            asyncio.run(host_plugin.storage.delete(key))
+        asyncio.run(host_plugin.delete_kv_data("__acgn_storage_index_v1"))
         asyncio.run(host_plugin.terminate())
         check("terminate 释放工具与 HTTP 会话", len(host_ctx.tool_manager.funcs) == 0)
     except Exception as exc:  # noqa: BLE001

@@ -103,7 +103,9 @@ class FeatureCommandsMixin:
             except Exception:  # noqa: BLE001
                 pass
         try:
-            store = SubscriptionStore(getattr(self.context, "storage", None))
+            store = SubscriptionStore(
+                getattr(self, "storage", None) or getattr(self.context, "storage", None)
+            )
             summary["subscription_count"] = await store.count()
         except Exception:  # noqa: BLE001
             pass
@@ -1100,7 +1102,9 @@ class FeatureCommandsMixin:
         if not self._summary.get("subscriptions_enabled", True):
             yield event.plain_result("订阅 / 每日新番推送已在插件配置中关闭。")
             return
-        store = SubscriptionStore(getattr(self.context, "storage", None))
+        store = SubscriptionStore(
+            getattr(self, "storage", None) or getattr(self.context, "storage", None)
+        )
         scope = self._scope(event)
         current = await store.get(scope)
         default_time = parse_digest_time(self._summary.get("digest_time") or "08:30") or "08:30"
@@ -1158,7 +1162,7 @@ class FeatureCommandsMixin:
                 last_date=to_text((current or {}).get("last_date")),
             )
             if not await store.save(scope, record):
-                yield event.plain_result("保存订阅失败（当前宿主没有 context.storage？）。")
+                yield event.plain_result("保存订阅失败（当前宿主没有可用的插件存储）。")
                 return
             await self._refresh_feature_counts()
             yield event.plain_result(
@@ -1201,7 +1205,7 @@ class FeatureCommandsMixin:
             last_date=to_text((current or {}).get("last_date")),
         )
         if not await store.save(scope, record):
-            yield event.plain_result("保存订阅失败（当前宿主没有 context.storage？）。")
+            yield event.plain_result("保存订阅失败（当前宿主没有可用的插件存储）。")
             return
         await self._refresh_feature_counts()
         yield event.plain_result(
@@ -1238,7 +1242,9 @@ class FeatureCommandsMixin:
         # 已开启订阅的会话手动触发后记为“今日已推送”，避免当天定时重复发送；
         # 未订阅会话只即时查看，不产生任何订阅记录。
         scope = self._scope(event)
-        store = SubscriptionStore(getattr(self.context, "storage", None))
+        store = SubscriptionStore(
+            getattr(self, "storage", None) or getattr(self.context, "storage", None)
+        )
         record = await store.get(scope)
         if record and record.get("enabled", True):
             record["last_date"] = payload["now"].date().isoformat()
@@ -1250,7 +1256,9 @@ class FeatureCommandsMixin:
         moment = now or dt.datetime.now()
         if not self._summary.get("subscriptions_enabled", True):
             return 0
-        store = SubscriptionStore(getattr(self.context, "storage", None))
+        store = SubscriptionStore(
+            getattr(self, "storage", None) or getattr(self.context, "storage", None)
+        )
         records = await store.list_all()
         due = [(scope, record) for scope, record in records if is_due(record, moment)]
         if not due:

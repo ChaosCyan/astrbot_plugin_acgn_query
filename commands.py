@@ -58,7 +58,7 @@ class CommandsMixin:
 
     async def _persist_selection(self, scope: str) -> None:
         """把当前会话的候选/已选条目写入 context.storage（重启后可继续使用）。"""
-        storage = getattr(self.context, "storage", None)
+        storage = getattr(self, "storage", None) or getattr(self.context, "storage", None)
         if storage is None:
             return
         key = self._selection_key(scope)
@@ -73,7 +73,7 @@ class CommandsMixin:
 
     async def _restore_selection(self) -> int:
         """从 context.storage 恢复未过期的候选/已选条目，返回恢复的会话数。"""
-        storage = getattr(self.context, "storage", None)
+        storage = getattr(self, "storage", None) or getattr(self.context, "storage", None)
         if storage is None:
             return 0
         prefix = "selection:state:"

@@ -18,7 +18,7 @@ class PrefsMixin:
 
     async def _load_prefs(self) -> None:
         """从 AstrBot 插件 KV 存储（context.storage）恢复每会话渲染偏好。"""
-        storage = getattr(self.context, "storage", None)
+        storage = getattr(self, "storage", None) or getattr(self.context, "storage", None)
         if storage is None:
             return
         try:
@@ -52,7 +52,7 @@ class PrefsMixin:
         """设置（或清除，mode 为空）本会话的输出偏好；返回是否已持久化。"""
         scope = self._scope(event)
         key = self._pref_key(scope)
-        storage = getattr(self.context, "storage", None)
+        storage = getattr(self, "storage", None) or getattr(self.context, "storage", None)
         if mode in ("", "默认"):
             self._prefs.pop(scope, None)
             if storage is None:

@@ -2,6 +2,21 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.4] - 2026-12-24
+
+### 修复
+
+- **AstrBot 4.30.5 存储兼容（修复 WebUI 新增订阅 `Internal server error`）**：
+  - 根因：AstrBot 4.30.5 的 `Context` 没有 `storage` 属性（`context.storage` 是更新版接口），插件应使用 Star 的 `get_kv_data / put_kv_data / delete_kv_data`；旧代码在 4.30.5 上存储恒为 None，且 `webui.py` 把 keyword-only 的 `error_response(..., *, status_code=...)` 的位置参数写错，异常处理再次 `TypeError` → 宿主返回通用 `Internal server error`；
+  - 新增 `core/storage.py`：`resolve_storage()` 优先 `context.storage`，否则 `PluginKVStorage` 适配 Star KV（自带持久化 key 索引以支持 `keys()` 枚举）；`main.py` 统一 `self.storage`，预选/偏好/账号/书架/逐会话订阅全部改走 `self.storage`；
+  - `webui.py` 所有 `_error_response(...)` 改为关键字 `status_code=...`，校验错误显示具体中文消息并正确返回 400；
+  - 真实宿主测试改为**无 `context.storage`** 的真实 4.30.5 形态，使用真实 Star KV 保存/读回订阅；新增 `tests/test_storage_compat.py` 40 项（KV 适配器/索引/重载、偏好/账号/书架/订阅持久化、用户输入 `default:GroupMessage:523528830` 复现、无存储可读错误、keyword-only 回归）；
+  - 实测真实 4.30.5 无 storage 下保存 `default:GroupMessage:523528830` 成功（`group:default:523528830`），重载后可读回。
+
+### 验证
+
+- 离线测试 **1054 项**全过（新增 storage 兼容 40 项；v14 184、cards 155、smoke 199、console 130 等）；Dashboard E2E **103 项**；真实 AstrBot 4.30.5 宿主测试 **61 项**（含真实 KV）；ruff / 严格合规 78 项通过。
+
 ## [1.4.3] - 2026-12-24
 
 ### 新增 / 优化

@@ -9,7 +9,7 @@ desc: |
   - 以图搜番（trace.moe）、随机盲盒、猜番互动、逐会话每日日漫新番推送（仅日漫；当日新番名称+封面一张图，`/冻鳗 今日新番` 可手动触发）；
   - 6 套图文卡片模板、代理与限速退避；WebUI 控制台支持全部 29 个配置项在线编辑热生效、多用户 Bangumi 登录信息管理（令牌永不回显）、逐会话订阅管理（开关/时间）与四数据源状态/连通性检测。
   Bangumi / 萌娘百科 / AniList 均匿名可读；个人令牌仅用于你自己的 Bangumi 收藏同步，不写入日志或面板。
-version: "1.4.3"
+version: "1.4.4"
 author: ChaosCyan
 repo: https://github.com/ChaosCyan/astrbot_plugin_acgn_query
 social_link: https://github.com/ChaosCyan

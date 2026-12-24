@@ -493,7 +493,12 @@ async def sync_account(plugin: Any, user_key: Any) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- 逐会话订阅
 def _digest_storage(plugin: Any) -> Any:
-    return getattr(getattr(plugin, "userdata", None), "storage", None)
+    storage = getattr(plugin, "storage", None)
+    if storage is None:
+        storage = getattr(getattr(plugin, "userdata", None), "storage", None)
+    if storage is None:
+        storage = getattr(getattr(plugin, "context", None), "storage", None)
+    return storage
 
 
 def _default_digest_time(plugin: Any) -> str:
@@ -593,7 +598,7 @@ async def save_subscription(plugin: Any, payload: Any) -> dict[str, Any]:
         raise ValueError("请求参数错误")
     storage = _digest_storage(plugin)
     if storage is None:
-        raise ValueError("当前宿主没有 context.storage，无法保存订阅")
+        raise ValueError("当前宿主没有可用的插件存储（storage / KV），无法保存订阅")
     store = SubscriptionStore(storage)
     default_time = _default_digest_time(plugin)
     scope = to_text(payload.get("scope")).strip()

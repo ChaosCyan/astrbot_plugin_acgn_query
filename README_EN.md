@@ -1,7 +1,7 @@
 # ACGN Master · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.3-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.4-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An [AstrBot](https://astrbot.app) plugin that answers ACGN questions from **Moegirlpedia** and **Bangumi**
@@ -178,6 +178,17 @@ Full table with defaults and hints: see the Chinese [README.md](README.md#配置
 - If the global `subscriptions.enable` is off, the tab shows a warning: per-session settings still save but nothing is pushed until the global switch is enabled in Config.
 - Two-way consistent with chat commands: changes in the WebUI are immediately visible to `/冻鳗 订阅`, and subscriptions created in chat appear in the Subscriptions tab.
 
+## AstrBot 4.30.5 real-KV storage compatibility (v1.4.4)
+
+- **Root cause of `新增订阅失败：Internal server error`**: AstrBot 4.30.5's `Context` has **no `storage` attribute** (`context.storage` is a newer API); plugin persistence must use Star's `get_kv_data / put_kv_data / delete_kv_data`. Old code read `getattr(context, "storage", None)` → always `None` on 4.30.5, so saving a subscription raised “no storage”. In addition, `webui.py` passed `status_code` positionally to the real keyword-only `error_response(message, *, status_code=...)`; the exception handler then raised `TypeError`, which the host turned into the generic `Internal server error`.
+- **Fix**:
+  - New `core/storage.py`: `resolve_storage()` picks the newer `context.storage` when complete, otherwise a `PluginKVStorage` adapter over Star's KV API; since Star KV has no list-keys API, the adapter keeps a persistent index key and transparently supports `keys()` for account / shelf / subscription enumeration;
+  - `main.py` initializes `self.storage = resolve_storage(self, context)`; selection/preferences (`commands.py` / `prefs.py`), account & shelf (`userdata`), and per-session subscriptions (`features.py` / `console.py`) all use `self.storage`. Data persists across reloads within the same version;
+  - all `_error_response(..., status_code=...)` calls in `webui.py` now use the keyword argument; validation failures show a specific Chinese message (time format, missing session id, …) instead of 500;
+  - `tests/test_real_host.py` now mirrors real 4.30.5 (**no `context.storage`**) and exercises subscription save/read through real Star KV; new `tests/test_storage_compat.py` (40 checks) covers the KV adapter/index/reload, preferences/accounts/shelf/subscriptions persistence, the reported `default:GroupMessage:523528830` input, no-storage readable errors, and keyword-only `error_response` regressions.
+- Verified with real 4.30.5 without `context.storage`: adding `default:GroupMessage:523528830` succeeds (`group:default:523528830`) and is readable after reload; real-host suite passes **61 checks**.
+- ⚠️ After upgrading to v1.4.4 and reloading the plugin, logins/shelves/preferences/subscriptions that never actually persisted on 4.30.5 need to be created once again (nothing had been written there before this fix).
+
 ## WebUI console
 
 AstrBot's plugin page hosts a four-tab console (`views/dashboard/`): **Overview**, **Config**, **Subscriptions**, **User accounts**.
@@ -208,6 +219,9 @@ AstrBot's plugin page hosts a four-tab console (`views/dashboard/`): **Overview*
   unusual templates fall back to plain excerpt without affecting the query.
 - **Login token invalid / expired** → create a fresh token at https://next.bgm.tv/demo/access-token and send it in DM again.
 - **WebUI config / account management** → open the plugin page console. Only AstrBot 4.30+ supports plugin web APIs; older hosts fall back to chat commands + AstrBot's native plugin config page. Secrets are write-only in the console; blank means keep.
+- **WebUI save subscription / login / preference shows `Internal server error`** → fixed in v1.4.4: AstrBot 4.30.5's `Context` has no `storage`; the plugin now uses Star KV (`get_kv_data` etc., `core/storage.py`) and calls the keyword-only `error_response(..., status_code=...)` correctly. Upgrade + reload, then retry; if it still fails, share the `[冻鳗]` log or the browser Network response.
+- **Why did earlier logins/preferences/subscriptions seem not to persist?** → on AstrBot 4.30.5 old versions read the non-existent `context.storage`, so nothing was actually written. Since v1.4.4, selection/preferences, Bangumi accounts/shelves and per-session subscriptions all persist through real plugin KV; redo older operations once after upgrading.
+- **Where is data stored / will upgrading AstrBot lose it?** → in AstrBot plugin KV data (the newer `context.storage` and 4.30.5's Star `get_kv_data` share the same plugin store), with versioned keys `bangumi:account:v1:*`, `shelf:v1:*`, `digest:v1:*`, `pref:render_mode:*`, `selection:state:*`. Plugin reloads / AstrBot upgrades preserve it; no manual migration needed.
 - **Token field shows blank in WebUI** → intended: secrets are never echoed. It shows 已配置/未设置; tick “清除已保存值” to clear, or type a new token to replace.
 - **Daily new-anime push not received** → check `/冻鳗 订阅` in that exact chat or the **WebUI → Subscriptions** tab (enabled? time reached? server-local); subscriptions are per session; check platform support for proactive messages (`qq_official` is unsupported) and the `[冻鳗] 发送今日新番失败` log; use `/冻鳗 今日新番` to verify data/rendering immediately.
 - **Want to stop pushes for one group only** → `/冻鳗 订阅 关闭` in that group keeps its time and affects only that group; `/冻鳗 订阅 开启` re-enables it later.
@@ -232,15 +246,16 @@ python tests/test_tools_contract.py
 python tests/test_plugin_smoke.py
 python tests/test_v14_features.py
 python tests/test_webui_console.py
+python tests/test_storage_compat.py
 python tests/test_market_compliance.py
 python tests/verify_live.py --proxy http://127.0.0.1:7890
 
 # CI-only checks
 python tests/test_dashboard_e2e.py   # Playwright console E2E: overview/config/subscriptions/accounts/errors (103 checks)
-python tests/test_real_host.py       # real AstrBot 4.30.5 host smoke (44 commands, 9 tools)
+python tests/test_real_host.py       # real AstrBot 4.30.5 host smoke (45 commands, 9 tools, real KV storage)
 ```
 
-Current offline suite: **1014 checks**; plus 35 live checks, 103 dashboard browser checks and 56 real-host checks.
+Current offline suite: **1054 checks**; plus 35 live checks, 103 dashboard browser checks and 61 real-host checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture and contribution guidelines.
 
 - The plugin follows the [AstrBot plugin docs](https://docs.astrbot.app/dev/star/plugin-new.html) and

@@ -35,6 +35,7 @@ from .core.moegirl import MoegirlClient
 from .core.render import CardRenderer
 from .core.selection import SelectionStore
 from .core.shelf import UserDataStore
+from .core.storage import resolve_storage
 from .core.tracemoe import TraceMoeClient
 from .core.utils import clamp, to_text
 from .features import FeatureCommandsMixin
@@ -61,7 +62,9 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
         self.moegirl: MoegirlClient | None = None
         self.anilist: AniListClient | None = None
         self.tracemoe: TraceMoeClient | None = None
-        self.userdata = UserDataStore(getattr(context, "storage", None))
+        # 兼容 AstrBot 4.30.5：context 没有 storage，使用 Star 的 KV 方法（见 core/storage.py）
+        self.storage = resolve_storage(self, context)
+        self.userdata = UserDataStore(self.storage)
         self.tool_ctx = ToolContext()
         self.selection = SelectionStore()
         self.renderer = CardRenderer(self, self.http, TEMPLATE_DIR)

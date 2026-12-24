@@ -1,7 +1,7 @@
 # 我是冻鳗糕手 · astrbot_plugin_acgn_query
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.3-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.4-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-aiocqhttp%20%7C%20qq__official%20%7C%20more-9147FF)](#支持的平台)
@@ -352,6 +352,17 @@ docker restart astrbot                 # 或在面板中重载插件
 - 全局 `subscriptions.enable` 关闭时页面显示黄色警告：逐会话配置仍可保存，但不会推送，直到在「配置 → 订阅与每日简报」打开；
 - 与聊天指令双向一致：WebUI 保存后 `/冻鳗 订阅` 立刻看到新的开关与时间；反之聊天里创建的订阅会出现在「订阅」页。
 
+### v1.4.4：AstrBot 4.30.5 真实 KV 存储兼容修复
+
+- **根因**：你截图里的 `新增订阅失败：Internal server error` 不是输入问题。AstrBot 4.30.5 的 `Context` **没有 `storage` 属性**（`context.storage` 是更新版文档/接口），插件持久化应使用 Star 继承的 `get_kv_data / put_kv_data / delete_kv_data`；旧代码 `getattr(context,"storage",None)` 在 4.30.5 上恒为 None，保存订阅时抛出「没有可用存储」；同时 `webui.py` 把真实 `error_response(message, *, status_code=...)` 的 `status_code` 当位置参数传，异常处理里再次 `TypeError`，被宿主兜底成通用 `Internal server error`。
+- **修复**：
+  - 新增 `core/storage.py`：`resolve_storage()` 自动选择新版 `context.storage` 或 AstrBot 4.30.5 的 Star KV 适配器 `PluginKVStorage`；Star KV 没有列出 key 的 API，适配器用持久化索引键记录业务键，支持 `keys()` 枚举且对调用方透明；
+  - `main.py` 统一初始化 `self.storage = resolve_storage(self, context)`；预选/偏好（`commands.py` / `prefs.py`）、账号与书架（`userdata`）、逐会话订阅（`features.py` / `console.py`）全部改走 `self.storage`；在同一版本内升级后数据照常保留；
+  - `webui.py` 所有 `_error_response(...)` 改为关键字 `status_code=...`；校验失败现在会显示具体中文错误（如时间格式、缺少会话标识）而不是 500；
+  - `tests/test_real_host.py` 改为真实 4.30.5 形态：**移除 `context.storage`**，使用真实 Star KV 完成订阅保存/读回；新增 `tests/test_storage_compat.py`（40 项）覆盖 KV 适配器/索引/模拟重载、偏好/账号/书架/订阅持久化、用户输入 `default:GroupMessage:523528830` 复现、无存储宿主可读错误、关键字-only `error_response` 回归。
+- 实测：在无 `context.storage` 的真实 AstrBot 4.30.5 中，`default:GroupMessage:523528830` 新增订阅成功（`group:default:523528830`），重载后可读回；真实宿主测试 **61 项**全过。
+- ⚠️ 升级到 v1.4.4 并重载插件后，之前因 4.30.5 缺少存储而未成功保存的登录/书架/偏好/订阅需要重新操作一次（此前在 4.30.5 上实际未写入任何数据）。
+
 ### WebUI 控制台（v1.4.1 起）
 
 新版 AstrBot 的插件详情页提供一个「**控制台**」视图（`views/dashboard/`），采用侧栏 + 分页布局、玻璃拟态卡片、渐变主按钮、暗色主题与响应式设计，包含四个标签页：
@@ -455,6 +466,9 @@ docker restart astrbot                 # 或在面板中重载插件
 | 搜索后 `/冻鳗 选择` 说没有清单 | 候选状态默认保留 900 秒，超时需重新搜索；跨群不共享。候选/已选条目会写入 `context.storage`，重载/重启后仍可恢复（仍在 TTL 内） |
 | 萌百信息框/资料表字段缺失 | 插件只解析 `.moe-infobox`（含旧版 `table.moe-infobox`）与 `.acml-dataPanel`；极少数特殊模板可能不识别，此时卡片/文本自动退化为旧版（正文节选），不影响查询 |
 | WebUI 配置改错了 / 想恢复默认 | 控制台「配置」页点「重置」只会还原未保存修改；已保存的错误值可查 `config.schema.json` 默认值后手动改回，或到 AstrBot 插件配置页恢复；`network.timeout` 等滑块字段超出范围会被后端 clamp |
+| WebUI 保存订阅 / 登录 / 偏好报 Internal server error | v1.4.3 及以前在 **AstrBot 4.30.5** 上会出现：4.30.5 的 `Context` 没有 `storage`，应使用 Star KV（`get_kv_data` 等）。v1.4.4 已自动适配（`core/storage.py`），无需配置/迁移；升级插件并重载后重新保存即可；若仍报错，请把 `[冻鳗]` 日志或浏览器 Network 的面板响应发给开发者 |
+| 为什么之前登录/偏好/订阅好像没保存？ | AstrBot 4.30.5 上旧版把 `context.storage` 当持久化入口但该属性不存在，所以实际未写入；v1.4.4 起预选、偏好、Bangumi 账号/书架、逐会话订阅全部走真实插件 KV，v1.4.4 之后的操作会正常持久化，升级前未写入的数据需重新操作 |
+| 数据存在哪里？升级 AstrBot 会丢吗？ | 存在 AstrBot 的插件 KV 数据（新版 `context.storage` 与 4.30.5 的 Star `get_kv_data` 共用同一份插件存储），键名带版本前缀 `bangumi:account:v1:*` / `shelf:v1:*` / `digest:v1:*` / `pref:render_mode:*` / `selection:state:*`；插件重载/AstrBot 升级默认保留，无需手动迁移 |
 | WebUI 配置里的 Access Token 显示为空 | 这是安全设计：secret 字段不会回显已保存值，只显示「已配置」。留空保存 = 保持原值；要改就填新值，要清除就勾选「清除已保存值」后保存 |
 | WebUI 用户账号页看不到用户标识 | 让用户在聊天中私聊机器人发送 `/冻鳗 账号` 查看；标识格式为 `平台:发送者ID`（如 `aiocqhttp:123456789`）。也可直接由管理员在控制台绑定 |
 | 管理员在 WebUI 退出登录后书架还在 | 「退出登录」只清 Bangumi 令牌、保留本地书架；需要清空请再点「清空书架」（仅清本地，不动 Bangumi 网站收藏） |
@@ -510,6 +524,7 @@ python tests/test_tools_contract.py        # FunctionTool 契约
 python tests/test_plugin_smoke.py          # 插件实例化/注册/热更新
 python tests/test_v14_features.py          # v1.4：AniList/trace/书架同步/逐会话订阅/今日日漫/猜番
 python tests/test_webui_console.py         # WebUI：配置校验/保存回滚/账号管理/逐会话订阅/路由/前端静态
+python tests/test_storage_compat.py        # AstrBot 4.30.5 KV 存储兼容 + error_response 关键字回归
 python tests/test_market_compliance.py     # 上架规范自检（metadata/包体/依赖）
 python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 
@@ -517,10 +532,10 @@ python tests/verify_live.py --proxy http://127.0.0.1:7890   # 联网端到端
 python -m pip install playwright && python -m playwright install chromium
 python tests/test_dashboard_e2e.py         # 控制台 UI（总览/配置/订阅/账号/错误路径，103 项 Playwright）
 python -m pip install astrbot==4.30.5
-python tests/test_real_host.py             # 真实注册表 / 44 个指令 / 9 个 FunctionTool
+python tests/test_real_host.py             # 真实注册表 / 45 个指令 / 9 个工具 / 真实 KV 存储
 ```
 
-当前全部用例：**离线 1014 项 + 联网 35 项，共 1049 项全部通过**；另有 Dashboard 浏览器 E2E **103 项**、真实 AstrBot 4.30.5 宿主测试 **56 项**（CI `host-compat` job）。
+当前全部用例：**离线 1054 项 + 联网 35 项，共 1089 项全部通过**；另有 Dashboard 浏览器 E2E **103 项**、真实 AstrBot 4.30.5 宿主测试 **61 项**（CI `host-compat` job）。
 
 卡片视觉预览（需要 `playwright` 与 chromium）：
 
@@ -585,6 +600,7 @@ astrbot_plugin_acgn_query/
 │   ├── digest.py           # 逐会话订阅存储 / 到期判断 / 仅日漫筛选与文本降级
 │   ├── quiz.py             # 猜番出题 & 作答解析
 │   ├── providers.py        # Provider 注册表 / 能力矩阵 / Dashboard 数据源
+│   ├── storage.py          # 存储兼容层：context.storage ↔ AstrBot 4.30.5 Star KV（含 key 索引）
 │   └── console.py          # WebUI 控制台后端：schema 动态表单 / 配置校验保存回滚 / 用户登录信息管理 / 逐会话订阅管理
 ├── tools/
 │   └── acgn.py             # 9 个 FunctionTool（信息框注入、人物/角色作品、handler 依赖绑定）
@@ -597,9 +613,10 @@ astrbot_plugin_acgn_query/
     ├── test_plugin_smoke.py    # 插件实例化/注册/中文指令/图卡降级/热更新测试
     ├── test_v14_features.py    # v1.4 功能：AniList/trace/书架同步/逐会话订阅/仅日漫筛选/今日新番/猜番/模板
     ├── test_webui_console.py   # WebUI：配置覆盖/校验回滚/账号管理/逐会话订阅/路由/前端静态
+    ├── test_storage_compat.py  # AstrBot 4.30.5 KV 适配器/索引/重载/无存储错误/error_response 关键字
     ├── test_market_compliance.py # 上架规范自检
     ├── test_dashboard_e2e.py   # 控制台 Playwright 浏览器 E2E（总览/配置/订阅/账号/错误路径）
-    ├── test_real_host.py       # 真实 AstrBot 注册表 + FunctionTool 冒烟
+    ├── test_real_host.py       # 真实 AstrBot 注册表 + FunctionTool + 真实 KV 冒烟
     ├── verify_live.py          # 两数据源端到端联网验证（支持 --proxy）
     └── render_preview.py       # 卡片视觉预览（真实数据 + Playwright 截图）
 ```

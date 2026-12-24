@@ -226,7 +226,7 @@ class WebUIMixin:
             payload = await self._web_json_payload()
             ok, errors = await console.apply_config_updates(self, payload)
             if not ok:
-                return _error_response("；".join(errors) or "保存配置失败", 400)
+                return _error_response("；".join(errors) or "保存配置失败", status_code=400)
             return _json_response(
                 {
                     "ok": True,
@@ -244,7 +244,7 @@ class WebUIMixin:
             data = await console.list_accounts(self)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"{LOG_PREFIX} 读取用户登录信息失败：{type(exc).__name__}: {exc}")
-            return _error_response("读取用户登录信息失败", 500)
+            return _error_response("读取用户登录信息失败", status_code=500)
         return _json_response(data)
 
     async def web_api_account_action(self, **_kwargs: Any) -> Any:
@@ -265,9 +265,9 @@ class WebUIMixin:
             elif action == "sync":
                 result = await console.sync_account(self, user_key)
             else:
-                return _error_response("不支持的操作", 400)
+                return _error_response("不支持的操作", status_code=400)
         except ValueError as exc:
-            return _error_response(str(exc) or "请求参数错误", 400)
+            return _error_response(str(exc) or "请求参数错误", status_code=400)
         except Exception as exc:  # noqa: BLE001
             # 注意：绝不记录请求体（可能包含个人令牌）；bind 失败时日志也不带异常详情。
             detail = (
@@ -278,7 +278,7 @@ class WebUIMixin:
             logger.warning(f"{LOG_PREFIX} 用户登录信息操作失败（{action}）：{detail}")
             return _error_response(
                 f"操作失败：{str(exc)[:240] or type(exc).__name__}",
-                502 if action == "bind" else 400,
+                status_code=502 if action == "bind" else 400,
             )
         return _json_response({"ok": True, **result})
 
@@ -290,7 +290,7 @@ class WebUIMixin:
             data = await console.list_subscriptions(self)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"{LOG_PREFIX} 读取订阅列表失败：{type(exc).__name__}: {exc}")
-            return _error_response("读取订阅列表失败", 500)
+            return _error_response("读取订阅列表失败", status_code=500)
         return _json_response(data)
 
     async def web_api_subscription_action(self, **_kwargs: Any) -> Any:
@@ -305,12 +305,14 @@ class WebUIMixin:
             elif action == "delete":
                 result = await console.delete_subscription(self, payload.get("scope"))
             else:
-                return _error_response("不支持的操作", 400)
+                return _error_response("不支持的操作", status_code=400)
         except ValueError as exc:
-            return _error_response(str(exc) or "请求参数错误", 400)
+            return _error_response(str(exc) or "请求参数错误", status_code=400)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 f"{LOG_PREFIX} 订阅操作失败（{action}）：{type(exc).__name__}: {str(exc)[:160]}"
             )
-            return _error_response(f"操作失败：{str(exc)[:240] or type(exc).__name__}", 500)
+            return _error_response(
+                f"操作失败：{str(exc)[:240] or type(exc).__name__}", status_code=500
+            )
         return _json_response({"ok": True, **result})
