@@ -2,7 +2,7 @@ name: astrbot_plugin_acgn_query
 display_name: 我是冻鳗糕手
 short_desc: "ACGN 综合助手：查番剧、角色与声优，管 Bangumi 书架、每日新番，支持以图搜番与猜番。"
 desc: "ACGN 综合助手：用自然语言或 /冻鳗 指令查萌娘百科、Bangumi、AniList 的番剧、角色与声优；管理个人书架、订阅每日新番，支持以图搜番、猜番和多站评分对比。"
-version: "1.4.14"
+version: "1.4.15"
 author: ChaosCyan
 repo: https://github.com/ChaosCyan/astrbot_plugin_acgn_query
 social_link: https://github.com/ChaosCyan

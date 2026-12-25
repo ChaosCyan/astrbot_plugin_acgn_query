@@ -368,6 +368,51 @@ def test_dev_principles() -> None:
     check("requirements.txt 仅列出必要依赖", "requests" not in req, req)
 
 
+def test_changelog_style() -> None:
+    print("\n[4c] CHANGELOG 书写规范（仅功能/修复、精简）")
+    path = PLUGIN_ROOT / "CHANGELOG.md"
+    check("存在 CHANGELOG.md", path.is_file())
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    check("CHANGELOG 整体精简（<= 10000 字符）", 1000 <= len(text) <= 10000, f"{len(text)} 字符")
+    banned = [
+        "用户反馈",
+        "按作者要求",
+        "按反馈",
+        "对照",
+        "参考",
+        "核对",
+        "审计",
+        "考察",
+        "本次",
+        "验证",
+        "测试",
+        "离线",
+        "E2E",
+        "ruff",
+        "严格合规",
+        "CI",
+    ]
+    hits = [word for word in banned if word in text]
+    check("CHANGELOG 不含过程/调研/验证类元信息", not hits, str(hits))
+    check(
+        "CHANGELOG 无验证/测试/文档/调研小节",
+        not re.search(r"(?m)^###\s*(验证|测试|文档|对比|参考|审计|调研)", text),
+    )
+    parts = re.split(r"(?m)^(?=## \[)", text)[1:]
+    check(
+        "CHANGELOG 最新条目精简（<= 800 字符）",
+        bool(parts) and len(parts[0]) <= 800,
+        str(len(parts[0]) if parts else 0),
+    )
+    check(
+        "CHANGELOG 各版本条目长度合理（<= 1200 字符）",
+        bool(parts) and all(len(part) <= 1200 for part in parts),
+        str(max((len(part) for part in parts), default=0)),
+    )
+
+
 def test_zip() -> None:
     print("\n[5] 发布压缩包")
     zips = sorted(PLUGIN_ROOT.parent.glob(f"{PLUGIN_NAME}*.zip"))
@@ -423,6 +468,7 @@ def main() -> int:
     test_metadata(strict=args.strict)
     test_conf_schema()
     test_i18n()
+    test_changelog_style()
     test_dev_principles()
     test_zip()
 
