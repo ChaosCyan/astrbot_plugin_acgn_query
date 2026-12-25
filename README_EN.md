@@ -1,11 +1,13 @@
 <div align="center">
 
+<img src="logo.png" width="128" height="128" alt="ACGN Master Logo">
+
 # ACGN Master
 
 **An ACGN companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.12-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.13-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -47,9 +49,9 @@ Also: 9 LLM function tools, 7 image-card templates, proxy support and automatic 
 
 Requires **AstrBot ≥4.16** (the WebUI console and plugin Web APIs need **4.30+**). Platforms: aiocqhttp, qq_official, telegram, discord, lark, wecom, slack, kook, satori, misskey, webchat.
 
-1. **Plugin market (recommended)**: AstrBot Dashboard → Plugins → Plugin Market → search **我是冻鳗糕手** or `acgn` → install and reload.
-2. **Zip**: download `astrbot_plugin_acgn_query.zip` from Releases → Plugins → Install plugin → Upload zip.
-3. **Manual**: `git clone https://github.com/ChaosCyan/astrbot_plugin_acgn_query.git` into `data/plugins/`, then restart or reload the plugin.
+1. **Zip (recommended)**: download `astrbot_plugin_acgn_query.zip` from [Releases](https://github.com/ChaosCyan/astrbot_plugin_acgn_query/releases) → Plugins → Install plugin → Upload zip, then restart or reload.
+2. **Git clone**: `git clone https://github.com/ChaosCyan/astrbot_plugin_acgn_query.git` into `data/plugins/`, then restart or reload the plugin.
+3. **Plugin market**: **not listed yet** in AstrBot's official market (search returns nothing); once accepted, search **我是冻鳗糕手** to install. Maintainer steps: [PUBLISH.md](PUBLISH.md).
 
 Dependencies: `aiohttp` and `Pillow` ship with AstrBot (missing Pillow falls back to original image embedding); SOCKS proxies also need `pip install aiohttp-socks`.
 **Image cards require the AstrBot T2I `remote` strategy**; `local`/Pillow or a render failure falls back to text automatically (`render_mode` controls this).
@@ -166,7 +168,7 @@ Full FAQ (accounts, collections, subscriptions, WebUI, cards, gateway, upgrade/m
 ## Development, tests & contributing
 
 - CI: `ruff` + Python 3.10/3.12 offline tests + market compliance + Dashboard E2E + real AstrBot 4.30.5 host.
-- v1.4.12 snapshot: **1290** offline checks; **168** Dashboard E2E checks; **71** real AstrBot 4.30.5 host checks; `ruff` clean.
+- v1.4.13 snapshot: **1296** offline checks (including **84** market-compliance checks); **168** Dashboard E2E checks; **71** real AstrBot 4.30.5 host checks; `ruff` clean.
 - Dev setup, test commands, architecture and the full directory tree: **[CONTRIBUTING.md](CONTRIBUTING.md)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Credits & data sources

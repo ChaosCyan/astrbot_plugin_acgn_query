@@ -93,12 +93,13 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 - **多 yield 与 stop_event（v1.4.10）**：AstrBot 的 `PipelineScheduler._process_stages` 在 handler `yield` 后检查 `event.is_stopped()`，一旦为真就 break/return 并关闭生成器。因此**不要在会多次 yield 或 yield 后还有写入/后置处理的命令开头调用 `event.stop_event()`**；让处理函数自然 yield 完，发送结果会置 `_has_send_oper`，ProcessStage 不会回落 LLM。只有单结果命令保留提前 stop。`VEvent` 现记录 `stopped` 并带 `is_stopped()`；v14 的 `_collect_pipeline` 模拟该调度器语义，请用它覆盖多 yield/后置处理（不要只用 `_collect`）。
 - **Bangumi 角色/人物名称搜索（v1.4.11；v1.4.12 起仅用于 `/作品` 名称查询与实体候选，`/人物`、`/角色 <人名>` 已改走萌百）**：`BangumiClient.search_characters/search_persons` 调实验性 `POST /v0/search/{characters,persons}`；`normalize_entity_name/entity_name_score` 归一化日文旧字体与简繁并打分（3 精确/2 包含/0 无关）。`_resolve_entity_name` 实现主类型→跨类型回退与多候选；SelectionStore 新增可持久化的 `KIND_BANGUMI_CHARACTER/PERSON`，`/选择` 会渲染对应档案；`/作品` 无参数时使用当前角色/人物选择。`_resolve_subject_arg` 返回 `(id, hint, pending_results)`，多候选必须由调用方 yield——v1.4.11 修复了它在内部 `async for _ in _send_search_result(...): pass` 丢弃候选导致 `/条目`、`/剧集`、`/角色`、`/相关` 多候选完全无回复的 bug。改实体搜索/候选逻辑同步 v14 `test_entity_name_search`。
 - **人名查询走萌百（v1.4.12）**：`/人物`、`/人物 角色` 的名称路径只调 `MoegirlClient.search`，经 `_send_moegirl_entity_results`（精确标题→直接 `_send_moegirl_page`；否则萌百候选→`/选择`），**不得**回退 `search_persons/search_characters`；萌百关闭/无结果时明确提示。`/角色 <人名>` 只先做精确作品名识别（Bangumi subject search，异常/关闭可忽略），随后同样走萌百；萌百无结果才回退模糊作品候选。`/作品` 名称查询、实体候选与 `/选择` 的 `KIND_BANGUMI_CHARACTER/PERSON` 档案流程继续服务 `/作品` 与数字 ID，不要误删。`test_entity_name_search` 覆盖萌百主路径、候选 `/选择`、Bangumi 故障/关闭、数字 ID 与 `/作品`。
+- **插件展示与元数据（v1.4.13）**：`metadata.yaml` 的 `short_desc` ≤50 字、`desc` 30–120 字、单段纯文本、不含版本历史/反引号；更新日志只写 `CHANGELOG.md`；`i18n/metadata` 同步简洁英文版。`tags` ≤8 且无重复；README 安装说明必须与官方市场上架状态一致（未上架前不可写“市场可直接搜索安装”）；`PUBLISH.md` 维护当前上架状态与自检清单。对照基准：2026-12-25 AstrBot Cloud 市场 Top150 下载/120 星标插件，`desc` 中位约 56 字、标签中位 0–2。`test_market_compliance` 会拦截长简介/版本历史泄漏/标签过多。
 - **文档**：`README.md`/`README_EN.md` 只留概览与核心入口；完整 50 指令、配置、WebUI、FAQ 分别在 `docs/COMMANDS.md`、`CONFIGURATION.md`、`WEBUI.md`、`FAQ.md`，更新功能时同步这些文件与 README 链接。
 - **新增配置项**：只要写进 `config.schema.json`（并同步 `_conf_schema.json` / i18n），WebUI 配置页就会自动生成对应控件；带 `slider` 的 int 自动 clamp，带 `options` 的 string 自动下拉。新增 Web API 时记得在 `WebUIMixin._register_web_views` 注册并补 `test_webui_console.py` / `test_dashboard_e2e.py`。
 
 ## 提交与发布
 
 1. 修改后运行上面全部离线测试、ruff 与 `test_market_compliance.py`。
-2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`PUBLISH.md`、i18n、`README*.md` 的版本徽标与测试计数（当前 v1.4.12：离线 1290 / E2E 168 / 真实宿主 71）。
+2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`PUBLISH.md`、i18n、`README*.md` 的版本徽标与测试计数（当前 v1.4.13：离线 1296 / 合规 84 / E2E 168 / 真实宿主 71）。
 3. 提交 PR 前请确认 CI（Ruff / Python 3.10+3.12 离线测试含 v1.4 / 合规 / Dashboard E2E / Real AstrBot host）全绿。
 4. 版本号遵循 SemVer：修复 → patch，新功能 → minor，破坏性变更 → major。

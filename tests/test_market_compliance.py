@@ -205,13 +205,28 @@ def test_metadata(strict: bool) -> None:
 
     tags = meta.get("tags") or []
     check("tags 为字符串列表", isinstance(tags, list) and all(isinstance(t, str) for t in tags))
-    check("tags 数量合理（<= 10）", len(tags) <= 10, str(len(tags)))
+    check("tags 数量精简（<= 8）", len(tags) <= 8, str(len(tags)))
+    check(
+        "tags 无空项/首尾空白/重复",
+        all(t.strip() == t and t for t in tags) and len(tags) == len(set(tags)),
+        str(tags),
+    )
 
     short = str(meta.get("short_desc") or "")
-    check("short_desc 存在且简洁（<= 60 字）", 0 < len(short) <= 60, f"{len(short)} 字")
+    check("short_desc 一句话（<= 50 字）", 0 < len(short) <= 50, f"{len(short)} 字")
 
     desc = str(meta.get("desc") or "")
-    check("desc 足够详细（>= 30 字）", len(desc.strip()) >= 30, f"{len(desc)} 字")
+    check("desc 简洁（30–120 字）", 30 <= len(desc.strip()) <= 120, f"{len(desc)} 字")
+    check(
+        "desc 不含版本历史/更新日志",
+        not re.search(r"v\d+\.\d+", desc) and "CHANGELOG" not in desc.upper(),
+        desc[:80],
+    )
+    check(
+        "desc 为单段纯文本（无 Markdown 反引号）",
+        "`" not in desc and "\n" not in desc.strip(),
+        desc[:80],
+    )
 
     text = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
     hits = [p for p in PLACEHOLDERS if p in text]
@@ -297,6 +312,21 @@ def test_i18n() -> None:
     meta = data.get("metadata") or {}
     for key in ("display_name", "short_desc", "desc"):
         check(f"en-US metadata.{key} 非空", bool(str(meta.get(key) or "").strip()))
+    en_short = str(meta.get("short_desc") or "")
+    en_desc = str(meta.get("desc") or "")
+    check(
+        "en-US metadata.short_desc 简洁（<= 100 字符）",
+        0 < len(en_short) <= 100,
+        f"{len(en_short)} 字符",
+    )
+    check(
+        "en-US metadata.desc 简洁（<= 300 字符）", 30 <= len(en_desc) <= 300, f"{len(en_desc)} 字符"
+    )
+    check(
+        "en-US metadata 不同步版本历史",
+        not re.search(r"v\d+\.\d+", en_desc) and "v1.4" not in en_short,
+        en_desc[:80],
+    )
     cfg = data.get("config") or {}
     schema = json.loads((PLUGIN_ROOT / "config.schema.json").read_text(encoding="utf-8"))
     missing: list[str] = []
