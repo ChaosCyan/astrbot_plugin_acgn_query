@@ -7,7 +7,7 @@
 **AstrBot 的 ACGN 综合助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.13-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.14-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -49,9 +49,9 @@
 
 需要 **AstrBot ≥4.16**（WebUI 控制台与插件 Web API 需 **4.30+**）。支持 aiocqhttp、qq_official、telegram、discord、lark、wecom、slack、kook、satori、misskey、webchat。
 
-1. **压缩包（推荐）**：从 [Releases](https://github.com/ChaosCyan/astrbot_plugin_acgn_query/releases) 下载 `astrbot_plugin_acgn_query.zip` → 插件 → 安装插件 → 上传压缩包，重启或重载。
-2. **Git 克隆**：`git clone https://github.com/ChaosCyan/astrbot_plugin_acgn_query.git` 到 `data/plugins/`，重启或重载插件。
-3. **插件市场**：**当前尚未上架** AstrBot 官方插件市场（市场搜索暂时找不到）；上架后可搜索「我是冻鳗糕手」安装。维护者上架步骤见 [PUBLISH.md](PUBLISH.md)。
+1. **插件市场（推荐）**：AstrBot 面板 → 插件 → 插件市场，搜索「我是冻鳗糕手」或 `acgn`，安装后重载。
+2. **压缩包**：下载 Release 的 `astrbot_plugin_acgn_query.zip` → 插件 → 安装插件 → 上传压缩包。
+3. **手动**：`git clone https://github.com/ChaosCyan/astrbot_plugin_acgn_query.git` 到 `data/plugins/`，重启或重载插件。
 
 依赖：`aiohttp`、`Pillow` 由 AstrBot 自带（Pillow 缺失时原图内嵌）；仅 SOCKS 代理需 `pip install aiohttp-socks`。
 **图片卡片需要 AstrBot T2I 使用 remote 策略**；`local`/Pillow 或渲染失败会自动降级为文本（可用 `render_mode` 控制）。
@@ -169,7 +169,7 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 ## 开发、测试与贡献
 
 - CI：`ruff` + Python 3.10/3.12 离线测试 + 合规自检 + Dashboard E2E + 真实 AstrBot 4.30.5 宿主。
-- v1.4.13 快照：离线 **1296** 项（含市场合规 **84** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **71** 项；`ruff` 检查通过。
+- v1.4.14 快照：离线 **1296** 项（含市场合规 **84** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **71** 项；`ruff` 检查通过。
 - 开发环境、测试命令、架构与完整目录树 → **[CONTRIBUTING.md](CONTRIBUTING.md)**；历史设计审计 → [docs/OPTIMIZATION_AUDIT.md](docs/OPTIMIZATION_AUDIT.md)；版本记录 → [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与数据来源
