@@ -2,7 +2,7 @@
 
 覆盖第三轮改动：
   1. 只保留关键信息（截断/条数上限）；
-  2. 4 套模板均可被 Jinja2 渲染（含 dict.items 命名坑回归）；
+  2. 全部图片卡片模板均可被 Jinja2 渲染（含 dict.items 命名坑回归）；
   3. 图片压缩编码与渲染器降级行为。
 """
 
@@ -27,6 +27,7 @@ PACKAGE = base.PACKAGE
 cards = importlib.import_module(f"{PACKAGE}.core.cards")
 render_mod = importlib.import_module(f"{PACKAGE}.core.render")
 http_mod = importlib.import_module(f"{PACKAGE}.core.http")
+guide_mod = importlib.import_module(f"{PACKAGE}.core.guide")
 
 import jinja2  # noqa: E402
 
@@ -188,6 +189,67 @@ def test_templates() -> None:
             title="《X》",
             rows=[{"left": "主角", "main": "冈部", "right": "CV 宫野真守"}],
         ),
+        "guide": cards.guide_card(
+            guide_mod.build_guide_payload("zh-CN", "9.9.9"),
+            logo="data:image/png;base64,LOGO",
+        ),
+        "compare": cards.compare_card(
+            title="命运石之门",
+            original="STEINS;GATE",
+            subtitle="动画 · TV · 2011 · 25 集",
+            covers={
+                "bgm": "data:image/jpeg;base64,BGM",
+                "anilist": "data:image/jpeg;base64,AL",
+            },
+            sides=[
+                {
+                    "key": "bgm",
+                    "name": "Bangumi",
+                    "matched": True,
+                    "score": "8.8",
+                    "unit": "/10",
+                    "score_note": "1,000 人评分",
+                    "bar": 88,
+                    "stats": [
+                        {"label": "排名", "value": "#8"},
+                        {"label": "评分人数", "value": "1,000 人"},
+                    ],
+                },
+                {
+                    "key": "anilist",
+                    "name": "AniList",
+                    "matched": True,
+                    "score": "89",
+                    "unit": "/100",
+                    "score_note": "均分 87",
+                    "bar": 89,
+                    "stats": [
+                        {"label": "均分", "value": "87"},
+                        {"label": "热度", "value": "12,345"},
+                    ],
+                },
+            ],
+            rows=[
+                {"label": "排名", "left": "排名 #8", "right": "不提供排名"},
+                {"label": "制作", "left": "—", "right": "White Fox"},
+            ],
+            tags={"bgm": ["科幻", "剧情"], "anilist": ["Sci-Fi", "Time Travel"]},
+            synopsis="测试简介：在秋叶原发生的偶然相遇。",
+            links=[
+                {
+                    "label": "Bangumi",
+                    "text": "bgm.tv/subject/10380",
+                    "url": "https://bgm.tv/subject/10380",
+                },
+                {
+                    "label": "AniList",
+                    "text": "anilist.co/anime/9253",
+                    "url": "https://anilist.co/anime/9253",
+                },
+            ],
+            delta="两站评分接近",
+            note="Bangumi 10 分制按 ×10 折算为百分制。",
+        ),
     }
     for kind, card in cases.items():
         filename = render_mod.TEMPLATE_FILES[kind]
@@ -215,6 +277,83 @@ def test_templates() -> None:
     check("moegirl 含章节", "章节0" in html_moe)
     html_opt = env.get_template(render_mod.TEMPLATE_FILES["options"]).render(card=cases["options"])
     check("options 渲染出条目（dict.items 坑回归）", "命运石之门" in html_opt)
+    html_guide = env.get_template(render_mod.TEMPLATE_FILES["guide"]).render(card=cases["guide"])
+    check(
+        "guide 渲染标题/步骤/分组/技巧/Logo",
+        all(
+            needle in html_guide
+            for needle in (
+                "我是冻鳗糕手",
+                "ACGN 综合使用指南",
+                "GUIDE",
+                "搜索与选择",
+                "发现与互动",
+                "小技巧",
+                "data:image/png;base64,LOGO",
+            )
+        ),
+    )
+    check(
+        "guide 不因 dict.items 冲突崩溃且含全部命令",
+        "/冻鳗 对比" in html_guide and "/冻鳗 订阅" in html_guide,
+    )
+    html_compare = env.get_template(render_mod.TEMPLATE_FILES["compare"]).render(
+        card=cases["compare"]
+    )
+    check(
+        "compare 渲染双封面/双评分/对照/标签/简介",
+        all(
+            needle in html_compare
+            for needle in (
+                "多站评分对比",
+                "命运石之门",
+                "STEINS;GATE",
+                "data:image/jpeg;base64,BGM",
+                "data:image/jpeg;base64,AL",
+                "8.8",
+                "89",
+                "排名 #8",
+                "White Fox",
+                "Time Travel",
+                "两站评分接近",
+                "测试简介：在秋叶原发生的偶然相遇。",
+            )
+        ),
+    )
+    empty_compare_card = cards.compare_card(
+        title="仅有 Bangumi",
+        sides=[
+            {
+                "key": "bgm",
+                "name": "Bangumi",
+                "score": "8.0",
+                "unit": "/10",
+                "score_note": "100 人评分",
+                "bar": 80,
+                "stats": [{"label": "排名", "value": "#10"}],
+            },
+            {
+                "key": "anilist",
+                "name": "AniList",
+                "matched": False,
+                "score": "—",
+                "score_note": "未在 AniList 匹配到同名条目",
+                "bar": 0,
+                "stats": [{"label": "匹配", "value": "未找到"}],
+            },
+        ],
+        rows=[{"label": "排名", "left": "排名 #10", "right": "未匹配"}],
+        note="未在 AniList 找到同名条目。",
+    )
+    empty_compare_html = env.get_template(render_mod.TEMPLATE_FILES["compare"]).render(
+        card=empty_compare_card
+    )
+    check(
+        "compare 空 AniList 仍可渲染",
+        "未在 AniList 匹配到同名条目" in empty_compare_html
+        and "未匹配" in empty_compare_html
+        and "排名 #10" in empty_compare_html,
+    )
 
     # 空数据也不应炸
     empty = cards.subject_card({"subject": {}, "episodes": [], "characters": [], "persons": []})

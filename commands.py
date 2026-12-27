@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from pathlib import Path
 from typing import Any
 
 from astrbot.api import logger
@@ -22,6 +24,7 @@ from .constants import (
 from .core import bangumi as bgm_fmt
 from .core import cards as card_data
 from .core import moegirl as moe_fmt
+from .core.guide import build_guide_payload
 from .core.http import HttpError
 from .core.logging_utils import log_failure as _log_failure
 from .core.selection import (
@@ -36,6 +39,25 @@ from .core.selection import (
 from .core.shelf import user_key_from_event
 from .core.utils import clamp, parse_ascii_int, pick, to_text
 from .texts import HELP_TEXT, HELP_TEXT_EN
+
+_GUIDE_LOGO_PATH = Path(__file__).resolve().parent / "logo.png"
+_GUIDE_LOGO_CACHE: str = ""
+
+
+def _guide_logo_uri() -> str:
+    """本地 logo.png -> data URI（仅用于指南图卡；读取失败时省略）。"""
+    global _GUIDE_LOGO_CACHE
+    if _GUIDE_LOGO_CACHE:
+        return _GUIDE_LOGO_CACHE
+    try:
+        data = _GUIDE_LOGO_PATH.read_bytes()
+    except OSError:
+        return ""
+    if not data or len(data) > 600_000:
+        return ""
+    _GUIDE_LOGO_CACHE = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+    return _GUIDE_LOGO_CACHE
+
 
 ENTITY_KIND_LABELS = {"character": "角色", "person": "人物"}
 _ENTITY_GENDER_LABELS = {
@@ -794,10 +816,16 @@ class CommandsMixin:
         return "\n".join(lines)
 
     async def _impl_cmd_help(self, event: AstrMessageEvent):
-        """查看插件使用指南"""
+        """查看插件使用指南（图片卡片优先，失败回退文本）。"""
         event.stop_event()
-        text = HELP_TEXT_EN if await self._locale(event) == "en-US" else HELP_TEXT
-        async for result in self._send(event, text):
+        en = await self._locale(event) == "en-US"
+        text = HELP_TEXT_EN if en else HELP_TEXT
+        logo = _guide_logo_uri() if self._render_mode_for(event) != "纯文本" else ""
+        card = card_data.guide_card(
+            build_guide_payload("en-US" if en else "zh-CN", PLUGIN_VERSION),
+            logo=logo,
+        )
+        async for result in self._send_card(event, "guide", card, text):
             yield result
 
     async def _impl_cmd_status(self, event: AstrMessageEvent):
@@ -922,9 +950,7 @@ class CommandsMixin:
                 f"序号超出范围：可选 1 ~ {len(state.items)}。可用 /冻鳗 列表 重新查看清单。"
             )
             return
-        pending_action = self._take_pending_collection_action(
-            scope, item, user_key_from_event(event)
-        )
+        pending_action = self._take_pending_action(scope, item, user_key_from_event(event))
         await self._persist_selection(scope)
 
         if item.kind in (KIND_BANGUMI_CHARACTER, KIND_BANGUMI_PERSON) and item.id:
@@ -951,27 +977,39 @@ class CommandsMixin:
             async for result in self._send_subject_detail(event, int(item.id), hint=detail_hint):
                 yield result
             if pending_action is not None:
-                async for result in self._continue_pending_collection_action(event, pending_action):
-                    yield result
+                pending_kind = to_text(pending_action.get("kind")).strip()
+                if pending_kind == "compare":
+                    async for result in self._continue_pending_compare_action(
+                        event, pending_action
+                    ):
+                        yield result
+                elif pending_kind == "recommend":
+                    async for result in self._continue_pending_recommend_action(
+                        event, pending_action
+                    ):
+                        yield result
+                else:
+                    async for result in self._continue_pending_collection_action(
+                        event, pending_action
+                    ):
+                        yield result
             return
         yield event.plain_result(f"该条目没有可用 ID，无法查询详情：{item.title}")
 
-    def _take_pending_collection_action(
-        self, scope: str, item: Any, user_key: str
-    ) -> dict[str, Any] | None:
-        """取出并消费候选对应的待续收藏操作（仅选中项属于该列表且操作人一致）。"""
+    def _take_pending_action(self, scope: str, item: Any, user_key: str) -> dict[str, Any] | None:
+        """取出并消费候选对应的待续操作（收藏 / 对比 / 推荐；须同一候选与操作人）。"""
         pending = self.selection.get_pending(scope)
         self.selection.clear_pending(scope)
         if not isinstance(pending, dict) or item is None or not getattr(item, "id", None):
             return None
-        if pending.get("kind") != "collection":
+        if pending.get("kind") not in ("collection", "compare", "recommend"):
             return None
         candidate_ids = {str(value) for value in (pending.get("candidate_ids") or [])}
         if str(item.id) not in candidate_ids:
             return None
         owner = to_text(pending.get("owner")).strip()
         if owner and owner != user_key:
-            # 群聊候选共享：别人的「想看/评分」意图不能自动写到当前选择者的账号
+            # 群聊候选共享：别人的待续操作（写收藏、对比、推荐）不替当前选择者执行
             return None
         return pending
 

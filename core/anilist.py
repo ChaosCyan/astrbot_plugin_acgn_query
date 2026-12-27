@@ -33,7 +33,15 @@ _MEDIA_FIELDS = """
   genres
   isAdult
   siteUrl
-  coverImage { medium }
+  popularity
+  favourites
+  description(asHtml: false)
+  duration
+  source
+  startDate { year month day }
+  endDate { year month day }
+  tags { name rank isMediaSpoiler }
+  coverImage { extraLarge large medium color }
   studios(isMain: true) { nodes { name } }
   nextAiringEpisode { episode airingAt }
 """
@@ -143,6 +151,28 @@ def _normalize_media(raw: Any) -> dict[str, Any] | None:
         }
     else:
         next_airing = None
+
+    def _date_text(value: Any) -> str:
+        if not isinstance(value, dict):
+            return ""
+        year, month, day = value.get("year"), value.get("month"), value.get("day")
+        if not year:
+            return ""
+        if month and day:
+            return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+        if month:
+            return f"{int(year):04d}-{int(month):02d}"
+        return str(year)
+
+    raw_tags = []
+    for tag in raw.get("tags") or []:
+        if not isinstance(tag, dict) or not tag.get("name") or tag.get("isMediaSpoiler"):
+            continue
+        raw_tags.append((int(tag.get("rank") or 0), to_text(tag["name"])))
+    raw_tags.sort(key=lambda item: -item[0])
+    start_text = _date_text(raw.get("startDate"))
+    cover_image = raw.get("coverImage") if isinstance(raw.get("coverImage"), dict) else {}
+    start_raw = raw.get("startDate") if isinstance(raw.get("startDate"), dict) else {}
     return {
         "id": raw.get("id"),
         "type": to_text(raw.get("type")) or "ANIME",
@@ -161,7 +191,20 @@ def _normalize_media(raw: Any) -> dict[str, Any] | None:
         "genres": [to_text(item) for item in (raw.get("genres") or []) if item],
         "is_adult": bool(raw.get("isAdult")),
         "site_url": to_text(raw.get("siteUrl")) or f"https://anilist.co/anime/{raw.get('id')}",
-        "cover": to_text((raw.get("coverImage") or {}).get("medium")),
+        "cover": to_text(cover_image.get("medium")),
+        "cover_large": to_text(cover_image.get("extraLarge"))
+        or to_text(cover_image.get("large"))
+        or to_text(cover_image.get("medium")),
+        "cover_color": to_text(cover_image.get("color")),
+        "popularity": raw.get("popularity"),
+        "favourites": raw.get("favourites"),
+        "description": to_text(raw.get("description")),
+        "tags": [name for _rank, name in raw_tags[:12]],
+        "start_date": start_text,
+        "start_year": start_raw.get("year"),
+        "end_date": _date_text(raw.get("endDate")),
+        "duration": raw.get("duration"),
+        "source": to_text(raw.get("source")),
         "studios": studios,
         "next_airing": next_airing,
     }

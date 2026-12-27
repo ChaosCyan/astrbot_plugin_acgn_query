@@ -180,19 +180,27 @@ class FeatureCommandsMixin:
                     action_label = (
                         to_text(pending_action.get("label")).strip() if pending_action else ""
                     )
+                    action_kind = (
+                        to_text(pending_action.get("kind")).strip() or "collection"
+                        if pending_action
+                        else ""
+                    )
                     candidate_hint = ""
                     if pending_action:
                         if action_label:
-                            shortcut = {
-                                "rate": "或直接 /冻鳗 评分 <序号> <0-10>",
-                                "progress": "或直接 /冻鳗 进度 <序号> <集数>",
-                            }.get(
-                                to_text(pending_action.get("action")),
-                                f"或直接 /冻鳗 {action_label} <序号>",
-                            )
-                            candidate_hint = (
-                                f"回复 /冻鳗 选择 <序号> 后自动继续「{action_label}」；{shortcut}"
-                            )
+                            if action_kind == "collection":
+                                shortcut = {
+                                    "rate": "或直接 /冻鳗 评分 <序号> <0-10>",
+                                    "progress": "或直接 /冻鳗 进度 <序号> <集数>",
+                                }.get(
+                                    to_text(pending_action.get("action")),
+                                    f"或直接 /冻鳗 {action_label} <序号>",
+                                )
+                                candidate_hint = f"回复 /冻鳗 选择 <序号> 后自动继续「{action_label}」；{shortcut}"
+                            else:
+                                candidate_hint = (
+                                    f"回复 /冻鳗 选择 <序号> 后自动继续「{action_label}」"
+                                )
                         else:
                             candidate_hint = "回复 /冻鳗 选择 <序号> 后自动继续本次操作"
                     pending = [
@@ -208,13 +216,20 @@ class FeatureCommandsMixin:
                     ]
                     if pending_action:
                         action = dict(pending_action)
-                        action["kind"] = "collection"
+                        action["kind"] = action_kind or "collection"
                         action["candidate_ids"] = [str(item.id) for item in items]
                         action["owner"] = user_key_from_event(event)
                         action["created_at"] = int(time.time())
                         self.selection.set_pending(scope, action)
                         await self._persist_selection(scope)
                         action_text = f"「{action_label}」" if action_label else "本次"
+                        if action_kind != "collection":
+                            return (
+                                None,
+                                pending,
+                                f"已列出候选：请发送 /冻鳗 选择 <序号>，选择后会自动继续{action_text}"
+                                "（也可直接使用条目 ID）。",
+                            )
                         return (
                             None,
                             pending,
@@ -394,19 +409,262 @@ class FeatureCommandsMixin:
         rating = to_text(subject.get("rating"))
         return rating.split("/")[0].strip() if rating else "暂无评分"
 
-    async def _impl_cmd_compare(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """多站评分对比：Bangumi × AniList。"""
+    @staticmethod
+    def _first_number(text: Any) -> float | None:
+        match = re.search(r"\d+(?:\.\d+)?", to_text(text))
+        if not match:
+            return None
+        try:
+            return float(match.group())
+        except ValueError:
+            return None
+
+    def _build_compare_payload(
+        self, subject: dict[str, Any], media: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """整理 Bangumi × AniList 对比卡数据 + 文本降级稿。"""
+        title = to_text(subject.get("name_cn")) or to_text(subject.get("name")) or "条目"
+        original = to_text(subject.get("name"))
+        if original == title:
+            original = ""
+
+        bgm_score_text = self._bgm_score_text(subject)
+        bgm_score = self._first_number(bgm_score_text)
+        rating_text = to_text(subject.get("rating"))
+        votes_match = re.search(r"([\d,]+)\s*人", rating_text)
+        bgm_votes = votes_match.group(1) if votes_match else ""
+        bgm_votes_fmt = ""
+        if bgm_votes:
+            try:
+                bgm_votes_fmt = f"{int(bgm_votes.replace(',', '')):,}"
+            except ValueError:
+                bgm_votes_fmt = bgm_votes
+        bgm_rank = to_text(subject.get("rank")) or "暂无排名"
+        bgm_rank_short = re.sub(r"^排名\s*", "", bgm_rank) or "—"
+        bgm_eps = to_text(subject.get("eps_count")) or "未知"
+        bgm_date = to_text(subject.get("date"))
+        bgm_year = bgm_date[:4] or "未知"
+        bgm_type = to_text(subject.get("type")) or "未知"
+        bgm_platform = to_text(subject.get("platform"))
+        bgm_tags = [
+            part.strip()
+            for part in re.split(r"[、,，/]", to_text(subject.get("tags")))
+            if part.strip()
+        ][:8]
+        bgm_summary = to_text(subject.get("summary"))
+        bgm_url = to_text(subject.get("url")) or (
+            f"https://bgm.tv/subject/{subject.get('id')}" if subject.get("id") else ""
+        )
+        bgm_bar = int(round(bgm_score * 10)) if bgm_score is not None else 0
+        bgm_bar = max(0, min(100, bgm_bar))
+
+        bgm_stats = [
+            {"label": "排名", "value": bgm_rank_short},
+            {"label": "评分人数", "value": f"{bgm_votes_fmt} 人" if bgm_votes_fmt else "—"},
+            {"label": "集数", "value": f"{bgm_eps} 集"},
+            {"label": "首播", "value": bgm_date or "—"},
+        ]
+
+        al_score = media.get("score") if media else None
+        al_mean = media.get("mean_score") if media else None
+        al_eps = media.get("episodes") if media else None
+        al_format = to_text(media.get("format")) if media else ""
+        al_year = (media.get("season_year") or media.get("start_year")) if media else None
+        al_start = to_text(media.get("start_date")) if media else ""
+        if not al_start and al_year:
+            al_start = str(al_year)
+        al_studios = "、".join(media.get("studios") or []) if media else ""
+        al_status_raw = to_text(media.get("status")) if media else ""
+        status_cn = {
+            "FINISHED": "已完结",
+            "RELEASING": "连载中",
+            "NOT_YET_RELEASED": "未播出",
+            "CANCELLED": "已取消",
+            "HIATUS": "暂停",
+        }
+        al_status = status_cn.get(al_status_raw, al_status_raw or "—")
+        al_popularity = media.get("popularity") if media else None
+        al_favourites = media.get("favourites") if media else None
+        al_genres = list(media.get("genres") or []) if media else []
+        al_tags: list[str] = []
+        for tag in [*al_genres, *(media.get("tags") or [] if media else [])]:
+            text = to_text(tag).strip()
+            if text and text not in al_tags:
+                al_tags.append(text)
+        al_tags = al_tags[:10]
+        al_score_text = f"{al_score}/100" if al_score is not None else "暂无评分"
+        try:
+            al_bar = max(0, min(100, int(round(float(al_score))))) if al_score is not None else 0
+        except (TypeError, ValueError):
+            al_bar = 0
+
+        def _fmt_int(value: Any) -> str:
+            try:
+                return f"{int(value):,}"
+            except (TypeError, ValueError):
+                return "—"
+
+        al_stats = [
+            {"label": "均分", "value": to_text(al_mean) if al_mean is not None else "—"},
+            {"label": "热度", "value": _fmt_int(al_popularity)},
+            {"label": "收藏", "value": _fmt_int(al_favourites)},
+            {"label": "集数", "value": f"{al_eps} 集" if al_eps else "—"},
+        ]
+
+        bgm_side = {
+            "key": "bgm",
+            "name": "Bangumi",
+            "matched": True,
+            "score": f"{bgm_score:.1f}" if bgm_score is not None else "—",
+            "unit": "/10" if bgm_score is not None else "",
+            "score_note": f"{bgm_votes_fmt} 人评分" if bgm_votes_fmt else "Bangumi 评分",
+            "bar": bgm_bar,
+            "stats": bgm_stats,
+        }
+        if media is not None:
+            al_side = {
+                "key": "anilist",
+                "name": "AniList",
+                "matched": True,
+                "score": _fmt_int(al_score) if al_score is not None else "—",
+                "unit": "/100" if al_score is not None else "",
+                "score_note": f"均分 {al_mean}" if al_mean is not None else "AniList 评分",
+                "bar": al_bar,
+                "stats": al_stats,
+            }
+            studio_short = al_studios or "—"
+            rows = [
+                {"label": "排名", "left": bgm_rank, "right": "不提供排名"},
+                {
+                    "label": "集数",
+                    "left": f"{bgm_eps} 集",
+                    "right": f"{al_eps} 集" if al_eps else "—",
+                },
+                {
+                    "label": "类型 / 格式",
+                    "left": f"{bgm_type}" + (f" · {bgm_platform}" if bgm_platform else ""),
+                    "right": al_format or "—",
+                },
+                {"label": "首播", "left": bgm_date or "—", "right": al_start or "—"},
+                {"label": "状态", "left": "—", "right": al_status},
+                {"label": "制作", "left": "—", "right": studio_short},
+            ]
+            tags = {"bgm": bgm_tags, "anilist": al_tags}
+            synopsis = bgm_summary
+            if not synopsis and media.get("description"):
+                synopsis = bgm_fmt.strip_html_tags(to_text(media.get("description")))
+            if bgm_score is not None and al_score is not None:
+                diff = bgm_bar - al_bar
+                if diff == 0:
+                    delta = "两站评分一致"
+                elif abs(diff) <= 2:
+                    delta = "两站评分接近"
+                else:
+                    delta = f"Bangumi {'高' if diff > 0 else '低'} {abs(diff)} 分（百分制）"
+            else:
+                delta = ""
+            note = "Bangumi 10 分制按 ×10 折算为百分制；评分、排名与热度为两站当前公开数据。"
+            links = [
+                {
+                    "label": "Bangumi",
+                    "text": re.sub(r"^https?://(www\.)?", "", bgm_url),
+                    "url": bgm_url,
+                },
+                {
+                    "label": "AniList",
+                    "text": re.sub(r"^https?://(www\.)?", "", to_text(media.get("site_url"))),
+                    "url": to_text(media.get("site_url")),
+                },
+            ]
+            fallback_lines = [
+                f"🎬 多站评分对比｜《{title}》"
+                + (f"（{original}）" if original and original != title else ""),
+                f"Bangumi：{bgm_score_text} ｜ {bgm_rank} ｜ {bgm_eps} 集 ｜ {bgm_type} ｜ {bgm_year}"
+                + (f" ｜ {bgm_votes} 人评分" if bgm_votes else ""),
+                f"AniList：{al_score_text} ｜ 均分 {al_mean if al_mean is not None else '—'} ｜ {al_format or '—'} ｜ {al_eps or '未知'} 集 ｜ {al_year or '未知'}"
+                + f" ｜ 热度 {_fmt_int(al_popularity)} ｜ 收藏 {_fmt_int(al_favourites)}"
+                + f" ｜ 制作：{studio_short}",
+                f"标签：Bangumi {'、'.join(bgm_tags) or '—'} ／ AniList {'、'.join(al_tags) or '—'}",
+            ]
+            if delta:
+                fallback_lines.append(f"评分对比：{delta}")
+            if synopsis:
+                synopsis_short = to_text(synopsis)
+                synopsis_short = synopsis_short[:120] + ("……" if len(synopsis_short) > 120 else "")
+                fallback_lines.append(f"简介：{synopsis_short}")
+            fallback_lines.extend(
+                [f"Bangumi：{bgm_url}", f"AniList：{to_text(media.get('site_url'))}"]
+            )
+            fallback = "\n".join(fallback_lines)
+        else:
+            al_side = {
+                "key": "anilist",
+                "name": "AniList",
+                "matched": False,
+                "score": "—",
+                "unit": "",
+                "score_note": "未在 AniList 匹配到同名条目",
+                "bar": 0,
+                "stats": [
+                    {"label": "匹配", "value": "未找到"},
+                    {"label": "建议", "value": "用原名或罗马音再搜"},
+                ],
+            }
+            rows = [
+                {"label": "排名", "left": bgm_rank, "right": "未匹配"},
+                {"label": "集数", "left": f"{bgm_eps} 集", "right": "未匹配"},
+                {
+                    "label": "类型 / 格式",
+                    "left": f"{bgm_type}" + (f" · {bgm_platform}" if bgm_platform else ""),
+                    "right": "未匹配",
+                },
+                {"label": "首播", "left": bgm_date or "—", "right": "未匹配"},
+                {"label": "状态", "left": "—", "right": "未匹配"},
+                {"label": "制作", "left": "—", "right": "未匹配"},
+            ]
+            tags = {"bgm": bgm_tags, "anilist": []}
+            synopsis = bgm_summary
+            delta = ""
+            note = "未在 AniList 找到同名条目，可尝试用原名/罗马音再搜；以下仅展示 Bangumi 数据。"
+            links = [
+                {
+                    "label": "Bangumi",
+                    "text": re.sub(r"^https?://(www\.)?", "", bgm_url),
+                    "url": bgm_url,
+                }
+            ]
+            fallback = (
+                f"🎬 多站评分对比｜《{title}》\n"
+                f"Bangumi：{bgm_score_text} ｜ {bgm_rank} ｜ {bgm_eps} 集 ｜ {bgm_type} ｜ {bgm_year}"
+                + (f" ｜ {bgm_votes} 人评分" if bgm_votes else "")
+                + f"\n标签：{bgm_tags or '—'}\n"
+                "AniList：未匹配到同名条目（中文标题可尝试用原名/罗马音）。\n"
+                f"Bangumi：{bgm_url}"
+            )
+
+        subtitle_parts = [bgm_type]
+        if bgm_platform:
+            subtitle_parts.append(bgm_platform)
+        subtitle_parts.append(bgm_year)
+        subtitle_parts.append(f"{bgm_eps} 集")
+        return {
+            "title": title,
+            "original": original or "",
+            "subtitle": " · ".join(part for part in subtitle_parts if part),
+            "sides": [bgm_side, al_side],
+            "rows": rows,
+            "tags": tags,
+            "synopsis": synopsis,
+            "links": links,
+            "delta": delta,
+            "note": note,
+            "fallback": fallback,
+        }
+
+    async def _send_compare_result(self, event: AstrMessageEvent, subject: dict[str, Any]):
+        """输出多站对比图卡（渲染失败回退文本）。"""
         if self.anilist is None:
             yield event.plain_result("AniList 扩展已在插件配置中关闭。")
-            return
-        subject, pending, error = await self._resolve_bangumi_target(
-            event, "" if args is GreedyStr else to_text(args)
-        )
-        for result in pending:
-            yield result
-        if subject is None:
-            if error:
-                yield event.plain_result(error)
             return
         try:
             media = await self._find_anilist_media(subject)
@@ -414,94 +672,41 @@ class FeatureCommandsMixin:
             _log_failure("AniList 查询", exc)
             yield event.plain_result(f"AniList 查询失败：{exc}")
             return
+        payload = self._build_compare_payload(subject, media)
+        covers: dict[str, str] = {}
+        if self._render_mode_for(event) != "纯文本":
+            try:
+                covers["bgm"] = await self.renderer.image_uri(
+                    to_text(subject.get("image")), max_width=360
+                )
+                if media is not None:
+                    covers["anilist"] = await self.renderer.image_uri(
+                        to_text(media.get("cover_large") or media.get("cover")), max_width=360
+                    )
+            except Exception as exc:  # noqa: BLE001 - 封面失败不影响文字/卡片
+                logger.debug(f"{LOG_PREFIX} 对比卡封面获取失败: {exc}")
+        fallback = payload.pop("fallback", "")
+        card = card_data.compare_card(covers=covers, **payload)
+        async for result in self._send_card(event, "compare", card, fallback):
+            yield result
 
-        title = to_text(subject.get("name_cn")) or to_text(subject.get("name")) or "条目"
-        original = to_text(subject.get("name"))
-        bgm_score = self._bgm_score_text(subject)
-        bgm_eps = to_text(subject.get("eps_count")) or "未知"
-        bgm_year = to_text(subject.get("date"))[:4] or "未知"
-        bgm_type = to_text(subject.get("type")) or "未知"
-        bgm_rank = to_text(subject.get("rank")) or "暂无排名"
-        bgm_tags = to_text(subject.get("tags"))
-        rows: list[dict[str, str]] = []
-
-        if media is not None:
-            al_score = media.get("score")
-            al_score_text = f"{al_score}/100" if al_score is not None else "暂无评分"
-            rows.append(
-                {
-                    "left": "评分",
-                    "main": f"Bangumi {bgm_score}",
-                    "right": f"AniList {al_score_text}",
-                }
-            )
-            rows.append(
-                {
-                    "left": "排名",
-                    "main": f"Bangumi {bgm_rank}",
-                    "right": "AniList 不提供排名",
-                }
-            )
-            rows.append(
-                {
-                    "left": "集数",
-                    "main": f"Bangumi {bgm_eps} 集",
-                    "right": f"AniList {media.get('episodes') or '未知'} 集",
-                }
-            )
-            al_year = media.get("season_year") or "未知"
-            rows.append(
-                {
-                    "left": "时间",
-                    "main": f"{bgm_type} · {bgm_year}",
-                    "right": f"{media.get('format') or '—'} · {al_year}",
-                }
-            )
-            al_genres = "、".join(media.get("genres") or [])
-            rows.append(
-                {
-                    "left": "标签",
-                    "main": bgm_tags or "—",
-                    "right": al_genres or "—",
-                }
-            )
-            note = f"AniList：{media.get('site_url')}"
-            subtitle = "Bangumi × AniList（评分/集数/类型对比）"
-            fallback = (
-                f"🎬 多站评分对比｜《{title}》"
-                + (f"（{original}）" if original and original != title else "")
-                + f"\nBangumi：{bgm_score} ｜ {bgm_rank} ｜ {bgm_eps} 集 ｜ {bgm_type} ｜ {bgm_year}"
-                + f"\nAniList：{al_score_text} ｜ {media.get('format') or '—'} ｜ {media.get('episodes') or '未知'} 集"
-                + f" ｜ {al_year} ｜ 制作：{'、'.join(media.get('studios') or []) or '—'}"
-                + f"\n标签：Bangumi {bgm_tags or '—'} ／ AniList {al_genres or '—'}"
-                + f"\nBangumi：{to_text(subject.get('url'))}\nAniList：{media.get('site_url')}"
-            )
-        else:
-            rows.append({"left": "评分", "main": f"Bangumi {bgm_score}", "right": "AniList 未匹配"})
-            rows.append({"left": "排名", "main": f"Bangumi {bgm_rank}", "right": ""})
-            rows.append({"left": "集数", "main": f"Bangumi {bgm_eps} 集", "right": ""})
-            rows.append({"left": "时间", "main": f"{bgm_type} · {bgm_year}", "right": ""})
-            rows.append({"left": "标签", "main": bgm_tags or "—", "right": ""})
-            note = "未在 AniList 找到同名条目，可尝试用原名/罗马音再搜"
-            subtitle = "Bangumi（AniList 未匹配）"
-            fallback = (
-                f"🎬 多站评分对比｜《{title}》\n"
-                f"Bangumi：{bgm_score} ｜ {bgm_rank} ｜ {bgm_eps} 集 ｜ {bgm_type} ｜ {bgm_year}\n"
-                f"标签：{bgm_tags or '—'}\n"
-                "AniList：未匹配到同名条目（中文标题可尝试用原名/罗马音）。\n"
-                f"Bangumi：{to_text(subject.get('url'))}"
-            )
-
-        async for result in self._send_list_card(
+    async def _impl_cmd_compare(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """多站评分对比：Bangumi × AniList；多候选选择后自动继续。"""
+        if self.anilist is None:
+            yield event.plain_result("AniList 扩展已在插件配置中关闭。")
+            return
+        subject, pending, error = await self._resolve_bangumi_target(
             event,
-            kind="多站评分对比",
-            title=f"《{title}》",
-            subtitle=subtitle,
-            rows=rows,
-            url=to_text(subject.get("url")),
-            note=note,
-            fallback=fallback,
-        ):
+            "" if args is GreedyStr else to_text(args),
+            pending_action={"kind": "compare", "action": "compare", "label": "对比"},
+        )
+        for result in pending:
+            yield result
+        if subject is None:
+            if error:
+                yield event.plain_result(error)
+            return
+        async for result in self._send_compare_result(event, subject):
             yield result
 
     async def _impl_cmd_season(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
@@ -564,19 +769,10 @@ class FeatureCommandsMixin:
         ):
             yield result
 
-    async def _impl_cmd_recommend(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """基于 AniList 的相似作品推荐。"""
+    async def _send_recommend_result(self, event: AstrMessageEvent, subject: dict[str, Any]):
+        """输出 AniList 相似推荐列表卡。"""
         if self.anilist is None:
             yield event.plain_result("AniList 扩展已在插件配置中关闭。")
-            return
-        subject, pending, error = await self._resolve_bangumi_target(
-            event, "" if args is GreedyStr else to_text(args)
-        )
-        for result in pending:
-            yield result
-        if subject is None:
-            if error:
-                yield event.plain_result(error)
             return
         try:
             media = await self._find_anilist_media(subject)
@@ -624,6 +820,78 @@ class FeatureCommandsMixin:
             note=f"基于 AniList：{media.get('title')}",
             fallback=fallback,
         ):
+            yield result
+
+    async def _send_recommend_result(self, event: AstrMessageEvent, subject: dict[str, Any]):
+        """输出 AniList 相似推荐列表卡。"""
+        if self.anilist is None:
+            yield event.plain_result("AniList 扩展已在插件配置中关闭。")
+            return
+        try:
+            media = await self._find_anilist_media(subject)
+            if media is None:
+                yield event.plain_result(
+                    "没有在 AniList 找到对应条目；可以换用原名/罗马音搜索，或用 /冻鳗 相关 查看 Bangumi 关联作品。"
+                )
+                return
+            recs = await self.anilist.recommendations(int(media["id"]), limit=8)
+        except Exception as exc:  # noqa: BLE001
+            _log_failure("AniList 查询", exc)
+            yield event.plain_result(f"AniList 推荐查询失败：{exc}")
+            return
+        if not recs:
+            yield event.plain_result("AniList 暂时没有这部作品的相似推荐。")
+            return
+        title = to_text(subject.get("name_cn")) or to_text(subject.get("name")) or "该作品"
+        rows = []
+        lines = [f"✨ 喜欢《{title}》的人还喜欢（AniList 推荐）"]
+        for index, item in enumerate(recs, start=1):
+            score = item.get("score")
+            year = item.get("season_year") or ""
+            pub = " · ".join(
+                part for part in (to_text(item.get("format")), str(year) if year else "") if part
+            )
+            rows.append(
+                {
+                    "left": f"★{score}" if score is not None else to_text(item.get("format")),
+                    "main": to_text(item.get("title")),
+                    "right": pub,
+                }
+            )
+            lines.append(
+                f"{index}. {item.get('title')}（{pub or '—'}，★{score if score is not None else '—'}）"
+            )
+        lines.append("数据来源：AniList 推荐")
+        fallback = "\n".join(lines)
+        async for result in self._send_list_card(
+            event,
+            kind="相似推荐",
+            title=f"《{title}》的相似作品",
+            subtitle="AniList 推荐 · 回复 /冻鳗 对比 <作品> 看多站评分",
+            rows=rows,
+            url=to_text(media.get("site_url")),
+            note=f"基于 AniList：{media.get('title')}",
+            fallback=fallback,
+        ):
+            yield result
+
+    async def _impl_cmd_recommend(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """基于 AniList 的相似作品推荐；多候选选择后自动继续。"""
+        if self.anilist is None:
+            yield event.plain_result("AniList 扩展已在插件配置中关闭。")
+            return
+        subject, pending, error = await self._resolve_bangumi_target(
+            event,
+            "" if args is GreedyStr else to_text(args),
+            pending_action={"kind": "recommend", "action": "recommend", "label": "推荐"},
+        )
+        for result in pending:
+            yield result
+        if subject is None:
+            if error:
+                yield event.plain_result(error)
+            return
+        async for result in self._send_recommend_result(event, subject):
             yield result
 
     # ================================================================ 随机盲盒
@@ -1052,6 +1320,66 @@ class FeatureCommandsMixin:
             lines.append(f"⚠️ 远端收藏超过 {limit} 条，仅缓存前 {limit} 条。")
         lines.append("已取消双向同步：本地不再保留待推送修改，所有指令修改都直接写入 Bangumi。")
         yield event.plain_result("\n".join(lines))
+
+    async def _continue_pending_compare_action(
+        self, event: AstrMessageEvent, action: dict[str, Any]
+    ):
+        """``/选择 N`` 后自动继续多候选 `/对比`。"""
+        if self.anilist is None:
+            yield event.plain_result("AniList 扩展已在插件配置中关闭。")
+            return
+        subject, _pending, error = await self._resolve_bangumi_target(event, "")
+        if subject is None:
+            if error:
+                yield event.plain_result(error)
+            return
+        async for result in self._send_compare_result(event, subject):
+            yield result
+
+    async def _continue_pending_recommend_action(
+        self, event: AstrMessageEvent, action: dict[str, Any]
+    ):
+        """``/选择 N`` 后自动继续多候选 `/推荐`。"""
+        if self.anilist is None:
+            yield event.plain_result("AniList 扩展已在插件配置中关闭。")
+            return
+        subject, _pending, error = await self._resolve_bangumi_target(event, "")
+        if subject is None:
+            if error:
+                yield event.plain_result(error)
+            return
+        async for result in self._send_recommend_result(event, subject):
+            yield result
+
+    async def _continue_pending_compare_action(
+        self, event: AstrMessageEvent, action: dict[str, Any]
+    ):
+        """``/选择 N`` 后自动继续多候选 `/对比`。"""
+        if self.anilist is None:
+            yield event.plain_result("AniList 扩展已在插件配置中关闭。")
+            return
+        subject, _pending, error = await self._resolve_bangumi_target(event, "")
+        if subject is None:
+            if error:
+                yield event.plain_result(error)
+            return
+        async for result in self._send_compare_result(event, subject):
+            yield result
+
+    async def _continue_pending_recommend_action(
+        self, event: AstrMessageEvent, action: dict[str, Any]
+    ):
+        """``/选择 N`` 后自动继续多候选 `/推荐`。"""
+        if self.anilist is None:
+            yield event.plain_result("AniList 扩展已在插件配置中关闭。")
+            return
+        subject, _pending, error = await self._resolve_bangumi_target(event, "")
+        if subject is None:
+            if error:
+                yield event.plain_result(error)
+            return
+        async for result in self._send_recommend_result(event, subject):
+            yield result
 
     async def _continue_pending_collection_action(
         self, event: AstrMessageEvent, action: dict[str, Any]

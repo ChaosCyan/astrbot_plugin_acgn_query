@@ -9,6 +9,7 @@ HELP_TEXT = f"""🎀 我是冻鳗糕手 {PLUGIN_VERSION}
 
 【指令前缀】/冻鳗（也可用 /acgn）
 各子指令都有中文与英文两种写法，任选其一。
+发送 /冻鳗 或 /冻鳗 指南，可查看一份图文使用指南。
 
 ────── 第一步：搜索（可能有多个候选）──────
 /冻鳗 搜索 <关键词>          同时搜萌娘百科 + Bangumi
@@ -44,9 +45,9 @@ Bangumi（结构化数据）
 
 ────── v1.4 综合体验 ──────
 发现 / 多站：
-/冻鳗 对比 [ID|名称]          Bangumi × AniList 多站评分对比（不带参数用当前选择）
+/冻鳗 对比 [ID|名称]          Bangumi × AniList 多站评分对比（不带参数用当前选择；多候选选择后自动继续）
 /冻鳗 本季 [数量]             AniList 本季新番（按热度，默认 10 条）
-/冻鳗 推荐 [ID|名称]          AniList 相似作品推荐
+/冻鳗 推荐 [ID|名称]          AniList 相似作品推荐（多候选选择后自动继续）
 /冻鳗 随机 [动画|书籍|游戏|音乐|三次元] [--年份 2020]   随机盲盒
 /冻鳗 以图搜番               同条消息附截图，或引用含图片的消息，识别动画/集数/时间点
 /冻鳗 猜番                   猜番：/冻鳗 猜 A-D 或 猜A-D（无需空格）作答，猜 提示 / 跳过 / 结束
@@ -58,7 +59,7 @@ Bangumi 个人账号 / 收藏（远端为准；指令直接管理 Bangumi，每�
 /冻鳗 评分 [ID|名称] <0-10>  直接写入 Bangumi 评分（保留原短评/状态）
   /冻鳗 短评 <文本>            直接写入 Bangumi 短评（或 /冻鳗 短评 <ID> <文本>）
   /冻鳗 进度 [ID|名称] <集数>  直接写入 Bangumi 进度（动画/三次元按集，书籍按话）
-  多候选写指令（想看/在看/评分/进度等）：发 /冻鳗 选择 <序号> 会先展示详情并自动继续写入；也可直接 /冻鳗 想看 <序号>（评分/进度带分值/集数）
+  多候选操作（收藏写指令、对比、推荐）：发 /冻鳗 选择 <序号> 会先展示详情并自动继续；写指令也可直接 /冻鳗 想看 <序号>（评分/进度带分值/集数）
   /冻鳗 书架 [状态]            先从 Bangumi 实时拉取，再查看书架（想看/在看/看过/搁置/抛弃）
 /冻鳗 我的 / 统计            实时拉取个人资料 + 收藏统计，生成精美 Bangumi 个人主页图卡
 /冻鳗 同步（别名 刷新）      强制重新从 Bangumi 拉取收藏缓存（单向刷新，已取消双向同步）
@@ -70,11 +71,11 @@ Bangumi 个人账号 / 收藏（远端为准；指令直接管理 Bangumi，每�
 （WebUI 控制台：AstrBot 插件页 →「控制台」可编辑全部配置、管理用户登录信息与逐会话订阅）
 /冻鳗 偏好 [图片卡片|自动|纯文本|默认]  设置当前会话的输出形式（持久化）
 /冻鳗 重载                   重新读取配置（仅管理员）
-/冻鳗 指南                   显示本说明（别名 用法 / 说明书 / guide）
+/冻鳗 指南                   查看图文使用指南（别名 用法 / 说明书 / guide；裸 /冻鳗 同效）
 
 【输出形式】
-指令查询默认渲染成**图片卡片**：详情卡（封面+评分+标签+简介+剧集+角色）、
-候选卡（带缩略图）、列表卡（剧集/角色/相关/放送）。渲染服务不可用时自动改为文本。
+指令查询默认渲染成**图片卡片**：详情卡、候选卡、对比卡、图文使用指南、
+个人主页卡、列表卡（剧集/角色/相关/放送）等。渲染服务不可用时自动改为文本。
 
 【小技巧】
 · 条目 / 剧集 / 角色 / 相关 / 萌百 不带参数时，默认使用你上次搜索或"选择"的条目；
@@ -91,6 +92,7 @@ HELP_TEXT_EN = f"""🎀 ACGN Master {PLUGIN_VERSION}
 
 【Prefix】/冻鳗 (alias /acgn)
 Subcommands accept Chinese or English aliases.
+Send /acgn or /acgn guide to open the visual command guide.
 
 ────── Step 1: Search (multiple candidates possible) ──────
 /acgn search <keyword>        Search Moegirlpedia + Bangumi
@@ -124,9 +126,9 @@ Moegirlpedia (narrative content)
 /acgn article [title]         Article body + infobox/data-panel facts; --section <name> / --intro
 
 ────── v1.4 Discovery / Personal ──────
-/acgn compare [ID|name]      Bangumi × AniList score comparison (uses current selection if omitted)
+/acgn compare [ID|name]      Bangumi × AniList score comparison (current selection if omitted; candidates auto-continue)
 /acgn season [N]             AniList current-season chart (by popularity)
-/acgn recommend [ID|name]    AniList similar-work recommendations
+/acgn recommend [ID|name]    AniList similar-work recommendations (candidates auto-continue)
 /acgn random [type] [--year YYYY]   Random pick (动画/书籍/游戏/音乐/三次元)
 /acgn image                  Attach a screenshot in the same message or quote an image message (trace.moe)
 /acgn quiz                   Guess-the-anime game: /acgn 猜 A-D or 猜A-D, 提示 / 跳过 / 结束
@@ -136,7 +138,7 @@ Moegirlpedia (narrative content)
 /acgn rate [ID|name] <0-10>  Write a rating directly to Bangumi (keeps comment/status)
 /acgn comment <text>         Write a short comment to Bangumi (or /acgn comment <ID> <text>)
   /acgn progress [ID|name] <N> Write progress directly to Bangumi (episodes for anime/live-action; books use ep_status)
-  Multi-match writes (status/rate/progress): /acgn 选择 <N> shows the detail and continues automatically; or use e.g. /acgn 想看 <N>, /acgn rate <N> <score>, /acgn progress <N> <ep>
+  Multi-match actions (writes, compare, recommend): /acgn 选择 <N> shows the detail and continues automatically; write shortcuts include /acgn 想看 <N>, /acgn rate <N> <score>, /acgn progress <N> <ep>
   /acgn shelf [status]         Fetch fresh from Bangumi, then view your shelf
 /acgn stats / 我的             Live profile + collection stats rendered as a Bangumi profile card
 /acgn sync (alias 刷新)      Force-refresh the shelf cache from Bangumi (one-way; two-way sync removed)
@@ -148,10 +150,10 @@ Moegirlpedia (narrative content)
 (WebUI console: AstrBot plugin page → Console edits all config, manages user logins and per-session subscriptions)
 /acgn pref [mode]             Per-session output format: 图片卡片 / 自动 / 纯文本 / 默认
 /acgn reload                  Reload config (admin only)
-/acgn guide                   Show this guide
+/acgn guide                   Show the visual command guide (bare /acgn works too)
 
 【Output】
-Command results render as illustrated cards by default (detail / Moegirl / candidates / list).
+Command results render as illustrated cards by default (detail / Moegirl / candidates / compare / guide / list).
 Falls back to text automatically if rendering is unavailable.
 Use `/acgn pref 纯文本` to force text for this session (persisted across reloads).
 

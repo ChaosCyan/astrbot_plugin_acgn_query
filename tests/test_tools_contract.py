@@ -106,6 +106,7 @@ if "astrbot" not in sys.modules:
         permission_type=_passthrough,
         event_message_type=_passthrough,
         regex=_passthrough,
+        custom_filter=_passthrough,
         EventMessageType=types.SimpleNamespace(ALL=0),
         PermissionType=types.SimpleNamespace(ADMIN=0),
     )

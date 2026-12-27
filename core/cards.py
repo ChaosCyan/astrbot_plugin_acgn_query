@@ -502,3 +502,163 @@ def profile_card(*, stats: dict[str, Any] | None = None, footer: str = "") -> di
         "truncated_note": clip(stats.get("truncated_note"), 80),
         "footer": clip(footer, 120),
     }
+
+
+_CARD_TONES = {"pink", "blue", "violet", "rose", "mint", "amber"}
+
+
+def _safe_tone(value: Any, default: str = "blue") -> str:
+    tone = to_text(value).strip()
+    return tone if tone in _CARD_TONES else default
+
+
+def guide_card(payload: dict[str, Any], *, logo: str = "") -> dict:
+    """图文使用指南卡（`/冻鳗`、`/冻鳗 指南`）。"""
+    steps = []
+    for step in payload.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        steps.append(
+            {
+                "icon": esc(step.get("icon") or "✦"),
+                "title": esc(step.get("title") or ""),
+                "cmd": esc(step.get("cmd") or ""),
+            }
+        )
+    sections = []
+    for section in payload.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        items = []
+        for item in section.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            items.append(
+                {
+                    "cmd": esc(item.get("cmd") or ""),
+                    "desc": esc(item.get("desc") or ""),
+                }
+            )
+        sections.append(
+            {
+                "icon": esc(section.get("icon") or "✦"),
+                "title": esc(section.get("title") or ""),
+                "tone": _safe_tone(section.get("tone")),
+                "items": items,
+            }
+        )
+    tips = [esc(tip) for tip in (payload.get("tips") or []) if to_text(tip).strip()]
+    logo_uri = to_text(logo)
+    if not logo_uri.startswith("data:image/"):
+        logo_uri = ""
+    return {
+        "kind": "guide",
+        "badge": esc(payload.get("badge") or "AstrBot · ACGN 综合助手"),
+        "title": esc(payload.get("title") or "我是冻鳗糕手"),
+        "subtitle": esc(payload.get("subtitle") or "ACGN 综合使用指南"),
+        "tagline": esc(payload.get("tagline") or ""),
+        "version": esc(payload.get("version") or ""),
+        "logo": logo_uri,
+        "steps": steps,
+        "sections": sections,
+        "tips": tips,
+        "tip_title": esc(payload.get("tip_title") or "小技巧"),
+        "footer": esc(payload.get("footer") or ""),
+        "watermark": to_text(payload.get("watermark") or "我是冻鳗糕手"),
+    }
+
+
+def compare_card(
+    *,
+    title: str,
+    original: str = "",
+    subtitle: str = "",
+    covers: dict[str, Any] | None = None,
+    sides: Iterable[dict[str, Any]] | None = None,
+    rows: Iterable[dict[str, Any]] | None = None,
+    tags: dict[str, Any] | None = None,
+    synopsis: str = "",
+    links: Iterable[dict[str, Any]] | None = None,
+    delta: str = "",
+    note: str = "",
+) -> dict:
+    """Bangumi × AniList 多站评分对比卡。"""
+
+    def _attr(value: Any) -> str:
+        return html.escape(to_text(value), quote=True)
+
+    cover_map = covers or {}
+    sides_out: list[dict[str, Any]] = []
+    for side in sides or []:
+        if not isinstance(side, dict):
+            continue
+        key = to_text(side.get("key"))
+        stats = []
+        for stat in side.get("stats") or []:
+            if not isinstance(stat, dict):
+                continue
+            stats.append(
+                {
+                    "label": esc(stat.get("label") or ""),
+                    "value": esc(stat.get("value") or "—"),
+                }
+            )
+        try:
+            bar = max(0, min(100, int(float(side.get("bar") or 0))))
+        except (TypeError, ValueError):
+            bar = 0
+        sides_out.append(
+            {
+                "key": esc(key),
+                "name": esc(side.get("name") or key),
+                "tone": "pink" if key == "bgm" else "blue",
+                "matched": bool(side.get("matched", True)),
+                "score": esc(side.get("score") or "—"),
+                "unit": esc(side.get("unit") or ""),
+                "score_note": esc(side.get("score_note") or ""),
+                "bar": bar,
+                "stats": stats,
+            }
+        )
+    rows_out = [
+        {
+            "label": esc(row.get("label") or ""),
+            "left": esc(row.get("left") or "—"),
+            "right": esc(row.get("right") or "—"),
+        }
+        for row in (rows or [])
+        if isinstance(row, dict)
+    ]
+    tag_map = tags or {}
+    tags_out = {
+        "bgm": [esc(tag) for tag in (tag_map.get("bgm") or []) if to_text(tag).strip()],
+        "anilist": [esc(tag) for tag in (tag_map.get("anilist") or []) if to_text(tag).strip()],
+    }
+    links_out = [
+        {
+            "label": esc(link.get("label") or ""),
+            "text": esc(link.get("text") or ""),
+            "url": _attr(link.get("url") or ""),
+        }
+        for link in (links or [])
+        if isinstance(link, dict)
+    ]
+    return {
+        "kind": "compare",
+        "badge": "多站评分对比",
+        "source": "Bangumi × AniList",
+        "title": clip(title, 48) or "（无标题）",
+        "original": clip(original, 70),
+        "subtitle": clip(subtitle, 92),
+        "cover_bgm": _attr(cover_map.get("bgm")),
+        "cover_anilist": _attr(cover_map.get("anilist")),
+        "sides": sides_out,
+        "rows": rows_out,
+        "tags_bgm": tags_out["bgm"],
+        "tags_anilist": tags_out["anilist"],
+        "synopsis": clip(synopsis, 190),
+        "links": links_out,
+        "delta": clip(delta, 70),
+        "note": clip(note, 110),
+        "watermark": "我是冻鳗糕手",
+    }

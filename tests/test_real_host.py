@@ -3,7 +3,8 @@
 与离线测试不同：这里**不 stub astrbot**，使用 pip 安装的真实 AstrBot（4.30.5）验证：
 1. 插件模块可以用真实 AstrBot API 导入；
 2. @filter.command_group / @acgn.command 注册到真实 star_handlers_registry，
-   且 45 个指令与指令组子命令过滤器完整（AstrBot 会按 handler 模块路径绑定插件类）；
+   且 51 个指令 handler、指令组子命令过滤器与裸 `/冻鳗` 精确过滤完整
+   （AstrBot 会按 handler 模块路径绑定插件类）；
 3. build_tools() 产出 9 个真实 FunctionTool 实例，参数 schema 合法；
 4. Web API 的 json_response 导入路径可用。
 
@@ -118,9 +119,14 @@ def main() -> int:
         "cmd_guess_b",
         "cmd_guess_c",
         "cmd_guess_d",
+        "cmd_root_help",
     }
     missing = expected_cmds - set(by_name)
-    check("50 个指令 handler 注册到真实 registry", not missing, f"missing={sorted(missing)}")
+    check(
+        "51 个指令 handler 注册到真实 registry（50 子指令 + 裸 /冻鳗）",
+        not missing,
+        f"missing={sorted(missing)}",
+    )
     check("指令组 handler 注册", "acgn" in by_name, str(sorted(by_name)))
     check(
         "指令 handler 均为异步生成器",
@@ -204,6 +210,58 @@ def main() -> int:
         compact_names == {"猜A", "猜B", "猜C", "猜D"}
         and {"猜a", "猜b", "猜c", "猜d", "猜番A", "猜番B", "猜番C", "猜番D"} <= compact_aliases,
         f"names={sorted(compact_names)} aliases={sorted(compact_aliases)}",
+    )
+
+    # ---- 裸 /冻鳗（cmd_root_help）与指令组根过滤器：无参数时出图文指南、不重复触发子指令
+    bare_md = by_name.get("cmd_root_help")
+    bare_filters = bare_md.event_filters if bare_md else []
+    bare_cmd_names: set[str] = set()
+    for filter_ in bare_filters:
+        if isinstance(filter_, CommandFilter):
+            bare_cmd_names.add(filter_.command_name)
+            bare_cmd_names |= set(getattr(filter_, "alias", set()) or set())
+    check(
+        "裸 /冻鳗 注册为顶层指令（含 acgn 别名 + 精确过滤）",
+        bare_md is not None
+        and {"冻鳗", "acgn"} <= bare_cmd_names
+        and len(bare_filters) == 2
+        and type(bare_filters[0]).__name__ == "_BareCommandOnly",
+        str([type(f).__name__ for f in bare_filters]),
+    )
+
+    class _FilterEvent:
+        def __init__(self, text: str) -> None:
+            self.message_str = text
+            self.is_at_or_wake_command = True
+            self.extras: dict = {}
+
+        def get_message_str(self) -> str:
+            return self.message_str
+
+        def set_extra(self, key: str, value) -> None:
+            self.extras[key] = value
+
+    def _filters_pass(filters, text: str) -> bool:
+        event = _FilterEvent(text)
+        try:
+            return all(filter_.filter(event, {}) for filter_ in filters)
+        except Exception:  # noqa: BLE001
+            return False
+
+    check(
+        "指令组根过滤器不再对裸 /冻鳗 抛出 help 异常",
+        "冻鳗" in group_names and _filters_pass(groups, "冻鳗") and _filters_pass(groups, "acgn"),
+    )
+    check(
+        "裸 /冻鳗、/acgn 仅激活 cmd_root_help",
+        _filters_pass(bare_filters, "冻鳗")
+        and _filters_pass(bare_filters, "acgn")
+        and not _filters_pass(bare_filters, "冻鳗 指南"),
+    )
+    check(
+        "子指令 /冻鳗 指南 仍由 cmd_help 处理",
+        _filters_pass(by_name["cmd_help"].event_filters, "冻鳗 指南")
+        and not _filters_pass(bare_filters, "冻鳗 指南"),
     )
 
     # ---- 真实 FunctionTool：9 个工具、schema 校验、参数描述

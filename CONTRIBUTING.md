@@ -44,7 +44,7 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 
 | 位置 | 说明 |
 |---|---|
-| `main.py` | 插件入口：配置、生命周期、`@acgn.command` **注册壳**（AstrBot 按 handler 的 `__module__` 绑定插件，指令注册函数必须留在 main.py） |
+| `main.py` | 插件入口：配置、生命周期、`@acgn.command` **注册壳**与裸 `/冻鳗` 图文指南入口（AstrBot 按 handler 的 `__module__` 绑定插件，指令注册函数必须留在 main.py） |
 | `commands.py` | `CommandsMixin`：基础指令实现体（`_impl_cmd_*`，与 features 合计 50 个子指令）与搜索/卡片/发送辅助 |
 | `features.py` | `FeatureCommandsMixin`：AniList/书架/登录/订阅/猜番/以图搜番等指令、按用户/订阅锁与后台调度 |
 | `prefs.py` | `PrefsMixin`：每会话渲染偏好（`context.storage` 持久化） |
@@ -56,7 +56,8 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 | `core/bangumi.py` | Bangumi API 客户端、每用户 token、收藏/剧集进度/浏览接口与格式化 |
 | `core/moegirl.py` | 萌百匿名 API 客户端、信息框字段文本化 |
 | `core/wikiinfo.py` | 零依赖 HTMLParser：解析 `.moe-infobox`（含旧版 table）与 `.acml-dataPanel` |
-| `core/cards.py` / `core/render.py` / `templates/` | 卡片数据整形（含 `profile_card`）、HTML 渲染与回退（7 套模板，含 `card_profile.html`） |
+| `core/guide.py` | 图文使用指南中/英文内容（四步流程、分组命令、小技巧），供指南卡渲染与测试 |
+| `core/cards.py` / `core/render.py` / `templates/` | 卡片数据整形（含 `profile_card`、`guide_card`、`compare_card`）、HTML 渲染与回退（9 套模板，含 `card_profile.html`、`card_guide.html`、`card_compare.html`） |
 | `core/selection.py` | 候选/已选状态（可序列化，支持 `context.storage` 恢复） |
 | `core/anilist.py` / `core/tracemoe.py` | AniList GraphQL 客户端（搜索/本季/推荐/标题匹配）/ trace.moe 以图搜番 |
 | `core/shelf.py` / `core/digest.py` / `core/quiz.py` | 收藏模型 + 多用户账号存储 / **远端为准**（`fetch_remote_shelf` / `update_remote_collection`） / 逐会话订阅、仅日漫筛选 / 猜番逻辑 |
@@ -88,19 +89,20 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 - **远端数据形态（v1.4.7）**：真实 `/v0/subjects/{id}` 的 `type=int`、`rating=dict`、`tags=list[dict]`、`eps`、`images` 由 `BangumiClient.brief_subject()` 归一化；`_resolve_bangumi_target` 合并 raw+brief，供 `/对比` 与收藏写回使用。不要用 Fake 的已格式化字段假设真实结构；`FakeBgm` 已加 `fetch_all_user_collections_with_total`（真实 `remote_total`）与 `brief_subject` 回归路径。
 - **隐私与安全（v1.4.7）**：`normalize_remote_collection` 保留 `private`，`collection_payload` 回传 `private`；群聊 `/书架`、`/我的` 通过 `_without_private_entries` 隐藏私密条目并提示，群聊 `/账号` 不显示书架数量。真实错误文本/代理密码脱敏（`/代理` 回复用 `_mask_proxy`）；`/对比` 不再把 AniList 条目 ID 当排名。
 - **工具归属**：9 个工具用 `tools/acgn.py::ContextFunctionTool`（pydantic `FunctionTool` 子类，`call(context, **kwargs)` 调 handler），不要退回 `FunctionTool(handler=partial(...))`——否则 `tool.__module__` 归属 astrbot，WebUI origin/权限/按插件过滤失效；`test_real_host.py` 用真实 `_resolve_tool_handler_module_path` 与 `.call()` 锁定。
-- **多候选续写（v1.4.8）**：`SessionState.pending_action` 随候选状态持久化（`export_state/restore_state`），绑定 `candidate_ids`、`owner`、`TTL`；`_resolve_bangumi_target(..., pending_action=...)` 在多候选时挂起，`_impl_cmd_select` 取出并消费后调用 `_continue_pending_collection_action`；新搜索（`_send_search_result`）、新目标解析、直接 ID/当前选择、其他详情命令都会清旧意图；群聊仅 owner 可续写。不要把它改成“无条件按当前登录用户写入”，否则会跨用户误写。
+- **多候选续执行（v1.4.8；v1.4.16 泛化到对比/推荐）**：`SessionState.pending_action` 随候选状态持久化（`export_state/restore_state`），绑定 `candidate_ids`、`owner`、`TTL`；`_resolve_bangumi_target(..., pending_action=...)` 在多候选时挂起，`kind` 支持 `collection` / `compare` / `recommend`。`_impl_cmd_select` 经 `_take_pending_action` 校验候选与 owner 后先出详情，再分派 `_continue_pending_{collection,compare,recommend}_action`；新搜索（`_send_search_result`）、新目标解析、直接 ID/当前选择、其他详情命令都会清旧意图；群聊仅 owner 可续写/继续对比推荐。不要把它改成“无条件按当前登录用户写入”，否则会跨用户误写。
 - **候选序号快捷写（v1.4.9）**：`_select_candidate_by_index_for_write` 在任何有效的 SelectionStore 候选清单存在时把写指令数字目标按候选序号处理（`/想看 2`、`/评分 2 9`、`/进度 2 2`、`/短评 2 文本`），否则按 ID。`reply.search_cover_limit` 默认 10、上限 20；`initialize()` 的 `_migrate_legacy_cover_limit` 会把旧默认 4 一次性迁到 10（KV marker `migration:v1.4.9:cover_limit_10`），之后尊重手动值。改候选卡/封面逻辑同步 v14 回归。
 - **多 yield 与 stop_event（v1.4.10）**：AstrBot 的 `PipelineScheduler._process_stages` 在 handler `yield` 后检查 `event.is_stopped()`，一旦为真就 break/return 并关闭生成器。因此**不要在会多次 yield 或 yield 后还有写入/后置处理的命令开头调用 `event.stop_event()`**；让处理函数自然 yield 完，发送结果会置 `_has_send_oper`，ProcessStage 不会回落 LLM。只有单结果命令保留提前 stop。`VEvent` 现记录 `stopped` 并带 `is_stopped()`；v14 的 `_collect_pipeline` 模拟该调度器语义，请用它覆盖多 yield/后置处理（不要只用 `_collect`）。
 - **Bangumi 角色/人物名称搜索（v1.4.11；v1.4.12 起仅用于 `/作品` 名称查询与实体候选，`/人物`、`/角色 <人名>` 已改走萌百）**：`BangumiClient.search_characters/search_persons` 调实验性 `POST /v0/search/{characters,persons}`；`normalize_entity_name/entity_name_score` 归一化日文旧字体与简繁并打分（3 精确/2 包含/0 无关）。`_resolve_entity_name` 实现主类型→跨类型回退与多候选；SelectionStore 新增可持久化的 `KIND_BANGUMI_CHARACTER/PERSON`，`/选择` 会渲染对应档案；`/作品` 无参数时使用当前角色/人物选择。`_resolve_subject_arg` 返回 `(id, hint, pending_results)`，多候选必须由调用方 yield——v1.4.11 修复了它在内部 `async for _ in _send_search_result(...): pass` 丢弃候选导致 `/条目`、`/剧集`、`/角色`、`/相关` 多候选完全无回复的 bug。改实体搜索/候选逻辑同步 v14 `test_entity_name_search`。
 - **人名查询走萌百（v1.4.12）**：`/人物`、`/人物 角色` 的名称路径只调 `MoegirlClient.search`，经 `_send_moegirl_entity_results`（精确标题→直接 `_send_moegirl_page`；否则萌百候选→`/选择`），**不得**回退 `search_persons/search_characters`；萌百关闭/无结果时明确提示。`/角色 <人名>` 只先做精确作品名识别（Bangumi subject search，异常/关闭可忽略），随后同样走萌百；萌百无结果才回退模糊作品候选。`/作品` 名称查询、实体候选与 `/选择` 的 `KIND_BANGUMI_CHARACTER/PERSON` 档案流程继续服务 `/作品` 与数字 ID，不要误删。`test_entity_name_search` 覆盖萌百主路径、候选 `/选择`、Bangumi 故障/关闭、数字 ID 与 `/作品`。
 - **插件展示与元数据（v1.4.13）**：`metadata.yaml` 的 `short_desc` ≤50 字、`desc` 30–120 字、单段纯文本、不含版本历史/反引号；更新日志只写 `CHANGELOG.md`；`i18n/metadata` 同步简洁英文版。`tags` ≤8 且无重复；README 保留插件市场 / 压缩包 / Git 克隆三种安装方式；不在文档中检查或记录市场上架状态（是否上架由维护者自行发布）；`PUBLISH.md` 仅维护发布/上架步骤与自检清单。对照基准：2026-12-25 AstrBot Cloud 市场 Top150 下载/120 星标插件，`desc` 中位约 56 字、标签中位 0–2。`test_market_compliance` 会拦截长简介/版本历史泄漏/标签过多。
 - **更新日志（v1.4.15）**：`CHANGELOG.md` 只写插件实际功能新增、优化、调整与修复。不写用户要求/反馈复述、调研/对比/参考过程、文档检查、验证计数与测试结果；合并同类改动，每条尽量一句话。`test_market_compliance.py::test_changelog_style` 限制总长（≤10000 字符）、最新条目（≤800 字符）与单版本条目（≤1200 字符），并禁止过程/验证类词语和小节。过程细节放在提交信息或内部文档。
-- **文档**：`README.md`/`README_EN.md` 只留概览与核心入口；完整 50 指令、配置、WebUI、FAQ 分别在 `docs/COMMANDS.md`、`CONFIGURATION.md`、`WEBUI.md`、`FAQ.md`，更新功能时同步这些文件与 README 链接。
+- **图文指南与对比卡（v1.4.16）**：`core/guide.py::build_guide_payload(locale, version)` 提供中英文内容，`cards.guide_card` + `card_guide.html` 渲染；`_impl_cmd_help` 统一出图（`纯文本` 偏好或渲染失败回退 `HELP_TEXT`/`HELP_TEXT_EN`）。裸 `/冻鳗`/`/acgn` 由 `main.py` 的 `cmd_root_help` + `_BareCommandOnly` 精确匹配（不与子指令重复触发）；模块加载时把根 `CommandGroupFilter.equals` 置 False，避免 AstrBot 对裸组名抛 `command_group_help`。**不要删除该兼容钩子**，否则裸 `/冻鳗` 会被 AstrBot 内置帮助拦截；`test_real_host.py` 用真实过滤器锁定裸入口/子指令匹配。`/对比`、`/推荐` 通过 `pending_action.kind` 自动续执行；对比数据由 `_build_compare_payload` → `cards.compare_card` → `card_compare.html`，文本降级保留旧字段并补充新信息。AniList 富字段在 `_MEDIA_FIELDS` 与 `_normalize_media`（热度、收藏、均分、标签去剧透、日期、制作、高清封面、简介）；改这些字段同步 `test_anilist_unit`、`test_guide_and_compare_upgrade`、`test_cards.py` 与真实宿主断言。
+- **文档**：`README.md`/`README_EN.md` 只留概览与核心入口；完整 50 个子指令与裸入口、配置、WebUI、FAQ 分别在 `docs/COMMANDS.md`、`CONFIGURATION.md`、`WEBUI.md`、`FAQ.md`，更新功能时同步这些文件与 README 链接。
 - **新增配置项**：只要写进 `config.schema.json`（并同步 `_conf_schema.json` / i18n），WebUI 配置页就会自动生成对应控件；带 `slider` 的 int 自动 clamp，带 `options` 的 string 自动下拉。新增 Web API 时记得在 `WebUIMixin._register_web_views` 注册并补 `test_webui_console.py` / `test_dashboard_e2e.py`。
 
 ## 提交与发布
 
 1. 修改后运行上面全部离线测试、ruff 与 `test_market_compliance.py`。
-2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`PUBLISH.md`、i18n、`README*.md` 的版本徽标与测试计数（当前 v1.4.15：离线 1302 / 合规 90 / E2E 168 / 真实宿主 71）。
+2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`PUBLISH.md`、i18n、`README*.md` 的版本徽标与测试计数（当前 v1.4.16：离线 1344 / 合规 90 / E2E 168 / 真实宿主 75）。
 3. 提交 PR 前请确认 CI（Ruff / Python 3.10+3.12 离线测试含 v1.4 / 合规 / Dashboard E2E / Real AstrBot host）全绿。
 4. 版本号遵循 SemVer：修复 → patch，新功能 → minor，破坏性变更 → major。

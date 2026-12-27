@@ -48,6 +48,18 @@ _log_failure = log_failure  # 兼容测试/旧引用
 TEMPLATE_DIR = str(Path(__file__).resolve().parent / "templates")
 
 
+class _BareCommandOnly:
+    """只匹配裸 `/冻鳗` / `/acgn`，避免与子指令 `/冻鳗 指南` 重复触发。"""
+
+    def __init__(self, raise_error: bool = True) -> None:
+        self.raise_error = raise_error
+
+    def filter(self, event: AstrMessageEvent, cfg: Any) -> bool:
+        getter = getattr(event, "get_message_str", None)
+        text = getter() if callable(getter) else getattr(event, "message_str", "")
+        return str(text or "").strip() in ("冻鳗", "acgn")
+
+
 class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixin, Star):
     """插件主体。"""
 
@@ -332,6 +344,15 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
     def acgn(self):
         """我是冻鳗糕手：ACGN 百科查询（萌娘百科 / Bangumi）"""
         pass
+
+    @filter.command("冻鳗", alias={"acgn"})
+    @filter.custom_filter(_BareCommandOnly)
+    async def cmd_root_help(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+        """查看插件使用指南（图片）"""
+        if args is not GreedyStr and to_text(args).strip():
+            return
+        async for result in self._impl_cmd_help(event):
+            yield result
 
     @acgn.command("指南", alias={"用法", "说明书", "guide"})
     async def cmd_help(self, event: AstrMessageEvent):
@@ -634,3 +655,11 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
         """猜番作答 D（无需空格：/冻鳗 猜D、/冻鳗 猜番D）"""
         async for result in self._impl_cmd_quiz(event, "D"):
             yield result
+
+
+# 裸 `/冻鳗` 由 cmd_root_help 输出图文指南：让指令组根过滤器不再抛「参数不足」帮助错误，
+# 子指令仍由各自的 CommandFilter 匹配；仅在真实 AstrBot（存在 parent_group）时生效。
+_acgn_commandable = getattr(AcgnQueryPlugin, "acgn", None)
+_acgn_group_filter = getattr(_acgn_commandable, "parent_group", None)
+if _acgn_group_filter is not None and hasattr(_acgn_group_filter, "equals"):
+    _acgn_group_filter.equals = lambda _message_str: False

@@ -31,6 +31,8 @@ TEMPLATE_FILES = {
     "quiz": "card_quiz.html",
     "digest": "card_digest.html",
     "profile": "card_profile.html",
+    "guide": "card_guide.html",
+    "compare": "card_compare.html",
 }
 
 # html_render 的截图选项（remote T2I 服务支持这些键）

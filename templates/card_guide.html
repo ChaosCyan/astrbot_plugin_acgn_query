@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=820">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 820px; margin: 0 auto; padding: 22px; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #33344a;
+    background:
+      radial-gradient(circle at 12% 6%, rgba(255,175,210,.55), transparent 42%),
+      radial-gradient(circle at 90% 9%, rgba(155,195,255,.52), transparent 44%),
+      radial-gradient(circle at 50% 100%, rgba(170,245,225,.52), transparent 50%),
+      linear-gradient(140deg, #fff6fb 0%, #eef4ff 54%, #f1fffa 100%);
+  }
+  .card { width: 776px; position: relative; background: rgba(255,255,255,.91); border: 1.5px solid #fff;
+    border-radius: 32px; box-shadow: 0 20px 52px rgba(122,140,220,.22); padding: 28px 30px 22px; overflow: hidden; }
+  .card::before, .card::after { content: ""; position: absolute; border-radius: 50%; filter: blur(10px); pointer-events: none; }
+  .card::before { width: 260px; height: 260px; left: -80px; top: -100px;
+    background: linear-gradient(135deg, #ffd9ee, #fff1d2); opacity: .62; }
+  .card::after { width: 280px; height: 280px; right: -85px; bottom: -110px;
+    background: linear-gradient(135deg, #d8e7ff, #d9fff3); opacity: .64; }
+  .inner { position: relative; z-index: 1; }
+
+  .hero { display: flex; align-items: center; gap: 18px; position: relative; }
+  .logo-wrap { flex: 0 0 82px; width: 82px; height: 82px; border-radius: 25px; padding: 3px;
+    background: linear-gradient(135deg, #ffb3d9, #9ec4ff 55%, #a6f4e1); box-shadow: 0 10px 24px rgba(150,140,255,.30); }
+  .logo-wrap img { width: 76px; height: 76px; border-radius: 22px; object-fit: cover; display: block; background: #fff; }
+  .logo-fallback { flex: 0 0 82px; width: 82px; height: 82px; border-radius: 25px; display: flex; align-items: center;
+    justify-content: center; font-size: 34px; font-weight: 900; color: #fff;
+    background: linear-gradient(135deg, #ff9ac6, #8f8bff); box-shadow: 0 10px 24px rgba(150,140,255,.30); }
+  .hero-main { flex: 1; min-width: 0; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; padding: 4px 13px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 700; color: #fff; letter-spacing: .4px;
+    background: linear-gradient(120deg, #ff8dbd, #8e8cff); box-shadow: 0 5px 14px rgba(160,140,255,.28); }
+  h1 { font-size: 32px; line-height: 1.2; margin: 8px 0 2px; letter-spacing: .5px;
+    background: linear-gradient(110deg, #ff6fb3 0%, #9a7bff 52%, #5f9dff 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { font-size: 14px; font-weight: 700; color: #5f6488; letter-spacing: .3px; }
+  .tagline { font-size: 12px; color: #9a9db5; margin-top: 4px; }
+  .hero-mark { position: absolute; right: -6px; top: -10px; font-size: 52px; font-weight: 900; letter-spacing: 2px;
+    color: rgba(139,126,255,.09); transform: rotate(4deg); font-family: "Segoe UI", system-ui, sans-serif; pointer-events: none; }
+
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-top: 17px; }
+  .step { position: relative; background: linear-gradient(145deg, #fff, #faf8ff); border: 1px solid #ece9ff;
+    border-radius: 16px; padding: 9px 11px 10px; box-shadow: 0 5px 14px rgba(140,150,220,.09); min-width: 0; }
+  .step .head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: #5a5d7c; }
+  .step .ico { font-size: 14px; }
+  .step .cmd { margin-top: 5px; font-size: 11px; font-weight: 700; color: #7a6cf5; line-height: 1.45; word-break: break-word; }
+  .step:not(:last-child)::after { content: "›"; position: absolute; right: -8px; top: 50%; transform: translateY(-52%);
+    z-index: 2; font-size: 18px; font-weight: 900; color: #c4bdf3; }
+
+  .sections { columns: 2; column-gap: 12px; margin-top: 14px; }
+  .sec { --tone: #8e8cff; --soft: #f3f1ff; --deep: #5a4fd6; position: relative; background: rgba(255,255,255,.94);
+    border: 1px solid #eceafb; border-top: 3px solid var(--tone); border-radius: 19px; padding: 12px 14px 5px;
+    box-shadow: 0 7px 18px rgba(140,150,220,.10); overflow: hidden; display: inline-block; width: 100%;
+    break-inside: avoid; margin-bottom: 12px; vertical-align: top; }
+  .sec::after { content: ""; position: absolute; right: -28px; top: -28px; width: 84px; height: 84px; border-radius: 50%;
+    background: var(--soft); opacity: .8; }
+  .sec.tone-pink { --tone: #ff7ab8; --soft: #fff0f7; --deep: #c64a88; }
+  .sec.tone-blue { --tone: #5b9dff; --soft: #eef5ff; --deep: #346bcc; }
+  .sec.tone-violet { --tone: #8a7dff; --soft: #f2f0ff; --deep: #5a4fd6; }
+  .sec.tone-rose { --tone: #ff7fa7; --soft: #fff1f5; --deep: #c44c72; }
+  .sec.tone-mint { --tone: #38c9b3; --soft: #e9fbf7; --deep: #1c9383; }
+  .sec.tone-amber { --tone: #f0aa3c; --soft: #fff7e8; --deep: #b27513; }
+  .sec-head { display: flex; align-items: center; gap: 8px; position: relative; z-index: 1; margin-bottom: 4px; }
+  .sec-icon { width: 28px; height: 28px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+    background: var(--soft); font-size: 15px; }
+  .sec-head h2 { font-size: 15px; color: var(--deep); letter-spacing: .3px; }
+  .sec-line { flex: 1; height: 1px; background: linear-gradient(90deg, var(--tone), transparent); opacity: .32; }
+  .items { position: relative; z-index: 1; }
+  .item { padding: 6px 0 6px 1px; border-bottom: 1px dashed #eeecf8; }
+  .item:last-child { border-bottom: 0; padding-bottom: 4px; }
+  .item .cmd { font-size: 12.1px; font-weight: 800; color: #414462; line-height: 1.42; word-break: break-word; }
+  .item .cmd::before { content: "› "; color: var(--tone); font-weight: 900; }
+  .item .desc { font-size: 11px; color: #979ab1; line-height: 1.45; margin-top: 2px; padding-left: 10px; }
+  .tip-line { position: relative; padding-left: 12px; font-size: 11.2px; line-height: 1.6; color: #77758c; }
+  .tip-line::before { content: "•"; position: absolute; left: 0; top: 0; color: var(--tone); font-weight: 900; }
+
+  .tips { margin-top: 12px; background: linear-gradient(120deg, #fffaf0, #fff6fb 55%, #f4f6ff); border: 1px solid #f3ead8;
+    border-radius: 18px; padding: 10px 15px 9px; }
+  .tips-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 800; color: #a27b34; margin-bottom: 4px; }
+  .tips-list { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 16px; }
+  .tip { position: relative; padding-left: 10px; font-size: 11px; line-height: 1.55; color: #77758c; }
+  .tip::before { content: "•"; position: absolute; left: 0; top: 0; color: #e4ad5a; font-weight: 900; }
+
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-top: 13px; padding-top: 10px;
+    border-top: 1px dashed #e6e6f5; font-size: 10.5px; color: #a3a6bd; }
+  .foot .wm { flex: 0 0 auto; font-size: 12px; font-weight: 800; letter-spacing: .5px;
+    background: linear-gradient(120deg, #ff7ab8, #7d8dff); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="inner">
+      <div class="hero">
+        {% if card.logo %}<div class="logo-wrap"><img src="{{ card.logo }}" alt="logo"></div>{% else %}<div class="logo-fallback">冻</div>{% endif %}
+        <div class="hero-main">
+          <span class="badge">{{ card.badge }}{% if card.version %} · v{{ card.version }}{% endif %}</span>
+          <h1>{{ card.title }}</h1>
+          <div class="sub">{{ card.subtitle }}</div>
+          <div class="tagline">{{ card.tagline }}</div>
+        </div>
+        <div class="hero-mark">GUIDE</div>
+      </div>
+
+      <div class="steps">
+        {% for step in card.steps %}
+        <div class="step">
+          <div class="head"><span class="ico">{{ step.icon }}</span><span>{{ step.title }}</span></div>
+          <div class="cmd">{{ step.cmd }}</div>
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="sections">
+        {% for sec in card.sections %}
+        <section class="sec tone-{{ sec.tone }}">
+          <div class="sec-head">
+            <span class="sec-icon">{{ sec.icon }}</span>
+            <h2>{{ sec.title }}</h2>
+            <span class="sec-line"></span>
+          </div>
+          <div class="items">
+            {% for item in sec['items'] %}
+            <div class="item">
+              <div class="cmd">{{ item.cmd }}</div>
+              {% if item.desc %}<div class="desc">{{ item.desc }}</div>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </section>
+        {% endfor %}
+        {% if card.tips %}
+        <section class="sec tone-amber tips-sec">
+          <div class="sec-head">
+            <span class="sec-icon">💡</span>
+            <h2>{{ card.tip_title }}</h2>
+            <span class="sec-line"></span>
+          </div>
+          <div class="items">
+            {% for tip in card.tips %}
+            <div class="item"><div class="tip-line">{{ tip }}</div></div>
+            {% endfor %}
+          </div>
+        </section>
+        {% endif %}
+      </div>
+
+      <div class="foot">
+        <div>{{ card.footer }}</div>
+        <div class="wm">{{ card.watermark }}</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

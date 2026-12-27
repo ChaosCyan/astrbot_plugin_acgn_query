@@ -470,10 +470,21 @@ class FakeAniList:
                 "title_native": "シュタインズ・ゲート",
                 "synonyms": [],
                 "score": 89,
+                "mean_score": 87,
                 "episodes": 24,
                 "format": "TV",
+                "status": "FINISHED",
                 "season_year": 2011,
+                "start_date": "2011-04-06",
+                "start_year": 2011,
                 "genres": ["Sci-Fi", "Thriller"],
+                "tags": ["Time Travel", "Science Fiction"],
+                "popularity": 12345,
+                "favourites": 6789,
+                "description": "未来的秋叶原，偶然的相遇。",
+                "cover": "https://example.invalid/anilist-9253-m.jpg",
+                "cover_large": "https://example.invalid/anilist-9253-l.jpg",
+                "cover_color": "#6aa6ff",
                 "site_url": "https://anilist.co/anime/9253",
                 "studios": ["White Fox"],
                 "is_adult": False,
@@ -4255,6 +4266,447 @@ def test_quiz_card_render() -> None:
     check("digest 模板空态/错误", "今天暂时没有" in empty_html and "timeout" in empty_html)
 
 
+def test_guide_and_compare_upgrade() -> None:
+    print("\n[2p] 图文指南 / 裸 /冻鳗 / 对比·推荐自动续执行 / 富信息对比卡")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+    cards_mod = importlib.import_module(f"{PACKAGE}.core.cards")
+    anilist_mod = importlib.import_module(f"{PACKAGE}.core.anilist")
+    guide_mod = importlib.import_module(f"{PACKAGE}.core.guide")
+
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), CONFIG)
+    plugin._summary["render_mode"] = "图片卡片"
+    plugin.anilist = FakeAniList()
+    rendered: dict[str, list] = {"calls": []}
+    cover_calls: list[str] = []
+
+    async def fake_render(kind, card, **kwargs):
+        rendered["calls"].append((kind, copy.deepcopy(card)))
+        return f"E:/fake/{kind}.jpg"
+
+    async def fake_uri(url, **kwargs):
+        cover_calls.append(str(url))
+        return "data:image/jpeg;base64,COVER" if url else ""
+
+    plugin.renderer.render = fake_render
+    plugin.renderer.image_uri = fake_uri
+
+    # 1) /冻鳗 指南 与裸 /冻鳗 都输出图文指南
+    ev_guide = VEvent(private=True, sender="g1")
+    run(_collect(plugin.cmd_help(ev_guide)))
+    guide_call = rendered["calls"][-1]
+    guide_card = guide_call[1]
+    check(
+        "/冻鳗 指南 输出 guide 图卡",
+        guide_call[0] == "guide"
+        and ev_guide.images == ["E:/fake/guide.jpg"]
+        and not ev_guide.outputs,
+        f"{guide_call[0]} images={ev_guide.images} outputs={ev_guide.outputs}",
+    )
+    check(
+        "指南卡含标题/版本/Logo/步骤/分组/技巧",
+        guide_card.get("title") == "我是冻鳗糕手"
+        and guide_card.get("version") == main_mod.PLUGIN_VERSION
+        and guide_card.get("logo", "").startswith("data:image/png;base64,")
+        and len(guide_card.get("steps") or []) == 4
+        and len(guide_card.get("sections") or []) >= 5
+        and len(guide_card.get("tips") or []) == 4,
+        f"version={guide_card.get('version')} sections={len(guide_card.get('sections') or [])}",
+    )
+    all_guide_cmds = "\n".join(
+        item.get("cmd", "")
+        for section in guide_card.get("sections") or []
+        for item in section.get("items") or []
+    )
+    check(
+        "指南卡覆盖搜索/详情/对比/收藏/订阅/指南",
+        all(
+            needle in all_guide_cmds
+            for needle in (
+                "/冻鳗 搜索",
+                "/冻鳗 对比",
+                "/冻鳗 想看",
+                "/冻鳗 订阅",
+                "/冻鳗 我的",
+                "/冻鳗 指南",
+            )
+        ),
+        all_guide_cmds[:240],
+    )
+
+    ev_bare = VEvent(private=True, sender="g2")
+    run(_collect(plugin.cmd_root_help(ev_bare)))
+    bare_call = rendered["calls"][-1]
+    check(
+        "裸 /冻鳗（cmd_root_help）输出 guide 图卡并停止事件",
+        bare_call[0] == "guide"
+        and ev_bare.images == ["E:/fake/guide.jpg"]
+        and ev_bare.is_stopped(),
+        f"{bare_call[0]} images={ev_bare.images} stopped={ev_bare.is_stopped()}",
+    )
+
+    ev_guard = VEvent(private=True, sender="g3")
+    run(_collect(plugin.cmd_root_help(ev_guard, "指南")))
+    check(
+        "cmd_root_help 带参数时不重复触发子指令",
+        not ev_guard.images and not ev_guard.outputs and not ev_guard.is_stopped(),
+        f"images={ev_guard.images} outputs={ev_guard.outputs}",
+    )
+
+    # 纯文本偏好仍回退到原 HELP_TEXT（保持可读文本）
+    ev_text = VEvent(private=True, sender="g4")
+    plugin._prefs[plugin._scope(ev_text)] = "纯文本"
+    run(_collect(plugin.cmd_help(ev_text)))
+    text_guide = "\n".join(ev_text.outputs)
+    check(
+        "纯文本偏好下 /指南 回退帮助文本",
+        not ev_text.images and "/冻鳗 今日新番" in text_guide and "/冻鳗 对比" in text_guide,
+        text_guide[:200],
+    )
+    plugin._prefs.pop(plugin._scope(ev_text), None)
+
+    en_guide = guide_mod.build_guide_payload("en-US", "9.9.9")
+    check(
+        "英文指南卡内容为英文命令",
+        en_guide.get("title") == "ACGN Master"
+        and any(
+            "/acgn compare" in item["cmd"] for sec in en_guide["sections"] for item in sec["items"]
+        ),
+        str(en_guide)[:160],
+    )
+
+    # 2) 多候选 /对比 → /选择 N → 自动继续对比 + 富信息对比卡
+    class MultiBgm(FakeBgm):
+        async def search(self, keyword, **kwargs):
+            self.search_calls.append(keyword)
+            return [
+                copy.deepcopy(self._brief(12345)),
+                copy.deepcopy(self._brief(50001)),
+                copy.deepcopy(self._brief(60001)),
+            ]
+
+    bgm = MultiBgm()
+    plugin.bangumi = bgm
+    plugin.anilist = FakeAniList()
+    plugin._summary["render_mode"] = "图片卡片"
+    plugin.renderer.render = fake_render
+    plugin.renderer.image_uri = fake_uri
+
+    ev_cmp = VEvent(private=True, sender="c1")
+    run(_collect_pipeline(plugin.cmd_compare(ev_cmp, "石头门"), ev_cmp))
+    cmp_text = "\n".join(ev_cmp.outputs)
+    cmp_scope = plugin._scope(ev_cmp)
+    cmp_pending = plugin.selection.get_pending(cmp_scope)
+    check(
+        "多候选 /对比 列出候选并提示选择后自动继续",
+        ev_cmp.images == ["E:/fake/options.jpg"]
+        and "自动继续「对比」" in cmp_text
+        and "已列出候选" in cmp_text,
+        f"images={ev_cmp.images} text={cmp_text[:220]}",
+    )
+    check(
+        "多候选 /对比 挂起 compare 待续操作（绑定候选与发起人）",
+        isinstance(cmp_pending, dict)
+        and cmp_pending.get("kind") == "compare"
+        and cmp_pending.get("action") == "compare"
+        and cmp_pending.get("label") == "对比"
+        and set(cmp_pending.get("candidate_ids") or []) == {"12345", "50001", "60001"}
+        and cmp_pending.get("owner") == "aiocqhttp:c1",
+        str(cmp_pending),
+    )
+
+    rendered["calls"].clear()
+    sel_cmp = VEvent(private=True, sender="c1")
+    run(_collect_pipeline(plugin.cmd_select(sel_cmp, "1"), sel_cmp))
+    sel_kinds = [kind for kind, _card in rendered["calls"]]
+    check(
+        "/选择 1 先出详情图，再自动输出对比图",
+        sel_cmp.images == ["E:/fake/subject.jpg", "E:/fake/compare.jpg"]
+        and sel_kinds == ["subject", "compare"],
+        f"images={sel_cmp.images} kinds={sel_kinds}",
+    )
+    check(
+        "自动继续对比消费 pending 且不重复",
+        plugin.selection.get_pending(cmp_scope) is None,
+        str(plugin.selection.get_pending(cmp_scope)),
+    )
+    cmp_card = rendered["calls"][-1][1]
+    check(
+        "对比卡标题/原名/副标题/双封面",
+        cmp_card.get("kind") == "compare"
+        and cmp_card.get("title") == "命运石之门"
+        and cmp_card.get("original") == "STEINS;GATE"
+        and "动画" in cmp_card.get("subtitle", "")
+        and "2011" in cmp_card.get("subtitle", "")
+        and cmp_card.get("cover_bgm", "").startswith("data:image")
+        and cmp_card.get("cover_anilist", "").startswith("data:image"),
+        f"title={cmp_card.get('title')} sub={cmp_card.get('subtitle')}",
+    )
+    sides = cmp_card.get("sides") or []
+    check(
+        "对比卡双站评分/百分制进度条/统计",
+        len(sides) == 2
+        and [s.get("name") for s in sides] == ["Bangumi", "AniList"]
+        and [s.get("score") for s in sides] == ["8.8", "89"]
+        and [s.get("unit") for s in sides] == ["/10", "/100"]
+        and [s.get("bar") for s in sides] == [88, 89]
+        and any(st.get("label") == "排名" and st.get("value") == "#8" for st in sides[0]["stats"])
+        and any("1,000" in st.get("value", "") for st in sides[0]["stats"])
+        and any(st.get("label") == "均分" and st.get("value") == "87" for st in sides[1]["stats"])
+        and any(
+            st.get("label") == "热度" and st.get("value") == "12,345" for st in sides[1]["stats"]
+        )
+        and any(
+            st.get("label") == "收藏" and st.get("value") == "6,789" for st in sides[1]["stats"]
+        ),
+        str(sides)[:420],
+    )
+    rows_by_label = {row.get("label"): row for row in cmp_card.get("rows") or []}
+    check(
+        "对比卡档案对照含排名/集数/首播/状态/制作",
+        rows_by_label.get("排名", {}).get("left") == "排名 #8"
+        and rows_by_label.get("排名", {}).get("right") == "不提供排名"
+        and rows_by_label.get("集数", {}).get("left") == "3 集"
+        and rows_by_label.get("集数", {}).get("right") == "24 集"
+        and rows_by_label.get("首播", {}).get("left") == "2011-04-06"
+        and rows_by_label.get("首播", {}).get("right") == "2011-04-06"
+        and rows_by_label.get("状态", {}).get("right") == "已完结"
+        and rows_by_label.get("制作", {}).get("right") == "White Fox",
+        str(rows_by_label)[:420],
+    )
+    check(
+        "对比卡标签/简介/评分差/来源链接/说明",
+        cmp_card.get("tags_bgm") == ["科幻", "剧情"]
+        and "Sci-Fi" in cmp_card.get("tags_anilist", [])
+        and "Time Travel" in cmp_card.get("tags_anilist", [])
+        and "测试简介" in cmp_card.get("synopsis", "")
+        and cmp_card.get("delta") == "两站评分接近"
+        and len(cmp_card.get("links") or []) == 2
+        and "百分制" in cmp_card.get("note", ""),
+        f"tags={cmp_card.get('tags_anilist')} delta={cmp_card.get('delta')} links={len(cmp_card.get('links') or [])}",
+    )
+    check(
+        "对比卡封面分别下载 Bangumi 图与 AniList 大图",
+        any("12345.jpg" in url for url in cover_calls)
+        and any("anilist-9253-l.jpg" in url for url in cover_calls),
+        str(cover_calls[-6:]),
+    )
+
+    # 模板实际渲染（Jinja2）与收藏写卡一致性
+    import jinja2
+
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(_TEMPLATE_DIR)), autoescape=False)
+    html_compare = env.get_template("card_compare.html").render(card=cmp_card)
+    check(
+        "对比模板渲染评分/统计/标签/简介/封面",
+        all(
+            needle in html_compare
+            for needle in (
+                "多站评分对比",
+                "命运石之门",
+                "STEINS;GATE",
+                "8.8",
+                "89",
+                "排名 #8",
+                "White Fox",
+                "Time Travel",
+                "两站评分接近",
+                "测试简介",
+                "我是冻鳗糕手",
+                "data:image/jpeg;base64,COVER",
+            )
+        )
+        and "width: 776px" in html_compare
+        and "min-height: 100vh" in html_compare,
+        html_compare[:260],
+    )
+    html_guide = env.get_template("card_guide.html").render(
+        card=cards_mod.guide_card(
+            guide_mod.build_guide_payload("zh-CN", main_mod.PLUGIN_VERSION),
+            logo=guide_card.get("logo", ""),
+        )
+    )
+    check(
+        "指南模板渲染标题/步骤/分组/技巧/Logo",
+        all(
+            needle in html_guide
+            for needle in (
+                "我是冻鳗糕手",
+                "ACGN 综合使用指南",
+                "GUIDE",
+                "搜索与选择",
+                "发现与互动",
+                "小技巧",
+                "data:image/png;base64,",
+                "width: 776px",
+                "min-height: 100vh",
+            )
+        ),
+        html_guide[:260],
+    )
+
+    # 再次 /选择 1 只出详情，不重复对比
+    rendered["calls"].clear()
+    sel_again = VEvent(private=True, sender="c1")
+    run(_collect_pipeline(plugin.cmd_select(sel_again, "1"), sel_again))
+    check(
+        "再次 /选择 不重复自动对比",
+        sel_again.images == ["E:/fake/subject.jpg"]
+        and [kind for kind, _c in rendered["calls"]] == ["subject"],
+        f"images={sel_again.images} kinds={[k for k, _c in rendered['calls']]}",
+    )
+
+    # 3) 文本降级仍保留原有字段并补充新信息
+    async def _no_render(*args, **kwargs):
+        return None
+
+    plugin.renderer.render = _no_render
+    ev_cmp_text = VEvent(private=True, sender="c2")
+    run(_collect(plugin.cmd_compare(ev_cmp_text, "12345")))
+    direct_text = "\n".join(ev_cmp_text.outputs)
+    check(
+        "/对比 文本降级保留完整信息",
+        all(
+            needle in direct_text
+            for needle in (
+                "Bangumi：8.8 分",
+                "AniList：89/100",
+                "均分 87",
+                "热度 12,345",
+                "收藏 6,789",
+                "制作：White Fox",
+                "两站评分接近",
+                "简介：测试简介",
+            )
+        ),
+        direct_text[:420],
+    )
+    plugin.renderer.render = fake_render
+
+    # 4) 群聊中他人 /选择 不代为执行发起人的对比
+    plugin.bangumi = MultiBgm()
+    plugin.anilist = FakeAniList()
+    g_cmp = VEvent(private=False, group="888", sender="a1")
+    run(_collect_pipeline(plugin.cmd_compare(g_cmp, "石头门"), g_cmp))
+    g_scope = plugin._scope(g_cmp)
+    g_pending = plugin.selection.get_pending(g_scope)
+    check(
+        "群聊 /对比 待续操作绑定发起人",
+        isinstance(g_pending, dict)
+        and g_pending.get("kind") == "compare"
+        and g_pending.get("owner") == "aiocqhttp:a1",
+        str(g_pending),
+    )
+    g_sel = VEvent(private=False, group="888", sender="b2")
+    run(_collect_pipeline(plugin.cmd_select(g_sel, "2"), g_sel))
+    check(
+        "群聊他人 /选择 仅看详情，不代为自动对比",
+        g_sel.images == ["E:/fake/subject.jpg"] and plugin.selection.get_pending(g_scope) is None,
+        f"images={g_sel.images} pending={plugin.selection.get_pending(g_scope)}",
+    )
+
+    # 5) /推荐 多候选同样在选择后自动继续
+    plugin.bangumi = MultiBgm()
+    plugin.anilist = FakeAniList()
+    rec_ev = VEvent(private=True, sender="r1")
+    run(_collect_pipeline(plugin.cmd_recommend(rec_ev, "魂环"), rec_ev))
+    rec_scope = plugin._scope(rec_ev)
+    rec_pending = plugin.selection.get_pending(rec_scope)
+    check(
+        "多候选 /推荐 挂起 recommend 待续并提示自动继续",
+        rec_ev.images == ["E:/fake/options.jpg"]
+        and isinstance(rec_pending, dict)
+        and rec_pending.get("kind") == "recommend"
+        and "自动继续「推荐」" in "\n".join(rec_ev.outputs),
+        f"pending={rec_pending} outputs={rec_ev.outputs[:2]}",
+    )
+    rendered["calls"].clear()
+    rec_sel = VEvent(private=True, sender="r1")
+    run(_collect_pipeline(plugin.cmd_select(rec_sel, "2"), rec_sel))
+    rec_kinds = [kind for kind, _card in rendered["calls"]]
+    rec_card = rendered["calls"][-1][1] if rendered["calls"] else {}
+    check(
+        "/选择 2 先出详情再自动出相似推荐",
+        rec_sel.images == ["E:/fake/subject.jpg", "E:/fake/list.jpg"]
+        and rec_kinds == ["subject", "list"]
+        and rec_card.get("kind") == "相似推荐"
+        and rec_card.get("title") == "《追番动画》的相似作品"
+        and any(row.get("main") == "Rec Alpha" for row in rec_card.get("rows") or [])
+        and plugin.selection.get_pending(rec_scope) is None
+        and plugin.anilist.rec_calls[-1][0] == 9253,
+        f"images={rec_sel.images} kinds={rec_kinds} rec_calls={plugin.anilist.rec_calls}",
+    )
+
+    # 6) AniList 富字段归一化（含封面大图/标签去剧透/日期/热度）
+    norm = anilist_mod._normalize_media(
+        {
+            "id": 9253,
+            "type": "ANIME",
+            "title": {
+                "romaji": "Steins;Gate",
+                "english": "Steins;Gate",
+                "native": "シュタインズ・ゲート",
+            },
+            "averageScore": 89,
+            "meanScore": 87,
+            "episodes": 24,
+            "format": "TV",
+            "status": "FINISHED",
+            "seasonYear": 2011,
+            "startDate": {"year": 2011, "month": 4, "day": 6},
+            "endDate": {"year": 2011, "month": 9, "day": 27},
+            "genres": ["Sci-Fi", "Thriller"],
+            "tags": [
+                {"name": "Time Travel", "rank": 99, "isMediaSpoiler": False},
+                {"name": "Spoiler Tag", "rank": 98, "isMediaSpoiler": True},
+                {"name": "Science Fiction", "rank": 95, "isMediaSpoiler": False},
+            ],
+            "popularity": 12345,
+            "favourites": 6789,
+            "description": "未来的秋叶原。",
+            "duration": 24,
+            "source": "VISUAL_NOVEL",
+            "coverImage": {
+                "extraLarge": "https://example.invalid/al-xl.jpg",
+                "large": "https://example.invalid/al-l.jpg",
+                "medium": "https://example.invalid/al-m.jpg",
+            },
+            "siteUrl": "https://anilist.co/anime/9253",
+            "studios": {"nodes": [{"name": "White Fox"}]},
+        }
+    )
+    check(
+        "AniList 富字段归一化：封面/热度/标签/日期/简介",
+        isinstance(norm, dict)
+        and norm.get("cover_large") == "https://example.invalid/al-xl.jpg"
+        and norm.get("popularity") == 12345
+        and norm.get("favourites") == 6789
+        and norm.get("start_date") == "2011-04-06"
+        and norm.get("end_date") == "2011-09-27"
+        and norm.get("start_year") == 2011
+        and norm.get("description") == "未来的秋叶原。"
+        and "Time Travel" in (norm.get("tags") or [])
+        and "Spoiler Tag" not in (norm.get("tags") or [])
+        and norm.get("duration") == 24
+        and norm.get("source") == "VISUAL_NOVEL",
+        str(norm)[:420],
+    )
+    check(
+        "AniList GraphQL 查询请求富字段",
+        all(
+            field in anilist_mod._MEDIA_FIELDS
+            for field in (
+                "popularity",
+                "favourites",
+                "description(",
+                "tags {",
+                "startDate {",
+                "extraLarge",
+            )
+        ),
+        anilist_mod._MEDIA_FIELDS[:300],
+    )
+
+
 def main() -> int:
     print("=" * 60)
     print("astrbot_plugin_acgn_query :: v1.4 feature tests")
@@ -4276,6 +4728,7 @@ def main() -> int:
     test_profile_unit()
     test_commands()
     test_quiz_card_render()
+    test_guide_and_compare_upgrade()
     print("\n" + "=" * 60)
     print(f"RESULT: {PASS} passed, {FAIL} failed")
     print("=" * 60)
