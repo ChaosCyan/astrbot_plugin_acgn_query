@@ -1,8 +1,8 @@
 {
   "metadata": {
     "display_name": "ACGN Master",
-    "short_desc": "ACGN helper: anime & character lookup, Bangumi shelf, daily anime, image search, quiz.",
-    "desc": "ACGN companion for AstrBot: search Moegirlpedia, Bangumi and AniList for titles, characters and cast via natural language or /冻鳗 commands; manage your Bangumi shelf, subscribe to daily anime, search screenshots with trace.moe, play guess-the-anime and compare ratings."
+    "short_desc": "No API key: anime & cast lookup, Bangumi shelf, daily anime, image search and quiz.",
+    "desc": "Anime & ACGN companion for AstrBot: look up anime, characters and cast via Moegirlpedia, Bangumi and AniList; track your Bangumi shelf, get daily anime digests, search screenshots with trace.moe, play guess-the-anime and compare ratings. Slash commands work directly—no LLM or API key required."
   },
   "config": {
     "enable": {

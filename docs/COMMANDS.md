@@ -1,6 +1,6 @@
 # 指令全表与 LLM 工具
 
-> 适用于 **v1.4.17** · 共 **50 个 `/冻鳗` 子指令**；另有裸 `/冻鳗`（= `/冻鳗 指南`）与指令组本身。`/冻鳗` 的兼容别名是 `/acgn`；前缀以你 AstrBot 的 `wake_prefix` 为准（`/`、`.`、`。` 等）。
+> 适用于 **v1.4.18** · 共 **50 个 `/冻鳗` 子指令**；另有裸 `/冻鳗`（= `/冻鳗 指南`）与指令组本身。`/冻鳗` 的兼容别名是 `/acgn`；前缀以你 AstrBot 的 `wake_prefix` 为准（`/`、`.`、`。` 等）。
 
 **通用约定**
 
@@ -108,6 +108,7 @@
 - **`/对比`、`/推荐` 自动续执行**：`_resolve_bangumi_target(..., pending_action=...)` 通用化，`pending_action.kind` 支持 `collection` / `compare` / `recommend`；`/选择 N` 经 `_take_pending_action` 校验候选与发起人后，先出详情，再自动继续对应操作。候选提示会写明「自动继续「对比」/「推荐」」；推荐与收藏写一样仅执行一次。
 - **对比图卡 `card_compare.html`**：Bangumi / AniList 双封面、百分制评分条与两站评分差、评分人数/排名/均分/热度/收藏、档案表、双站标签、Bangumi 简介（缺省取 AniList 简介）、来源链接与说明；AniList 未匹配时仍出卡并保留 Bangumi 数据。文本降级保留原有字段并补充均分/热度/收藏/制作信息。
 - **AniList 富字段**：GraphQL 请求新增 `popularity`、`favourites`、`description(asHtml: false)`、`tags { name rank isMediaSpoiler }`、`startDate` / `endDate`、`duration`、`source`、`coverImage { extraLarge large medium color }`；`_normalize_media` 过滤剧透标签并归一化 `cover_large` / `start_date` / `start_year` 等字段，旧调用方不受影响。
+- **零门槛与传播入口（v1.4.18）**：指南卡底部新增「零门槛：指令无需 LLM / API Key」与「插件市场搜『我是冻鳗糕手』」提示条；帮助文本与 FAQ 明确核心指令无需 LLM/API Key/登录，自然语言问答和 Bangumi 个人书架为可选增强。
 
 **以图搜番卡片（v1.4.17）**
 

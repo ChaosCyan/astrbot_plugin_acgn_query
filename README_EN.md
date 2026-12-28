@@ -4,10 +4,10 @@
 
 # ACGN Master
 
-**An ACGN companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
+**An ACGN & anime companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.17-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.18-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -16,19 +16,34 @@
 
 </div>
 
+> **Zero setup**: no LLM, API key or login needed for slash commands — install AstrBot, then send `/冻鳗`, `/冻鳗 以图搜番` or `/冻鳗 猜番`. Natural-language Q&A and the Bangumi shelf are optional extras. (Image cards require AstrBot's T2I `remote` strategy; failures fall back to text automatically.)
+
 AstrBot's ACGN toolkit: four-source lookups, a Bangumi shelf, daily Japanese-anime digests, screenshot search and guess-the-anime quizzes — results rendered as image cards.
+
+<p align="center">
+  <img src="docs/screenshots/cards-showcase.gif" alt="ACGN Master card showcase" width="600">
+</p>
+<p align="center"><sub>Real card output: screenshot search / rating comparison / visual guide / subject detail / daily anime</sub></p>
+
+**Three steps to start**:
+
+1. **Install**: AstrBot dashboard → Plugins → Plugin Market, search “我是冻鳗糕手” (or `acgn`), install and reload.
+2. **Try**: send `/冻鳗` for the visual guide; send `/冻鳗 以图搜番` with a screenshot, or `/冻鳗 猜番` to start a group quiz.
+3. **Optional**: connect an LLM for natural-language Q&A, or DM `/冻鳗 登录` to manage your Bangumi shelf.
 
 **Quick links**: [Preview](#preview) · [What you can do](#what-you-can-do) · [Installation](#installation) · [Quick start](#quick-start) · [Core commands](#core-commands) · [Configuration](#configuration) · [WebUI console](#webui-console) · [Troubleshooting](#troubleshooting) · [Development & docs](#development-tests--contributing)
 
 ## Preview
 
-| Subject detail card | Moegirlpedia article card |
+| Screenshot search | Rating comparison |
 | :---: | :---: |
-| ![Subject detail card](docs/screenshots/subject-card.jpg) | ![Moegirlpedia article card](docs/screenshots/moegirl-card.jpg) |
-| **Bangumi profile card** | **Today's Japanese-anime digest** |
-| ![Bangumi profile card](docs/screenshots/profile-card.jpg) | ![Today's Japanese-anime digest](docs/screenshots/digest-card.jpg) |
-| **WebUI overview** | **Per-session subscriptions** |
-| ![WebUI overview](docs/screenshots/console-overview.jpg) | ![Per-session subscriptions](docs/screenshots/console-subscriptions.jpg) |
+| ![Screenshot search card](docs/screenshots/image-search-card.jpg) | ![Rating comparison card](docs/screenshots/compare-card.jpg) |
+| **Visual command guide** | **Subject detail card** |
+| ![Visual command guide](docs/screenshots/guide-card.jpg) | ![Subject detail card](docs/screenshots/subject-card.jpg) |
+| **Moegirlpedia article card** | **Today's Japanese-anime digest** |
+| ![Moegirlpedia article card](docs/screenshots/moegirl-card.jpg) | ![Today's Japanese-anime digest](docs/screenshots/digest-card.jpg) |
+| **Bangumi profile card** | **WebUI overview** |
+| ![Bangumi profile card](docs/screenshots/profile-card.jpg) | ![WebUI overview](docs/screenshots/console-overview.jpg) |
 
 > More screenshots: [docs/screenshots/](docs/screenshots/).
 
@@ -58,7 +73,7 @@ Dependencies: `aiohttp` and `Pillow` ship with AstrBot (missing Pillow falls bac
 
 ## Quick start
 
-`text
+```text
 /冻鳗 番组 命运石之门     # multiple matches → candidate card
 /冻鳗 选择 1               # pick one → subject detail card
 /冻鳗 剧集                 # reuse the selection → list card
@@ -67,7 +82,7 @@ Dependencies: `aiohttp` and `Pillow` ship with AstrBot (missing Pillow falls bac
 /冻鳗 人物 花泽香菜        # person name search on Moegirlpedia
 /冻鳗 状态                 # sources/tools/status
 /冻鳗 指南                 # visual command guide (bare /冻鳗 works too)
-`
+```
 
 Natural language examples (the model must support function calling): "Steins;Gate rating?" · "Who is Misaka Mikoto?" · "What airs today?"
 `/冻鳗` is also available as `/acgn`; common subcommands have English aliases such as `/acgn search` and `/acgn guide`. Send `/冻鳗` alone (or `/冻鳗 指南`) for a visual command cheat sheet. WebUI: AstrBot plugin page → **我是冻鳗糕手**.
@@ -170,7 +185,7 @@ Full FAQ (accounts, collections, subscriptions, WebUI, cards, gateway, upgrade/m
 ## Development, tests & contributing
 
 - CI: `ruff` + Python 3.10/3.12 offline tests + market compliance + Dashboard E2E + real AstrBot 4.30.5 host.
-- v1.4.17 snapshot: **1386** offline checks (including **91** market-compliance checks); **168** Dashboard E2E checks; **75** real AstrBot 4.30.5 host checks; `ruff` clean.
+- v1.4.18 snapshot: **1393** offline checks (including **92** market-compliance checks); **168** Dashboard E2E checks; **75** real AstrBot 4.30.5 host checks; `ruff` clean.
 - Dev setup, test commands, architecture and the full directory tree: **[CONTRIBUTING.md](CONTRIBUTING.md)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Credits & data sources

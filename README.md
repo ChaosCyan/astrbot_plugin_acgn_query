@@ -4,10 +4,10 @@
 
 # 我是冻鳗糕手
 
-**AstrBot 的 ACGN 综合助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
+**AstrBot 的 ACGN 追番助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.17-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.18-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -16,19 +16,34 @@
 
 </div>
 
-为 AstrBot 提供 ACGN 查询、Bangumi 个人书架、每日日漫新番、以图搜番与猜番；查询结果可渲染为图片卡片。
+> **零门槛上手**：不配 LLM、不填 API Key、不用登录，装好 AstrBot 后直接发 `/冻鳗`、`/冻鳗 以图搜番`、`/冻鳗 猜番` 就能用；自然语言问答与 Bangumi 个人书架是可选增强。（图片卡片需 AstrBot 的 T2I 使用 remote 策略，渲染失败会自动回退文字。）
+
+为 AstrBot 提供动漫/番剧查询、Bangumi 个人书架、每日日漫新番、以图搜番与猜番；查询结果可渲染为图片卡片。
+
+<p align="center">
+  <img src="docs/screenshots/cards-showcase.gif" alt="我是冻鳗糕手卡片效果轮播" width="600">
+</p>
+<p align="center"><sub>真实卡片效果轮播：以图搜番 / 多站评分对比 / 图文指南 / 作品详情 / 今日新番</sub></p>
+
+**三步上手**：
+
+1. **装**：AstrBot 面板 → 插件 → 插件市场，搜索「我是冻鳗糕手」安装并重载；
+2. **试**：群里发 `/冻鳗` 看图文指南；发 `/冻鳗 以图搜番` + 截图，或 `/冻鳗 猜番` 开局；
+3. **可选**：需要自然语言问答再接 LLM；要管理个人书架再私聊 `/冻鳗 登录`。
 
 **快速导航**：[效果预览](#效果预览) · [能做什么](#能做什么) · [安装](#安装) · [快速上手](#快速上手) · [核心指令](#核心指令) · [配置](#配置) · [WebUI 控制台](#webui-控制台) · [常见问题](#常见问题) · [文档与更新](#开发测试与贡献)
 
 ## 效果预览
 
-| 作品详情卡 | 萌百条目卡 |
+| 以图搜番 | 多站评分对比 |
 | :---: | :---: |
-| ![作品详情卡](docs/screenshots/subject-card.jpg) | ![萌百条目卡](docs/screenshots/moegirl-card.jpg) |
-| **个人主页卡** | **今日日漫新番** |
-| ![Bangumi 个人主页卡](docs/screenshots/profile-card.jpg) | ![今日日漫新番图](docs/screenshots/digest-card.jpg) |
-| **WebUI 总览** | **逐会话订阅管理** |
-| ![WebUI 总览](docs/screenshots/console-overview.jpg) | ![逐会话订阅管理](docs/screenshots/console-subscriptions.jpg) |
+| ![以图搜番卡片](docs/screenshots/image-search-card.jpg) | ![多站评分对比卡](docs/screenshots/compare-card.jpg) |
+| **图文使用指南** | **作品详情卡** |
+| ![图文使用指南](docs/screenshots/guide-card.jpg) | ![作品详情卡](docs/screenshots/subject-card.jpg) |
+| **萌百条目卡** | **今日日漫新番** |
+| ![萌百条目卡](docs/screenshots/moegirl-card.jpg) | ![今日日漫新番图](docs/screenshots/digest-card.jpg) |
+| **Bangumi 个人主页卡** | **WebUI 总览** |
+| ![Bangumi 个人主页卡](docs/screenshots/profile-card.jpg) | ![WebUI 总览](docs/screenshots/console-overview.jpg) |
 
 > 更多截图：[docs/screenshots/](docs/screenshots/)。
 
@@ -58,7 +73,7 @@
 
 ## 快速上手
 
-`text
+```text
 /冻鳗 番组 命运石之门     # 多候选 → 候选卡
 /冻鳗 选择 1               # 选定 → 作品详情卡
 /冻鳗 剧集                 # 复用已选条目 → 列表卡
@@ -67,7 +82,7 @@
 /冻鳗 人物 花泽香菜        # 按人物名搜萌娘百科
 /冻鳗 状态                 # 数据源/工具/运行状态
 /冻鳗 指南                 # 图文使用指南（裸 /冻鳗 同效）
-`
+```
 
 自然语言示例（模型需支持 function calling）：「命运石之门评分多少？」「御坂美琴是谁？」「今天有什么新番？」
 `/冻鳗` 也可写作 `/acgn`；常用子指令有英文别名（如 `/acgn search`、`/acgn guide`）。单独发送 `/冻鳗` 或 `/冻鳗 指南` 会输出一份精美的图文指令速查图。WebUI：AstrBot 插件页 →「我是冻鳗糕手」。
@@ -171,7 +186,7 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 ## 开发、测试与贡献
 
 - CI：`ruff` + Python 3.10/3.12 离线测试 + 合规自检 + Dashboard E2E + 真实 AstrBot 4.30.5 宿主。
-- v1.4.17 快照：离线 **1386** 项（含市场合规 **91** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **75** 项；`ruff` 检查通过。
+- v1.4.18 快照：离线 **1393** 项（含市场合规 **92** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **75** 项；`ruff` 检查通过。
 - 开发环境、测试命令、架构与完整目录树 → **[CONTRIBUTING.md](CONTRIBUTING.md)**；历史设计审计 → [docs/OPTIMIZATION_AUDIT.md](docs/OPTIMIZATION_AUDIT.md)；版本记录 → [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与数据来源

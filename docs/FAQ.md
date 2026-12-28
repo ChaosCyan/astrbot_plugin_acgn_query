@@ -1,11 +1,14 @@
 # 常见问题与排错（FAQ）
 
-> 适用于 **v1.4.17**。这里只写当前行为；历史修复故事见 [CHANGELOG.md](../CHANGELOG.md)。
+> 适用于 **v1.4.18**。这里只写当前行为；历史修复故事见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 安装、平台与指令
 
 **Q：需要什么版本？支持哪些平台？**
 AstrBot **≥4.16** 可运行聊天功能；WebUI 控制台 / 插件 Web API 需要 **≥4.30**（已在 4.30.5 实测，旧版自动跳过硬依赖）。支持 `aiocqhttp`、`qq_official`、`telegram`、`discord`、`lark`、`wecom`、`slack`、`kook`、`satori`、`misskey`、`webchat`。主动推送能力取决于平台适配器（见下方订阅问题）。
+
+**Q：一定要配 LLM 或 API Key 吗？**
+不用。查番、以图搜番、猜番、每日新番、对比、排行榜与书架查看等核心指令直接调用公开数据源，**无需 LLM、API Key 或 Bangumi 登录**；只有自然语言问答需要接一个支持 function calling 的 LLM，写入个人书架才需要私聊绑定 Bangumi 令牌。图片卡片需要 AstrBot 的 T2I 使用 remote 策略，渲染失败会自动回退文字。
 
 **Q：为什么没有 `/冻鳗 帮助`？**
 `帮助`/`help` 是最容易重名的通用指令。本插件用 `/冻鳗 指南`（别名 `用法`、`说明书`、`guide`），单独发送 `/冻鳗` 或 `/acgn` 也会输出同一份**图文使用指南**；渲染不可用或当前会话为 `纯文本` 偏好时回退为原帮助文本。未知子命令不会由插件处理，按 AstrBot 规则可能落到 LLM。

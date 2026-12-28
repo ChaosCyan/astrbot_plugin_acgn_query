@@ -334,6 +334,7 @@ def test_image_search_card() -> None:
         and card["links"][1]["text"] == "anilist.co/anime/9253"
         and "今日剩余 97/100 次" in card["foot_note"],
     )
+    check("图卡带插件市场入口", "我是冻鳗糕手" in card["market_hint"], card["market_hint"])
 
     # 仅 trace.moe 数据（补充档案都失败）也能成卡；同作品不同片段可展示
     matches = sample_trace_result()["matches"]
@@ -511,6 +512,8 @@ def test_templates() -> None:
                 "发现与互动",
                 "小技巧",
                 "data:image/png;base64,LOGO",
+                "零门槛：指令无需 LLM / API Key",
+                "插件市场搜「我是冻鳗糕手」",
             )
         ),
     )
@@ -628,6 +631,8 @@ def test_templates() -> None:
                 "Other Show",
                 "同一作品 · 另一处命中",
                 "今日剩余 97/100 次",
+                "插件市场",
+                "搜「我是冻鳗糕手」",
                 "我是冻鳗糕手",
             )
         ),

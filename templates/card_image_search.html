@@ -161,6 +161,8 @@
     border: 1px solid #efedfa; border-radius: 999px; padding: 3px 9px; max-width: 100%; }
   .link b { color: #70739b; font-weight: 900; }
   .link .u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+  .link.promo { background: linear-gradient(120deg, #fff2f8, #f1f5ff); border-color: #ebe4ff; color: #6b5b95; font-weight: 700; }
+  .link.promo b { color: #8a6bc9; }
   .foot { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-top: 9px;
     font-size: 10px; color: #a3a6bd; }
   .foot .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 560px; }
@@ -295,9 +297,10 @@
       </div>
       {% endif %}
 
-      {% if card.links %}
+      {% if card.links or card.market_hint %}
       <div class="links-row">
         {% for link in card.links %}<span class="link"><b>{{ link.label }}</b><span class="u">{{ link.text }}</span></span>{% endfor %}
+        {% if card.market_hint %}<span class="link promo"><b>🔎 插件市场</b><span class="u">{{ card.market_hint }}</span></span>{% endif %}
       </div>
       {% endif %}
 

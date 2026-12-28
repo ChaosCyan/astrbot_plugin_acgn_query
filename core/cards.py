@@ -768,6 +768,7 @@ def image_search_card(
         "alternates": alternates,
         "alternates_title": esc(alternates_title),
         "links": links,
+        "market_hint": esc("搜「我是冻鳗糕手」"),
         "quota_text": esc(quota_text),
         "warning": clip(warning, 90),
         "foot_note": esc(" · ".join(foot_parts) or "trace.moe 截图匹配"),
@@ -967,6 +968,7 @@ def guide_card(payload: dict[str, Any], *, logo: str = "") -> dict:
             }
         )
     tips = [esc(tip) for tip in (payload.get("tips") or []) if to_text(tip).strip()]
+    promo = payload.get("promo") if isinstance(payload.get("promo"), dict) else {}
     logo_uri = to_text(logo)
     if not logo_uri.startswith("data:image/"):
         logo_uri = ""
@@ -983,6 +985,8 @@ def guide_card(payload: dict[str, Any], *, logo: str = "") -> dict:
         "tips": tips,
         "tip_title": esc(payload.get("tip_title") or "小技巧"),
         "footer": esc(payload.get("footer") or ""),
+        "promo_left": esc(promo.get("left") or ""),
+        "promo_right": esc(promo.get("right") or ""),
         "watermark": to_text(payload.get("watermark") or "我是冻鳗糕手"),
     }
 

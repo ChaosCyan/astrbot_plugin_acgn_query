@@ -2072,7 +2072,7 @@ class FeatureCommandsMixin:
             items=card_items,
             total=int(payload.get("total") or 0),
             error=to_text(payload.get("calendar_error")),
-            footer="回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 手动查看",
+            footer="回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 · 插件市场搜「我是冻鳗糕手」",
         )
         text = compose_digest(
             payload.get("calendar_days"),

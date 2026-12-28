@@ -233,6 +233,14 @@ def test_metadata(strict: bool) -> None:
         "`" not in desc and "\n" not in desc.strip(),
         desc[:80],
     )
+    check(
+        "tags/简介覆盖追番/动漫/动画/QQ机器人并强调免 Key",
+        {"追番", "动漫", "动画", "QQ机器人"} <= set(tags)
+        and "追番" in desc
+        and "动漫" in desc
+        and "指令模式无需 LLM / API Key" in desc,
+        str(tags),
+    )
 
     text = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
     hits = [p for p in PLACEHOLDERS if p in text]

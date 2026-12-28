@@ -10,6 +10,7 @@ HELP_TEXT = f"""🎀 我是冻鳗糕手 {PLUGIN_VERSION}
 【指令前缀】/冻鳗（也可用 /acgn）
 各子指令都有中文与英文两种写法，任选其一。
 发送 /冻鳗 或 /冻鳗 指南，可查看一份图文使用指南。
+💡 零门槛：以下指令无需 LLM / API Key、无需登录即可使用；自然语言问答与 Bangumi 个人书架为可选增强。
 
 ────── 第一步：搜索（可能有多个候选）──────
 /冻鳗 搜索 <关键词>          同时搜萌娘百科 + Bangumi
@@ -93,6 +94,7 @@ HELP_TEXT_EN = f"""🎀 ACGN Master {PLUGIN_VERSION}
 【Prefix】/冻鳗 (alias /acgn)
 Subcommands accept Chinese or English aliases.
 Send /acgn or /acgn guide to open the visual command guide.
+💡 Zero setup: slash commands need no LLM, API key or login; natural-language Q&A and the Bangumi shelf are optional extras.
 
 ────── Step 1: Search (multiple candidates possible) ──────
 /acgn search <keyword>        Search Moegirlpedia + Bangumi

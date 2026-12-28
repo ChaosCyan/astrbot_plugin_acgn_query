@@ -8,10 +8,10 @@
 | --- | --- |
 | `plugin_id`（`author/name`） | `ChaosCyan/astrbot_plugin_acgn_query`（发布后保持稳定） |
 | `author` / `repo` | `ChaosCyan` / <https://github.com/ChaosCyan/astrbot_plugin_acgn_query> |
-| 元数据版本 | `v1.4.17`（`metadata.yaml`、`constants.py`、README 徽标、i18n、CHANGELOG 同步） |
+| 元数据版本 | `v1.4.18`（`metadata.yaml`、`constants.py`、README 徽标、i18n、CHANGELOG 同步） |
 | 分类 / 平台 / 版本 | `utility`、11 个官方 `support_platforms` key、`astrbot_version: ">=4.16,<5"` |
-| 市场简介 | `short_desc` 48 字（卡片一句话）；`desc` 86 字（详情页）；版本历史只放 `CHANGELOG.md` |
-| 标签 | `ACGN`、`二次元`、`番剧`、`Bangumi`、`萌娘百科`、`以图搜番`、`猜番`（≤ 8） |
+| 市场简介 | `short_desc` 50 字（卡片一句话）；`desc` 112 字（详情页）；版本历史只放 `CHANGELOG.md` |
+| 标签 | `二次元`、`番剧`、`追番`、`动漫`、`动画`、`QQ机器人`、`Bangumi`、`以图搜番`（≤ 8） |
 | Logo / 许可证 | `logo.png` 256×256 RGBA PNG / MIT（`LICENSE`） |
 
 元数据结构、简介长度、标签数量与中英文一致性由 `tests/test_market_compliance.py` 自动校验：
@@ -51,12 +51,12 @@ git push origin vX.Y.Z
 - [ ] **简介保持精简**：`short_desc` ≤ 50 字、`desc` 30–120 字、纯文本单段、不含版本历史 / 更新日志 / 反引号；`i18n.en-US` 同步简洁版本；
 - [ ] `tags` ≤ 8 个、无重复；`category: utility`；`support_platforms` 均为官方 key；
 - [ ] `logo.png` 存在（256×256）；`views` 指向存在的视图文件；
-- [ ] 压缩包 **< 16MB**（当前约 2.2MB）；包内无 `__pycache__`、`.git`、`.venv`、`tests/_preview`；
+- [ ] 压缩包 **< 16MB**（当前约 3.2MB，含 README 首屏卡片轮播与截图）；包内无 `__pycache__`、`.git`、`.venv`、`tests/_preview`；
 - [ ] `README.md` 含功能介绍、安装（插件市场 / 压缩包 / Git 克隆）、配置、指令、常见问题与许可证；
 - [ ] `CHANGELOG.md` 只记录功能更新、优化与修复（无需求复述、调研/对比过程、验证计数），整体精简；由合规测试检查；
 - [ ] `LICENSE` 存在（MIT）；`requirements.txt` 仅列必要依赖（`aiohttp`；AstrBot 本体已含 `aiohttp` 与 Pillow）；
 - [ ] 运行 `ruff check .`、`ruff format --check .`、`tests/test_market_compliance.py --strict` 与全部测试通过；
-  - 当前基线：离线 **1386** 项（含市场合规 **91** 项）、Dashboard E2E **168** 项、真实 AstrBot 4.30.5 宿主 **75** 项。
+  - 当前基线：离线 **1393** 项（含市场合规 **92** 项）、Dashboard E2E **168** 项、真实 AstrBot 4.30.5 宿主 **75** 项。
 
 ## 4. 版本升级流程
 
@@ -68,7 +68,7 @@ git push origin vX.Y.Z
 ## 5. v1.4.13 起的展示规范调整（对照市场头部插件）
 
 - 对照 AstrBot Cloud 当前 Top 150 下载 / Top 120 星标插件（`/api/v1/market/plugins` 快照）：头部 `desc` 中位数约 **56 字**（P90 约 145–191 字），此前本插件 `desc` 为 **1312 字**且混入 v1.4.7–v1.4.12 更新日志 → 已精简为 **86 字**、`short_desc` **48 字**，版本历史仅保留在 `CHANGELOG.md`；
-- 头部大多 `tags` 为 0–4 个（少数 8–22），此前本插件为 10 个且中英重复 → 已精简为 7 个；
+- 头部大多 `tags` 为 0–4 个（少数 8–22），本插件保留 8 个上限，聚焦追番/动漫/动画/QQ机器人等高意图搜索词；
 - 头部 `support_platforms` 多数省略或只列已测试平台；本插件保留 11 个官方 key（均为已声明且文档注明主动推送限制的平台）；
 - `category: utility` 与新版 plugin-new 推荐分类及同类百科/查询插件（如梗百科）一致；`astrbot_version` 与 `>=4.16` 兼容声明保持一致；
 - README 增加 128×128 Logo 展示；GitHub 仓库描述与 topics 同步为当前能力范围。

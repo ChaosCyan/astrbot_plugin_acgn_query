@@ -252,6 +252,10 @@ def build_guide_payload(locale: str = "zh-CN", version: str = "") -> dict[str, A
             "tips": _EN_TIPS,
             "tip_title": "Tips & shortcuts",
             "footer": "Natural language · 9 LLM tools · image cards · /acgn is an alias of /冻鳗",
+            "promo": {
+                "left": "Zero setup: slash commands need no LLM or API key — just send /acgn",
+                "right": "Search “我是冻鳗糕手” in the AstrBot plugin market",
+            },
             "watermark": "我是冻鳗糕手",
         }
     return {
@@ -266,5 +270,9 @@ def build_guide_payload(locale: str = "zh-CN", version: str = "") -> dict[str, A
         "tips": _ZH_TIPS,
         "tip_title": "小技巧",
         "footer": "自然语言 · 9 个 LLM 工具 · 多套图文卡片 · /acgn 是 /冻鳗 的别名",
+        "promo": {
+            "left": "零门槛：指令无需 LLM / API Key，装完直接发 /冻鳗",
+            "right": "插件市场搜「我是冻鳗糕手」",
+        },
         "watermark": "我是冻鳗糕手",
     }

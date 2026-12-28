@@ -1,8 +1,8 @@
 name: astrbot_plugin_acgn_query
 display_name: 我是冻鳗糕手
-short_desc: "ACGN 综合助手：查番剧、角色与声优，管 Bangumi 书架、每日新番，支持以图搜番与猜番。"
-desc: "ACGN 综合助手：用自然语言或 /冻鳗 指令查萌娘百科、Bangumi、AniList 的番剧、角色与声优；管理个人书架、订阅每日新番，支持以图搜番、猜番和多站评分对比。"
-version: "1.4.17"
+short_desc: "免 API Key：查动漫/番剧、角色声优，管 Bangumi 书架、每日新番，支持以图搜番、猜番。"
+desc: "AstrBot 的 ACGN 追番与 QQ机器人助手：查萌娘百科、Bangumi、AniList 的动漫、番剧、角色与声优；管书架、每日新番，支持看番、以图搜番、猜番与多站评分对比。指令模式无需 LLM / API Key。"
+version: "1.4.18"
 author: ChaosCyan
 repo: https://github.com/ChaosCyan/astrbot_plugin_acgn_query
 social_link: https://github.com/ChaosCyan
@@ -21,13 +21,14 @@ support_platforms:
   - misskey
   - webchat
 tags:
-  - ACGN
   - 二次元
   - 番剧
+  - 追番
+  - 动漫
+  - 动画
+  - QQ机器人
   - Bangumi
-  - 萌娘百科
   - 以图搜番
-  - 猜番
 views:
   - name: dashboard
     target: plugin_page

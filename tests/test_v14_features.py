@@ -4023,6 +4023,11 @@ def test_commands() -> None:
         str(image_card.get("alternates"))[:200],
     )
     check(
+        "以图搜番卡片带插件市场入口",
+        "我是冻鳗糕手" in image_card.get("market_hint", ""),
+        str(image_card.get("market_hint")),
+    )
+    check(
         "以图搜番命中帧用大图/候选缩略图",
         any("size=l" in url for url in fetched_urls)
         and any("size=m" in url for url in fetched_urls),
@@ -4403,6 +4408,7 @@ def test_quiz_card_render() -> None:
     html = env.get_template("card_quiz.html").render(card=card)
     check("quiz 模板渲染封面", 'src="data:image/jpeg;base64,AAA"' in html)
     check("quiz 模板渲染选项/提示", "命运石之门" in html and "2011 年" in html and "猜 A-D" in html)
+    check("quiz 模板含插件市场入口", "插件市场搜「我是冻鳗糕手」" in html)
     check(
         "quiz 模板满足视口约定",
         'name="viewport"' in html and "width=820" in html and "width: 776px" in html,
@@ -4426,7 +4432,7 @@ def test_quiz_card_render() -> None:
             },
         ],
         total=12,
-        footer="回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 手动查看",
+        footer="回复 /冻鳗 订阅 关闭 退订 · /冻鳗 今日新番 · 插件市场搜「我是冻鳗糕手」",
     )
     html_d = env.get_template("card_digest.html").render(card=digest)
     check(
@@ -4439,6 +4445,7 @@ def test_quiz_card_render() -> None:
     )
     check("digest 模板提示超出条目", "展示前 2 部" in html_d and "今天暂时没有" not in html_d)
     check("digest 模板含水印与订阅提示", "我是冻鳗糕手" in html_d and "/冻鳗 订阅 关闭" in html_d)
+    check("digest 模板含插件市场入口", "插件市场搜「我是冻鳗糕手」" in html_d)
     check(
         "digest 模板满足视口约定",
         'name="viewport"' in html_d
@@ -4497,6 +4504,12 @@ def test_guide_and_compare_upgrade() -> None:
         and len(guide_card.get("sections") or []) >= 5
         and len(guide_card.get("tips") or []) == 4,
         f"version={guide_card.get('version')} sections={len(guide_card.get('sections') or [])}",
+    )
+    check(
+        "指南卡含零门槛与插件市场入口",
+        "零门槛" in guide_card.get("promo_left", "")
+        and "插件市场搜「我是冻鳗糕手」" in guide_card.get("promo_right", ""),
+        f"{guide_card.get('promo_left')} / {guide_card.get('promo_right')}",
     )
     all_guide_cmds = "\n".join(
         item.get("cmd", "")
@@ -4558,6 +4571,12 @@ def test_guide_and_compare_upgrade() -> None:
             "/acgn compare" in item["cmd"] for sec in en_guide["sections"] for item in sec["items"]
         ),
         str(en_guide)[:160],
+    )
+    check(
+        "英文指南卡含零门槛与市场入口",
+        "no LLM or API key" in en_guide.get("promo", {}).get("left", "")
+        and "plugin market" in en_guide.get("promo", {}).get("right", ""),
+        str(en_guide.get("promo")),
     )
 
     # 2) 多候选 /对比 → /选择 N → 自动继续对比 + 富信息对比卡
