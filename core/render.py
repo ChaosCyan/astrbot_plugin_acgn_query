@@ -33,6 +33,7 @@ TEMPLATE_FILES = {
     "profile": "card_profile.html",
     "guide": "card_guide.html",
     "compare": "card_compare.html",
+    "image_search": "card_image_search.html",
 }
 
 # html_render 的截图选项（remote T2I 服务支持这些键）
@@ -153,6 +154,19 @@ class CardRenderer:
         except Exception:  # pragma: no cover - Pillow 缺失或解码失败时退回原图
             encoded = base64.b64encode(data).decode("ascii")
             return f"data:{mime};base64,{encoded}"
+
+    def bytes_uri(self, data: bytes, *, max_width: int | None = None) -> str:
+        """把内存中的图片字节编码为 data URI（如以图搜番的用户截图）。
+
+        与 :meth:`image_uri` 共用缩放/压缩逻辑；``show_cover`` 关闭时返回空串。
+        """
+        if not data or not self.show_cover:
+            return ""
+        try:
+            return self._encode(data, max_width=max_width)
+        except Exception as exc:  # noqa: BLE001 - 缩略图失败不影响整卡
+            logger.debug(f"{LOG_PREFIX} 内存图片编码失败: {exc}")
+            return ""
 
     # ----------------------------------------------------------------- 渲染
     async def render(self, kind: str, card: dict) -> str | None:

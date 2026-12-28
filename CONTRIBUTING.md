@@ -57,7 +57,7 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 | `core/moegirl.py` | 萌百匿名 API 客户端、信息框字段文本化 |
 | `core/wikiinfo.py` | 零依赖 HTMLParser：解析 `.moe-infobox`（含旧版 table）与 `.acml-dataPanel` |
 | `core/guide.py` | 图文使用指南中/英文内容（四步流程、分组命令、小技巧），供指南卡渲染与测试 |
-| `core/cards.py` / `core/render.py` / `templates/` | 卡片数据整形（含 `profile_card`、`guide_card`、`compare_card`）、HTML 渲染与回退（9 套模板，含 `card_profile.html`、`card_guide.html`、`card_compare.html`） |
+| `core/cards.py` / `core/render.py` / `templates/` | 卡片数据整形（含 `profile_card`、`guide_card`、`compare_card`、`image_search_card`）、HTML 渲染与回退（10 套模板，含 `card_profile.html`、`card_guide.html`、`card_compare.html`、`card_image_search.html`） |
 | `core/selection.py` | 候选/已选状态（可序列化，支持 `context.storage` 恢复） |
 | `core/anilist.py` / `core/tracemoe.py` | AniList GraphQL 客户端（搜索/本季/推荐/标题匹配）/ trace.moe 以图搜番 |
 | `core/shelf.py` / `core/digest.py` / `core/quiz.py` | 收藏模型 + 多用户账号存储 / **远端为准**（`fetch_remote_shelf` / `update_remote_collection`） / 逐会话订阅、仅日漫筛选 / 猜番逻辑 |
@@ -82,6 +82,7 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 - **用户隐私**：Bangumi 个人令牌仅存插件存储（`self.storage`，`bangumi:account:v1:{platform}:{sender}`），不得写入日志、回复或 Dashboard；聊天登录指令只在私聊接受。WebUI 的 `/accounts` 只返回公开摘要，`/config` 对 secret 只返回 `has_value`；`bind` 表单提交后前端立即清空令牌输入。`shelf:v1:*` 现在只是 Bangumi 远端收藏的**缓存快照**（登出/换绑/清除缓存会删），订阅键 `digest:v1:*`；改动数据模型时注意 `version`/迁移与 3000 条截断保护。
 - **个人主页卡**：`core/profile.py::build_profile_stats` 只做纯统计，`core/cards.py::profile_card` 做裁剪/转义，模板 `templates/card_profile.html` 只展示；每次调用先 `/v0/me` + 全量收藏实时拉取（`MAX_USER_COLLECTIONS = 3000`，超上限时用 `truncated_note` 动态说明）；**高分作品 12 条 / 最近更新 10 条**；头像/高分封面复用 `renderer.image_uri` / `_cover_uris`；纯文本降级走 `compose_profile_text`；`tests/test_v14_features.py::test_profile_unit` 锁定统计/12+10/动态 3000 提示/空态/模板。
 - **以图搜番引用图**：QQ 引用消息的图片在 AstrBot `Reply.chain`（`Reply` 组件的 `chain` 字段）里；`_collect_image_segments` 递归收集（支持嵌套引用、dict 形式，限深去重），**当前消息原生图片优先于引用图**；改提取逻辑时同步 `tests/test_v14_features.py` 的引用图用例与 `test_real_host.py` 的真实 `Reply`/`Image` 组件检查。
+- **以图搜番卡片（v1.4.17）**：`features._impl_cmd_image_search` → `_enrich_image_search`（AniList `get_media` + Bangumi 原生标题/年份匹配）→ `cards.image_search_card` → `card_image_search.html`。命中帧预览由 `core/tracemoe.py::preview_image_url` 取 `size=l/m`；用户截图缩略图走 `CardRenderer.bytes_uri`；同一作品同一集同一秒的重复命中帧自动合并；低相似度、补充失败与配额写入页脚提示。改模板时保留视口约定（820/776、`min-height: 100vh`、居中），并同步 `test_cards.py::test_image_search_card` 与 `tests/test_v14_features.py` 的图文卡片用例。
 - **无空格猜番**：`猜A`/`猜B`/`猜C`/`猜D` 是 `main.py` 中独立注册的子指令（别名 `猜a-d`、`猜番A-D`），直接委托 `_impl_cmd_quiz(event, "A"…"D")`；不能只依赖 `/冻鳗 猜 A`（AstrBot 按空格分词，未注册的 `猜A` 会被当成 LLM 请求）。新增/调整猜番指令时同步 `test_plugin_smoke.py`、`test_real_host.py`（命令表与别名）及 `texts.py`/README。
 - **每日日漫推送**：订阅按会话保存 `enabled` / `time`（`digest:v1:*`），关闭时保留记录；内容只取 Bangumi 当日放送表中的**日漫**（`classify_anime_origin`：meta_tags → tags → infobox 国家/地区 → 假名/电视台/官网证据；未知与合拍按非日漫排除），名称为封面由 `card_digest.html` 渲染为一张图（最多 24 部）；`/冻鳗 今日新番` 为手动入口（未订阅仅即时查看；已开启订阅的会话会记为今日已推送，避免当天定时重复）。改内容时同步 `core/digest.py`、`features.py`（`_build_digest_card` / `_maybe_send_digests` / `_impl_cmd_today`）、模板与 `test_v14_features.py`。
 - **逐会话订阅管理**：`core/console.py` 提供 `list_subscriptions` / `save_subscription` / `delete_subscription`；**规范 scope = `group:{平台实例id}:{群号}`**（`CommandsMixin._scope(event)` 用 `get_platform_id()`，与 UMO 第一段一致；`canonical_scope_for_session` 负责剥离 unique_session 的 `_`/`%` 前缀并迁移合并旧记录）。WebUI 新增/保存订阅按 session 推导，**忽略客户端任意 `scope`**（`scope` 仅用于定位既有记录，且必须是合法 `平台id:消息类型:会话id`）；调度器与命令/WebUI 共用 `_subscription_lock()`，发送前在锁内重读记录；发送失败/内容失败的 `last_date`/重试语义见 `docs/COMMANDS.md`。WebUI「订阅」页与 `/冻鳗 订阅` 共用 `digest:v1:*` 数据，改后刷新 `_summary["subscription_count"]` 并调用 `_start_digest_scheduler()`；`/重载` 也会启动调度。新增/修改订阅 API 后同步 `test_webui_console.py`、`test_dashboard_e2e.py` 与 `test_real_host.py` 路由断言。
@@ -103,6 +104,6 @@ python tests/test_real_host.py            # 真实 AstrBot 注册表 + FunctionT
 ## 提交与发布
 
 1. 修改后运行上面全部离线测试、ruff 与 `test_market_compliance.py`。
-2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`PUBLISH.md`、i18n、`README*.md` 的版本徽标与测试计数（当前 v1.4.16：离线 1344 / 合规 90 / E2E 168 / 真实宿主 75）。
+2. 更新 `CHANGELOG.md`，同步 `metadata.yaml`、`constants.py`、`PUBLISH.md`、i18n、`README*.md` 的版本徽标与测试计数（当前 v1.4.17：离线 1386 / 合规 91 / E2E 168 / 真实宿主 75）。
 3. 提交 PR 前请确认 CI（Ruff / Python 3.10+3.12 离线测试含 v1.4 / 合规 / Dashboard E2E / Real AstrBot host）全绿。
 4. 版本号遵循 SemVer：修复 → patch，新功能 → minor，破坏性变更 → major。

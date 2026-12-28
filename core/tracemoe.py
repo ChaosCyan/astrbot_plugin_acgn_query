@@ -8,6 +8,7 @@ AniList 作品、集数、时间点、相似度、预览图。这里做安全过
 from __future__ import annotations
 
 import time
+import urllib.parse
 from typing import Any
 
 from .http import HttpClient, HttpError
@@ -15,6 +16,7 @@ from .utils import parse_ascii_int, to_text
 
 TRACEMOE_API = "https://api.trace.moe"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+PREVIEW_SIZES = ("s", "m", "l")
 
 
 def sniff_image_type(data: bytes) -> tuple[str, str]:
@@ -30,23 +32,51 @@ def sniff_image_type(data: bytes) -> tuple[str, str]:
     return "image.jpg", "image/jpeg"
 
 
+def preview_image_url(url: Any, size: str = "l") -> str:
+    """把 trace.moe 的命中帧预览地址调整为指定尺寸（s=160 / m=320 / l=640）。"""
+    raw = to_text(url).strip()
+    if not raw or size not in PREVIEW_SIZES:
+        return raw
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return raw
+    if parsed.netloc.lower() not in ("api.trace.moe", "media.trace.moe"):
+        return raw
+    if not parsed.path.startswith("/image/"):
+        return raw
+    query = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
+    query["size"] = size
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(query), "")
+    )
+
+
 def _normalize_match(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     anilist = raw.get("anilist")
     anilist_id: Any = None
+    mal_id: Any = None
     title = ""
     title_english = ""
     title_romaji = ""
     title_native = ""
+    synonyms: list[str] = []
     is_adult = False
     site_url = ""
     if isinstance(anilist, dict):
         anilist_id = anilist.get("id")
+        mal_id = anilist.get("idMal")
         titles = anilist.get("title") or {}
         title_english = to_text(titles.get("english"))
         title_romaji = to_text(titles.get("romaji"))
         title_native = to_text(titles.get("native"))
+        synonyms = [
+            to_text(item).strip()
+            for item in (anilist.get("synonyms") or [])
+            if to_text(item).strip()
+        ]
         title = title_english or title_romaji or title_native or f"AniList #{anilist_id}"
         is_adult = bool(anilist.get("isAdult"))
         site_url = to_text(anilist.get("siteUrl")) or (
@@ -63,10 +93,12 @@ def _normalize_match(raw: Any) -> dict[str, Any] | None:
     episode = raw.get("episode")
     return {
         "anilist_id": anilist_id,
+        "mal_id": mal_id,
         "title": title,
         "title_english": title_english,
         "title_romaji": title_romaji,
         "title_native": title_native,
+        "synonyms": synonyms,
         "is_adult": is_adult,
         "site_url": site_url,
         "similarity": similarity,
@@ -159,4 +191,9 @@ class TraceMoeClient:
         }
 
 
-__all__ = ["TRACEMOE_API", "TraceMoeClient", "sniff_image_type"]
+__all__ = [
+    "TRACEMOE_API",
+    "TraceMoeClient",
+    "preview_image_url",
+    "sniff_image_type",
+]

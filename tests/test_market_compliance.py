@@ -126,7 +126,13 @@ def test_required_files() -> None:
     ):
         check(f"存在 {name}", (PLUGIN_ROOT / name).is_file())
     check("存在 templates/ 目录", (PLUGIN_ROOT / "templates").is_dir())
-    for html in ("card_subject.html", "card_moegirl.html", "card_options.html", "card_list.html"):
+    for html in (
+        "card_subject.html",
+        "card_moegirl.html",
+        "card_options.html",
+        "card_list.html",
+        "card_image_search.html",
+    ):
         check(f"存在模板 {html}", (PLUGIN_ROOT / "templates" / html).is_file())
     for name in (
         "views/dashboard/index.html",

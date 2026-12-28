@@ -7,7 +7,7 @@
 **An ACGN companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.16-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.17-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -38,12 +38,12 @@ AstrBot's ACGN toolkit: four-source lookups, a Bangumi shelf, daily Japanese-ani
 | --- | --- |
 | Look up works, characters, voice actors, lore and air schedules | Ask in natural language, or use `/冻鳗 搜索`, `条目`, `剧集`, `角色`, `放送`, `萌百`; sources: Moegirlpedia / Bangumi / AniList / trace.moe |
 | Manage my Bangumi collections | Log in by DM with a personal token; `想看/在看/看过/搁置/抛弃`, `评分`, `短评`, `进度` write directly to Bangumi; `书架` and `我的` fetch fresh every time (private entries hidden in group chats) |
-| Find an anime from a screenshot | `/冻鳗 以图搜番` with an image in the same message or a quoted image message |
+| Find an anime from a screenshot | `/冻鳗 以图搜番` with an image in the same message or a quoted image message; renders a screenshot × matched-frame card with work details |
 | Follow today's Japanese anime | Per-session `/订阅` switch and time; a daily digest image arrives on schedule; `/今日新番` shows it on demand |
 | Discover and play | `/对比`, `/本季`, `/推荐`, `/随机`; `/猜番` gives four cover options; `/对比` and `/推荐` auto-continue after candidate selection |
 | Manage in the dashboard | WebUI console: Overview / Config / Subscriptions / User accounts; all 29 settings editable with hot-apply |
 
-Also: 9 LLM function tools, 9 image-card templates, proxy support and automatic text fallback.
+Also: 9 LLM function tools, 10 image-card templates, proxy support and automatic text fallback.
 
 ## Installation
 
@@ -82,7 +82,7 @@ Natural language examples (the model must support function calling): "Steins;Gat
 | Details | `/冻鳗 条目`, `/冻鳗 剧集`, `/冻鳗 角色`, `/冻鳗 相关`, `/冻鳗 放送` | Episodes/characters/related accept an ID or title; `/角色 <full work name>` lists the Bangumi cast, `/角色 <character>` searches Moegirlpedia; schedule accepts a weekday |
 | Moegirlpedia & people | `/冻鳗 萌百`, `/冻鳗 人物`, `/冻鳗 人物 角色`, `/冻鳗 作品`, `/冻鳗 作品 角色` | People/characters **search Moegirlpedia by name** (e.g. `/人物 角色 牧濑红莉栖`, `/人物 花泽香菜`; an exact title opens the page, multiple matches use `/选择 N`); numeric IDs and `/作品` name queries still use Bangumi; Moegirlpedia includes infobox/data-panel fields; works default 20, max 50 |
 | Discover | `/冻鳗 对比`, `/冻鳗 本季`, `/冻鳗 推荐`, `/冻鳗 随机` | Compare/season/recommend from AniList; `/对比` and `/推荐` auto-continue after `/选择 N`; compare cards show both covers, score bars, stats table, tags and synopsis; random picks from Bangumi's top pool |
-| Screenshot search | `/冻鳗 以图搜番` | Image in the same message or quoted; trace.moe free quota ≈100/24h per IP |
+| Screenshot search | `/冻鳗 以图搜番` | Image in the same message or quoted; enrich matches with Bangumi / AniList profiles and render a screenshot-vs-matched-frame card with score bars, tags, synopsis and candidate scenes; trace.moe free quota ≈100/24h per IP |
 | Quiz | `/冻鳗 猜番`, `/冻鳗 猜 A-D` or `/冻鳗 猜A-D`, `/冻鳗 猜 提示\|跳过\|结束` | Four cover options; per-session scoring |
 | Login & account | `/冻鳗 登录 <token>`, `/冻鳗 账号`, `/冻鳗 登出` | Login must be in a **private chat**; tokens are never shown |
 | Collection writes | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃`, `/冻鳗 评分`, `/冻鳗 短评`, `/冻鳗 进度` | Written straight to Bangumi; with multiple matches, pick via `/选择 N` and the write continues automatically |
@@ -170,7 +170,7 @@ Full FAQ (accounts, collections, subscriptions, WebUI, cards, gateway, upgrade/m
 ## Development, tests & contributing
 
 - CI: `ruff` + Python 3.10/3.12 offline tests + market compliance + Dashboard E2E + real AstrBot 4.30.5 host.
-- v1.4.16 snapshot: **1344** offline checks (including **90** market-compliance checks); **168** Dashboard E2E checks; **75** real AstrBot 4.30.5 host checks; `ruff` clean.
+- v1.4.17 snapshot: **1386** offline checks (including **91** market-compliance checks); **168** Dashboard E2E checks; **75** real AstrBot 4.30.5 host checks; `ruff` clean.
 - Dev setup, test commands, architecture and the full directory tree: **[CONTRIBUTING.md](CONTRIBUTING.md)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Credits & data sources

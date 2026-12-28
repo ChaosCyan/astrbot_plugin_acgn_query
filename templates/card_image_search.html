@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=820">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 820px; margin: 0 auto; padding: 22px; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #33344a;
+    background:
+      radial-gradient(circle at 10% 5%, rgba(255,175,210,.58), transparent 42%),
+      radial-gradient(circle at 92% 8%, rgba(150,190,255,.54), transparent 45%),
+      radial-gradient(circle at 50% 100%, rgba(165,242,222,.52), transparent 52%),
+      linear-gradient(140deg, #fff6fb 0%, #eef4ff 52%, #f2fffa 100%);
+  }
+  .card { width: 776px; position: relative; background: rgba(255,255,255,.93); border: 1.5px solid #fff;
+    border-radius: 32px; box-shadow: 0 20px 52px rgba(122,140,220,.22); padding: 24px 28px 19px; overflow: hidden; }
+  .card::before, .card::after { content: ""; position: absolute; border-radius: 50%; filter: blur(10px); pointer-events: none; }
+  .card::before { width: 250px; height: 250px; left: -80px; top: -95px;
+    background: linear-gradient(135deg, #ffd9ee, #fff1d2); opacity: .58; }
+  .card::after { width: 270px; height: 270px; right: -85px; bottom: -110px;
+    background: linear-gradient(135deg, #d8e7ff, #d9fff3); opacity: .62; }
+  .inner { position: relative; z-index: 1; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 15px; border-radius: 999px;
+    font-size: 13px; font-weight: 800; color: #fff; letter-spacing: .5px;
+    background: linear-gradient(120deg, #ff7ab8, #8a7dff 60%, #5fa8ff); box-shadow: 0 6px 16px rgba(150,140,255,.32); }
+  .source { font-size: 11.5px; font-weight: 700; color: #9da0b8; letter-spacing: .3px; white-space: nowrap; }
+
+  .hero-head { display: flex; align-items: center; gap: 16px; margin-top: 15px; }
+  .titles { flex: 1; min-width: 0; }
+  .kicker { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 800; color: #e2619d;
+    letter-spacing: .4px; margin-bottom: 4px; }
+  .kicker::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #ff7ab8;
+    box-shadow: 0 0 0 4px rgba(255,122,184,.16); }
+  h1 { font-size: 29px; line-height: 1.28; color: #292a3f; letter-spacing: .2px; word-break: break-word; }
+  .orig { margin-top: 5px; font-size: 12.5px; color: #8d90a9; line-height: 1.5; word-break: break-word; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+  .chip { font-size: 12px; color: #4c4f6c; background: #fff; border: 1px solid #eceaf8;
+    border-radius: 999px; padding: 4px 11px; box-shadow: 0 3px 9px rgba(140,150,220,.09); white-space: nowrap; }
+
+  .sim-ring { --p: {{ card.similarity }}; flex: 0 0 96px; width: 96px; height: 96px; border-radius: 50%;
+    background: conic-gradient(from -90deg, #ff7ab8 0%, #8a7dff calc(var(--p) * 1%), #efeafa calc(var(--p) * 1%), #efeafa 100%);
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 22px rgba(255,122,184,.24); position: relative; }
+  .sim-in { width: 78px; height: 78px; border-radius: 50%; background: #fff; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; box-shadow: inset 0 2px 8px rgba(180,160,220,.10); }
+  .sim-in b { font-size: 27px; line-height: 1; font-weight: 900; letter-spacing: -.5px;
+    background: linear-gradient(120deg, #ff5ea6, #7d7bff); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sim-in span { font-size: 10px; font-weight: 800; color: #9a9db6; letter-spacing: 1px; margin-top: 4px; }
+
+  .scene { display: flex; align-items: center; gap: 10px; margin-top: 15px; }
+  .frame { position: relative; overflow: hidden; border-radius: 20px; background: #22243a; border: 3px solid #fff;
+    box-shadow: 0 12px 30px rgba(80,92,170,.26); flex-shrink: 0; }
+  .frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .frame.input { flex: 0 0 172px; width: 172px; height: 130px; }
+  .frame.main { flex: 1; min-width: 0; height: 280px; }
+  .frame .ph { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; color: #e2e3f4; font-size: 12px; font-weight: 700;
+    background: linear-gradient(140deg, #3a3d63, #5a4f83 55%, #2f5c77); }
+  .frame .ph .ico { font-size: 30px; opacity: .92; }
+  .arrow { flex: 0 0 28px; width: 28px; height: 28px; border-radius: 50%; background: #fff; color: #8a7dff;
+    font-size: 15px; font-weight: 900; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 4px 12px rgba(120,130,200,.22); z-index: 2; }
+  .tag { position: absolute; left: 8px; top: 8px; font-size: 10px; font-weight: 800; color: #fff;
+    background: rgba(28,28,48,.62); backdrop-filter: blur(6px); padding: 3px 8px; border-radius: 999px; }
+  .ov-top { position: absolute; left: 12px; top: 12px; right: 12px; display: flex; justify-content: space-between;
+    align-items: center; gap: 8px; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; color: #fff;
+    background: rgba(24,24,44,.62); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.18);
+    border-radius: 999px; padding: 5px 10px; white-space: nowrap; }
+  .pill.ep { background: linear-gradient(120deg, rgba(255,112,170,.94), rgba(138,125,255,.94));
+    border-color: transparent; box-shadow: 0 4px 12px rgba(130,90,200,.28); }
+  .ov-bottom { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 12px 11px;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 10px;
+    background: linear-gradient(180deg, rgba(12,12,28,0) 0%, rgba(12,12,28,.74) 100%); color: #fff; }
+  .time { font-size: 14px; font-weight: 900; letter-spacing: .6px; display: inline-flex; align-items: center;
+    gap: 5px; text-shadow: 0 1px 6px rgba(0,0,0,.45); }
+  .at { font-size: 10.5px; font-weight: 700; color: rgba(255,255,255,.86); background: rgba(0,0,0,.34);
+    border-radius: 999px; padding: 3px 8px; white-space: nowrap; }
+  .scan { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255,255,255,.18); }
+  .scan i { display: block; height: 100%; background: linear-gradient(90deg, #ff9ac6, #9b8cff, #7bc8ff); }
+
+  .warn { margin-top: 10px; font-size: 11.5px; color: #9b5a1f; background: linear-gradient(120deg, #fff9ee, #fff3e6);
+    border: 1px dashed #f2d1a6; border-radius: 13px; padding: 8px 12px; line-height: 1.65; font-weight: 700; }
+
+  .profile { display: flex; gap: 16px; margin-top: 16px; align-items: flex-start; }
+  .poster { position: relative; flex: 0 0 124px; width: 124px; height: 172px; border-radius: 18px; overflow: hidden;
+    border: 3px solid #fff; box-shadow: 0 10px 24px rgba(120,130,210,.26); background: linear-gradient(145deg, #ffe9f4, #e9edff);
+    display: flex; align-items: center; justify-content: center; }
+  .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .poster .ph { font-size: 11px; font-weight: 800; color: #a6a0c8; line-height: 1.5; text-align: center; padding: 8px; }
+  .poster .ribbon { position: absolute; left: 7px; top: 7px; font-style: normal; font-size: 9px; font-weight: 900;
+    color: #fff; padding: 2px 7px; border-radius: 999px; letter-spacing: .3px;
+    background: linear-gradient(120deg, #ff82b9, #8c86ff); box-shadow: 0 3px 8px rgba(130,100,190,.25); }
+  .profile-main { flex: 1; min-width: 0; }
+  .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+  .sec-title { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 900; color: #3c3e5c; }
+  .sec-title::before { content: ""; width: 7px; height: 16px; border-radius: 5px;
+    background: linear-gradient(180deg, #ff8cc0, #8f86ff); }
+  .sec-note { font-size: 10.5px; color: #a0a3bb; font-weight: 700; }
+
+  .scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .scores.single { grid-template-columns: minmax(0, 1fr); }
+  .score-panel { position: relative; border-radius: 17px; padding: 10px 13px 9px; overflow: hidden; border: 1px solid #eee9fb; }
+  .score-panel.pink { background: linear-gradient(145deg, #fff3f8, #ffe9f3); border-color: #ffe1ee; }
+  .score-panel.blue { background: linear-gradient(145deg, #f0f6ff, #e7f1ff); border-color: #dbeaff; }
+  .sp-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .sp-name { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 900; color: #44465e; }
+  .sp-name .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .pink .sp-name .dot { background: #ff7ab8; box-shadow: 0 0 0 3px rgba(255,122,184,.16); }
+  .blue .sp-name .dot { background: #5b9dff; box-shadow: 0 0 0 3px rgba(91,157,255,.16); }
+  .sp-tag { font-size: 9px; font-weight: 800; color: #9a9db5; background: rgba(255,255,255,.72); border-radius: 999px; padding: 2px 7px; }
+  .sp-score { display: flex; align-items: baseline; gap: 4px; margin-top: 1px; }
+  .sp-score .big { font-size: 34px; line-height: 1.12; font-weight: 900; letter-spacing: -.8px; }
+  .pink .sp-score .big { color: #e85099; }
+  .blue .sp-score .big { color: #3c7de8; }
+  .sp-score .unit { font-size: 11px; font-weight: 800; color: #999bb3; }
+  .sp-note { font-size: 10px; color: #8a8da7; margin-top: -1px; min-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 6px; border-radius: 999px; background: rgba(255,255,255,.78); overflow: hidden; margin-top: 6px;
+    box-shadow: inset 0 1px 2px rgba(120,130,180,.10); }
+  .bar i { display: block; height: 100%; border-radius: 999px; }
+  .pink .bar i { background: linear-gradient(90deg, #ff9ac6, #ff6fb3); }
+  .blue .bar i { background: linear-gradient(90deg, #7fc1ff, #4d8dff); }
+  .mini { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 7px; }
+  .mini-item { display: inline-flex; align-items: baseline; gap: 4px; font-size: 9.5px; color: #9295ad; }
+  .mini-item b { font-size: 10.5px; font-weight: 800; color: #565978; }
+
+  .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+  .tag-pill { font-size: 10.5px; font-weight: 700; color: #6d6fa0; background: #f6f4ff; border: 1px solid #efecff;
+    border-radius: 999px; padding: 3px 9px; }
+
+  .block { margin-top: 15px; }
+  .block-title { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 900; color: #3c3e5c; margin-bottom: 7px; }
+  .block-title .bico { font-size: 14px; }
+  .block-title .more { font-size: 10px; font-weight: 700; color: #a4a7bf; margin-left: 2px; }
+  .syn { background: linear-gradient(120deg, #fffdfe, #f9faff); border: 1px solid #f0edfa; border-radius: 15px;
+    padding: 10px 13px; font-size: 12px; line-height: 1.75; color: #666988; }
+
+  .alts { display: flex; flex-direction: column; gap: 7px; }
+  .alt { display: flex; align-items: center; gap: 11px; background: #fff; border: 1px solid #eeecf9; border-radius: 15px;
+    padding: 7px 11px 7px 7px; box-shadow: 0 3px 10px rgba(140,150,220,.06); }
+  .alt-thumb { flex: 0 0 112px; width: 112px; height: 63px; border-radius: 11px; overflow: hidden;
+    background: linear-gradient(145deg, #2f3355, #544a7d); display: flex; align-items: center; justify-content: center; }
+  .alt-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .alt-thumb .ph { font-size: 9.5px; color: #c9cbe2; font-weight: 700; }
+  .alt-main { flex: 1; min-width: 0; }
+  .alt-title { font-size: 12.5px; font-weight: 800; color: #3c3f5c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .alt-meta { font-size: 10.5px; color: #8f92ab; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .alt-side { flex: 0 0 auto; text-align: right; }
+  .alt-side .pct { font-size: 15px; font-weight: 900; color: #e2619d; letter-spacing: -.3px; }
+  .alt-side .lab { font-size: 9px; color: #a4a7bf; font-weight: 700; display: block; margin-top: 1px; }
+  .alt-bar { width: 62px; height: 4px; border-radius: 999px; background: #f0eefb; margin-top: 4px; overflow: hidden; }
+  .alt-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #ff9ac6, #9b8cff); }
+
+  .links-row { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 14px; padding-top: 11px; border-top: 1px dashed #e6e6f5; }
+  .link { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: #8f92ab; background: #fbfaff;
+    border: 1px solid #efedfa; border-radius: 999px; padding: 3px 9px; max-width: 100%; }
+  .link b { color: #70739b; font-weight: 900; }
+  .link .u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-top: 9px;
+    font-size: 10px; color: #a3a6bd; }
+  .foot .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 560px; }
+  .wm { flex: 0 0 auto; font-size: 11.5px; font-weight: 900; letter-spacing: .5px;
+    background: linear-gradient(120deg, #ff7ab8, #7d8dff); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+</style>
+</head>
+<body>
+  {% macro score_panel(p) %}
+  <div class="score-panel {{ p.tone }}">
+    <div class="sp-head">
+      <span class="sp-name"><i class="dot"></i>{{ p.name }}</span>
+      <span class="sp-tag">已匹配</span>
+    </div>
+    <div class="sp-score"><span class="big">{{ p.score }}</span><span class="unit">{{ p.unit }}</span></div>
+    <div class="sp-note">{{ p.note }}</div>
+    <div class="bar"><i style="width: {{ p.bar }}%"></i></div>
+    {% if p.stats %}
+    <div class="mini">
+      {% for s in p.stats %}<span class="mini-item">{{ s.label }}<b>{{ s.value }}</b></span>{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endmacro %}
+  <div class="card">
+    <div class="inner">
+      <div class="topbar">
+        <span class="badge">{{ card.badge }}</span>
+        <span class="source">{{ card.source }}</span>
+      </div>
+
+      <div class="hero-head">
+        <div class="titles">
+          <div class="kicker">找到啦！这一帧出自</div>
+          <h1>{{ card.title }}</h1>
+          {% if card.original %}<div class="orig">{{ card.original }}</div>{% endif %}
+          {% if card.chips %}
+          <div class="chips">
+            {% for chip in card.chips %}<span class="chip">{{ chip.icon }} {{ chip.label }}</span>{% endfor %}
+          </div>
+          {% endif %}
+        </div>
+        <div class="sim-ring" title="画面相似度">
+          <div class="sim-in"><b>{{ card.similarity }}%</b><span>匹配度</span></div>
+        </div>
+      </div>
+
+      <div class="scene">
+        {% if card.query_image %}
+        <div class="frame input">
+          <img src="{{ card.query_image }}" alt="你发的截图">
+          <span class="tag">你发的截图</span>
+        </div>
+        <span class="arrow">→</span>
+        {% endif %}
+        <div class="frame main">
+          {% if card.scene_image %}
+          <img src="{{ card.scene_image }}" alt="命中的动画画面">
+          {% else %}
+          <div class="ph"><span class="ico">🎞</span><span>命中帧预览暂未取到</span></div>
+          {% endif %}
+          <div class="ov-top">
+            <span class="pill ep">🎯 {{ card.episode_label }}</span>
+            <span class="pill">命中画面</span>
+          </div>
+          <div class="ov-bottom">
+            <span class="time">⏱ {{ card.time_label }}</span>
+            {% if card.at_label %}<span class="at">命中点 {{ card.at_label }}</span>{% endif %}
+          </div>
+          <div class="scan"><i style="width: {{ card.similarity }}%"></i></div>
+        </div>
+      </div>
+
+      {% if card.warning %}<div class="warn">⚠️ {{ card.warning }}</div>{% endif %}
+
+      {% if card.poster or card.bgm or card.anilist %}
+      <div class="profile{% if not card.poster %} no-poster{% endif %}">
+        {% if card.poster %}
+        <div class="poster">
+          <img src="{{ card.poster }}" alt="作品封面">
+          {% if card.poster_from %}<i class="ribbon">{{ card.poster_from }}</i>{% endif %}
+        </div>
+        {% endif %}
+        <div class="profile-main">
+          <div class="sec-head">
+            <span class="sec-title">作品档案</span>
+            <span class="sec-note">按作品名补充</span>
+          </div>
+          {% if card.bgm or card.anilist %}
+          <div class="scores{% if card.score_count < 2 %} single{% endif %}">
+            {% if card.bgm %}{{ score_panel(card.bgm) }}{% endif %}
+            {% if card.anilist %}{{ score_panel(card.anilist) }}{% endif %}
+          </div>
+          {% endif %}
+          {% if card.tags %}
+          <div class="tags">
+            {% for tag in card.tags %}<span class="tag-pill">{{ tag }}</span>{% endfor %}
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if card.synopsis %}
+      <div class="block">
+        <div class="block-title"><span class="bico">📖</span><span>简介</span></div>
+        <div class="syn">{{ card.synopsis }}</div>
+      </div>
+      {% endif %}
+
+      {% if card.alternates %}
+      <div class="block">
+        <div class="block-title"><span class="bico">🎞</span><span>{{ card.alternates_title }}</span>{% if card.alternates|length > 1 %}<span class="more">共 {{ card.alternates|length }} 个</span>{% endif %}</div>
+        <div class="alts">
+          {% for alt in card.alternates %}
+          <div class="alt">
+            <div class="alt-thumb">
+              {% if alt.thumb %}<img src="{{ alt.thumb }}" alt="候选命中画面">{% else %}<span class="ph">无预览</span>{% endif %}
+            </div>
+            <div class="alt-main">
+              {% if alt.title %}<div class="alt-title">{{ alt.title }}</div>{% endif %}
+              <div class="alt-meta">{{ alt.episode_label }} · {{ alt.time_label }} · {{ alt.note }}</div>
+            </div>
+            <div class="alt-side">
+              <b class="pct">{{ alt.similarity }}%</b>
+              <span class="lab">相似度</span>
+              <div class="alt-bar"><i style="width: {{ alt.bar }}%"></i></div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if card.links %}
+      <div class="links-row">
+        {% for link in card.links %}<span class="link"><b>{{ link.label }}</b><span class="u">{{ link.text }}</span></span>{% endfor %}
+      </div>
+      {% endif %}
+
+      <div class="foot">
+        <span class="note">{{ card.foot_note }}</span>
+        <span class="wm">{{ card.watermark }}</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -99,6 +99,111 @@ def sample_page() -> dict:
     }
 
 
+def sample_trace_result() -> dict:
+    return {
+        "matches": [
+            {
+                "anilist_id": 9253,
+                "title": "Steins;Gate",
+                "title_english": "Steins;Gate",
+                "title_romaji": "Steins;Gate",
+                "title_native": "シュタインズ・ゲート",
+                "synonyms": [],
+                "similarity": 0.96,
+                "episode": 2,
+                "from_time": 100.0,
+                "to_time": 105.0,
+                "at_time": 103.0,
+                "image": "https://api.trace.moe/image/s1",
+                "video": "https://api.trace.moe/video/s1",
+                "site_url": "https://anilist.co/anime/9253",
+            },
+            {
+                "anilist_id": 9253,
+                "title": "Steins;Gate",
+                "similarity": 0.96,
+                "episode": 2,
+                "from_time": 100.4,
+                "to_time": 105.2,
+                "image": "https://api.trace.moe/image/s1-dup",
+            },
+            {
+                "anilist_id": 999,
+                "title": "Other Show",
+                "title_english": "Other Show",
+                "similarity": 0.81,
+                "episode": 5,
+                "from_time": 10.0,
+                "to_time": 12.0,
+                "image": "https://api.trace.moe/image/s2",
+            },
+            {
+                "anilist_id": 9253,
+                "title": "Steins;Gate",
+                "similarity": 0.9,
+                "episode": 2,
+                "from_time": 200.0,
+                "to_time": 205.0,
+                "image": "https://api.trace.moe/image/s3",
+            },
+        ],
+        "quota": 100,
+        "quota_used": 3,
+    }
+
+
+def sample_image_search() -> dict:
+    return cards.image_search_card(
+        result=sample_trace_result(),
+        bgm={
+            "id": 10380,
+            "name": "STEINS;GATE",
+            "name_cn": "命运石之门",
+            "type": "动画",
+            "date": "2011-04-06",
+            "platform": "TV",
+            "eps_count": 24,
+            "rating": "8.8 分 / 1000 人评分",
+            "rank": "排名 #8",
+            "tags": "科幻、剧情、2011年4月、TV",
+            "summary": "故事发生在涩谷崩坏之后。",
+            "image": "https://example.invalid/bgm.jpg",
+            "url": "https://bgm.tv/subject/10380",
+        },
+        anilist={
+            "id": 9253,
+            "title": "Steins;Gate",
+            "title_english": "Steins;Gate",
+            "title_romaji": "Steins;Gate",
+            "title_native": "シュタインズ・ゲート",
+            "score": 89,
+            "mean_score": 87,
+            "episodes": 24,
+            "duration": 24,
+            "format": "TV",
+            "season_year": 2011,
+            "start_date": "2011-04-06",
+            "genres": ["Sci-Fi", "Thriller"],
+            "tags": ["Time Travel"],
+            "popularity": 12345,
+            "description": "A story about time travel.",
+            "studios": ["White Fox"],
+            "site_url": "https://anilist.co/anime/9253",
+        },
+        query_image="data:image/jpeg;base64,QUERY",
+        preview_images=[
+            "data:image/jpeg;base64,S1",
+            "data:image/jpeg;base64,S2",
+            "data:image/jpeg;base64,S3",
+            "data:image/jpeg;base64,S4",
+        ],
+        covers={
+            "bgm": "data:image/jpeg;base64,BGM",
+            "anilist": "data:image/jpeg;base64,AL",
+        },
+    )
+
+
 # --------------------------------------------------------------- 整形
 def test_subject_card() -> None:
     print("\n[1] subject_card：关键信息与上限")
@@ -169,6 +274,121 @@ def test_options_and_list() -> None:
     check("rows 上限 18", len(lcard["rows"]) == 18, str(len(lcard["rows"])))
     check("list hidden", lcard["hidden"] == 6, str(lcard["hidden"]))
     check("list kind", lcard["kind"] == "剧集表")
+
+
+def test_image_search_card() -> None:
+    print("\n[4b] image_search_card：命中帧、双站档案与候选去重")
+    card = sample_image_search()
+    check("标题中文优先", card["title"] == "命运石之门", card["title"])
+    check(
+        "原名保留 BGM/AniList 标题",
+        card["original"] == "STEINS;GATE / シュタインズ・ゲート",
+        card["original"],
+    )
+    check(
+        "相似度/集数/时间点",
+        card["similarity"] == 96
+        and card["episode_label"] == "第 2 集"
+        and card["time_label"] == "01:40 – 01:45"
+        and card["at_label"] == "01:43",
+        str((card["similarity"], card["episode_label"], card["time_label"], card["at_label"])),
+    )
+    check(
+        "用户截图/命中画面/海报",
+        card["query_image"].endswith("QUERY")
+        and card["scene_image"].endswith("S1")
+        and card["poster"].endswith("BGM")
+        and card["poster_from"] == "Bangumi",
+    )
+    check(
+        "Bangumi 面板评分/排名/人数",
+        card["bgm"]["score"] == "8.8"
+        and card["bgm"]["bar"] == 88
+        and card["bgm"]["note"] == "1000 人评分"
+        and any(item["value"] == "#8" for item in card["bgm"]["stats"]),
+        str(card["bgm"]),
+    )
+    check(
+        "AniList 面板评分/热度/制作",
+        card["anilist"]["score"] == "89"
+        and card["anilist"]["bar"] == 89
+        and "热度 12,345" in card["anilist"]["note"]
+        and any(item["value"] == "White Fox" for item in card["anilist"]["stats"]),
+        str(card["anilist"]),
+    )
+    check("标签过滤年份", "科幻" in card["tags"] and "2011年4月" not in card["tags"])
+    check("简介优先中文 Bangumi", "故事发生在涩谷崩坏之后" in card["synopsis"])
+    check(
+        "其余命中去重并区分作品",
+        len(card["alternates"]) == 2
+        and card["alternates"][0]["title"] == "Other Show"
+        and card["alternates"][1]["title"] == ""
+        and card["alternates"][1]["note"] == "同一作品 · 另一处命中"
+        and card["alternates_title"] == "其他候选（按相似度）",
+        str(card["alternates"]),
+    )
+    check(
+        "链接与配额页脚",
+        len(card["links"]) == 2
+        and card["links"][0]["text"] == "bgm.tv/subject/10380"
+        and card["links"][1]["text"] == "anilist.co/anime/9253"
+        and "今日剩余 97/100 次" in card["foot_note"],
+    )
+
+    # 仅 trace.moe 数据（补充档案都失败）也能成卡；同作品不同片段可展示
+    matches = sample_trace_result()["matches"]
+    minimal = cards.image_search_card(
+        result={"matches": [matches[0], matches[3]], "quota": 100, "quota_used": 97},
+        preview_images=["data:image/jpeg;base64,S1", "data:image/jpeg;base64,S4"],
+    )
+    check(
+        "仅 trace 数据可成卡",
+        minimal["title"] == "Steins;Gate"
+        and minimal["original"] == "シュタインズ・ゲート"
+        and minimal["bgm"] is None
+        and minimal["anilist"] is None
+        and minimal["score_count"] == 0
+        and minimal["query_image"] == "",
+        str({k: minimal.get(k) for k in ("title", "original", "score_count", "query_image")}),
+    )
+    check(
+        "同作品其他片段标题",
+        len(minimal["alternates"]) == 1
+        and minimal["alternates"][0]["title"] == ""
+        and minimal["alternates"][0]["note"] == "同一作品 · 另一处命中"
+        and minimal["alternates_title"] == "同一作品的其他命中片段",
+        str(minimal["alternates"]),
+    )
+    low = cards.image_search_card(
+        result={
+            "matches": [dict(matches[0], similarity=0.62)],
+            "quota": 100,
+            "quota_used": 0,
+        }
+    )
+    check("低相似度给出提醒", "仅供参考" in low["warning"], low["warning"])
+    check(
+        "缺省封面/预览时有占位文本字段",
+        low["poster"] == "" and low["scene_image"] == "" and low["query_image"] == "",
+    )
+
+    # HTML 转义
+    dirty = cards.image_search_card(
+        result={"matches": [matches[0]]},
+        bgm={
+            "name_cn": "<b>标题</b>",
+            "summary": "含 <script>alert(1)</script> 与 <b>粗体</b>",
+        },
+        anilist={"title": "X & Y"},
+    )
+    check(
+        "以图搜番标题/简介转义",
+        "&lt;b&gt;标题&lt;/b&gt;" in dirty["title"]
+        and "alert(1)" in dirty["synopsis"]
+        and "<script>" not in dirty["synopsis"]
+        and "<b>" not in dirty["synopsis"],
+        dirty["title"],
+    )
 
 
 # --------------------------------------------------------------- 模板
@@ -250,6 +470,7 @@ def test_templates() -> None:
             delta="两站评分接近",
             note="Bangumi 10 分制按 ×10 折算为百分制。",
         ),
+        "image_search": sample_image_search(),
     }
     for kind, card in cases.items():
         filename = render_mod.TEMPLATE_FILES[kind]
@@ -355,6 +576,73 @@ def test_templates() -> None:
         and "排名 #10" in empty_compare_html,
     )
 
+    html_image_search = env.get_template(render_mod.TEMPLATE_FILES["image_search"]).render(
+        card=cases["image_search"]
+    )
+    check(
+        "image_search 渲染截图对比/匹配度/命中时间",
+        all(
+            needle in html_image_search
+            for needle in (
+                "以图搜番",
+                "你发的截图",
+                "命中画面",
+                "第 2 集",
+                "01:40 – 01:45",
+                "命中点 01:43",
+                "96%",
+                "data:image/jpeg;base64,QUERY",
+                "data:image/jpeg;base64,S1",
+                "data:image/jpeg;base64,BGM",
+            )
+        ),
+    )
+    check(
+        "image_search 渲染双站档案/标签/简介",
+        all(
+            needle in html_image_search
+            for needle in (
+                "命运石之门",
+                "STEINS;GATE",
+                "Bangumi",
+                "AniList",
+                "8.8",
+                "89",
+                "#8",
+                "热度 12,345",
+                "White Fox",
+                "科幻",
+                "故事发生在涩谷崩坏之后",
+                "bgm.tv/subject/10380",
+                "anilist.co/anime/9253",
+            )
+        ),
+    )
+    check(
+        "image_search 渲染其他候选/链接/配额",
+        all(
+            needle in html_image_search
+            for needle in (
+                "其他候选（按相似度）",
+                "共 2 个",
+                "Other Show",
+                "同一作品 · 另一处命中",
+                "今日剩余 97/100 次",
+                "我是冻鳗糕手",
+            )
+        ),
+    )
+    minimal_image_html = env.get_template(render_mod.TEMPLATE_FILES["image_search"]).render(
+        card=cards.image_search_card(result={"matches": [sample_trace_result()["matches"][0]]})
+    )
+    check(
+        "image_search 无补充档案/预览也可渲染",
+        "Steins;Gate" in minimal_image_html
+        and "作品档案" not in minimal_image_html
+        and "命中帧预览暂未取到" in minimal_image_html
+        and "你发的截图" not in minimal_image_html,
+    )
+
     # 空数据也不应炸
     empty = cards.subject_card({"subject": {}, "episodes": [], "characters": [], "persons": []})
     try:
@@ -379,6 +667,13 @@ def test_renderer_encoding() -> None:
 
     uri = renderer._encode(png)
     check("编码为 data URI", uri.startswith("data:image/jpeg;base64,"), uri[:40])
+    bytes_uri = renderer.bytes_uri(png, max_width=160)
+    check(
+        "bytes_uri 编码用户截图",
+        bytes_uri.startswith("data:image/jpeg;base64,") and len(bytes_uri) > 100,
+    )
+    check("bytes_uri 非图片返回空", renderer.bytes_uri(b"not an image") == "")
+    check("bytes_uri 空字节返回空", renderer.bytes_uri(b"") == "")
     import base64
 
     decoded = base64.b64decode(uri.split(",", 1)[1])
@@ -386,7 +681,7 @@ def test_renderer_encoding() -> None:
         check("按 max_width 缩放", im.width == 200, str(im.width))
     check("非图片返回空", renderer._encode(b"not an image") == "")
 
-    for kind in ("subject", "moegirl", "options", "list"):
+    for kind in ("subject", "moegirl", "options", "list", "image_search"):
         try:
             html = renderer._template(kind)
             check(f"模板 {kind} 可加载", len(html) > 500)
@@ -397,6 +692,8 @@ def test_renderer_encoding() -> None:
     check("截图选项含 full_page", render_mod.DEFAULT_OPTIONS.get("full_page") is True)
     check("截图选项含 viewport_height", render_mod.DEFAULT_OPTIONS.get("viewport_height") == 1)
     check("关闭配图时 image_uri 为空", _run(renderer.image_uri("https://x/y.jpg")) == "")
+    off_renderer = render_mod.CardRenderer(None, http, str(TEMPLATE_DIR), show_cover=False)
+    check("关闭配图时 bytes_uri 为空", off_renderer.bytes_uri(png) == "")
     _run(http.close())
 
 
@@ -747,6 +1044,7 @@ def main() -> int:
     test_escaping()
     test_wiki_clean()
     test_options_and_list()
+    test_image_search_card()
     test_templates()
     test_renderer_encoding()
     test_render_viewport()

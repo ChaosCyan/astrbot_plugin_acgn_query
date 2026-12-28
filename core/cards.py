@@ -17,7 +17,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from .utils import normalize, to_text
+from .utils import normalize, strip_html, to_text
 
 
 def esc(text: Any) -> str:
@@ -353,6 +353,425 @@ def list_card(
         "hidden": max(0, total - len(items)),
         "url": to_text(url),
         "note": clip(note, 120),
+    }
+
+
+def _fmt_clock(value: Any) -> str:
+    """秒数 -> mm:ss；无效值返回空串。"""
+    try:
+        total = int(float(value))
+    except (TypeError, ValueError):
+        return ""
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _episode_label(value: Any) -> str:
+    if value in (None, "", 0):
+        return "集数未知"
+    try:
+        number = float(value)
+        if number.is_integer():
+            return f"第 {int(number)} 集"
+    except (TypeError, ValueError):
+        pass
+    return f"第 {to_text(value).strip()} 集"
+
+
+def _short_url(url: Any) -> str:
+    text = to_text(url).strip()
+    for prefix in ("https://", "http://"):
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+    return text.rstrip("/")
+
+
+def _clean_synopsis(text: Any, limit: int) -> str:
+    raw = strip_html(to_text(text))
+    raw = re.sub(r"\(\s*Source\s*:[^)]*\)", "", raw, flags=re.I)
+    raw = re.sub(r"\s+", " ", raw).strip()
+    return clip(raw, limit)
+
+
+_KANA_RE = re.compile(r"[\u3040-\u30ff]")
+
+
+def _norm_title(text: Any) -> str:
+    return "".join(ch for ch in to_text(text).lower() if ch.isalnum())
+
+
+def _format_label(value: Any) -> str:
+    raw = to_text(value).strip()
+    return {
+        "TV": "TV",
+        "TV_SHORT": "TV 短片",
+        "MOVIE": "剧场版",
+        "OVA": "OVA",
+        "ONA": "ONA",
+        "SPECIAL": "特别篇",
+        "MUSIC": "音乐",
+        "UNKNOWN": "",
+    }.get(raw.upper(), raw)
+
+
+def image_search_card(
+    *,
+    result: dict,
+    bgm: dict | None = None,
+    anilist: dict | None = None,
+    query_image: str = "",
+    preview_images: Iterable[str] = (),
+    covers: dict[str, Any] | None = None,
+    extra_note: str = "",
+    max_alternates: int = 3,
+) -> dict:
+    """trace.moe 以图搜番专属卡片。
+
+    ``result`` 为 ``TraceMoeClient.search_image()`` 的返回值；``bgm`` / ``anilist``
+    为可选的补充档案；``query_image`` 为用户截图缩略图，``preview_images`` 为与
+    ``result["matches"]`` 对齐的命中帧预览图。
+    """
+    matches = [item for item in (result.get("matches") or []) if isinstance(item, dict)]
+    top: dict[str, Any] = matches[0] if matches else {}
+    previews = list(preview_images or [])
+    bgm = bgm if isinstance(bgm, dict) else {}
+    anilist = anilist if isinstance(anilist, dict) else {}
+    cover_map = covers or {}
+
+    bgm_title = to_text(bgm.get("name_cn") or bgm.get("name")).strip()
+    al_title = to_text(anilist.get("title")).strip()
+    trace_title = (
+        to_text(
+            top.get("title_english")
+            or top.get("title_romaji")
+            or top.get("title_native")
+            or top.get("title")
+        ).strip()
+        or "未知作品"
+    )
+    primary_title = bgm_title or al_title or trace_title
+
+    originals: list[str] = []
+    candidates = [
+        bgm.get("name"),
+        anilist.get("title_english"),
+        anilist.get("title_romaji"),
+        anilist.get("title_native"),
+        top.get("title"),
+        top.get("title_english"),
+        top.get("title_romaji"),
+        top.get("title_native"),
+        *(top.get("synonyms") or []),
+    ]
+    seen_norm = {_norm_title(primary_title)}
+    for candidate in candidates:
+        text = to_text(candidate).strip()
+        key = _norm_title(text)
+        if not text or not key or key in seen_norm:
+            continue
+        seen_norm.add(key)
+        originals.append(text)
+        if len(originals) >= 2:
+            break
+    original = " / ".join(originals)
+
+    chips: list[dict] = []
+    format_label = _format_label(anilist.get("format") or bgm.get("platform"))
+    if format_label:
+        chips.append(_chip(format_label, "🎞"))
+    year = to_text(bgm.get("date"))[:4] or to_text(anilist.get("season_year"))
+    if year:
+        chips.append(_chip(year, "📅"))
+    episodes = anilist.get("episodes") or bgm.get("eps_count")
+    if episodes:
+        chips.append(_chip(f"{episodes} 集", "📺"))
+    duration = anilist.get("duration")
+    if duration:
+        chips.append(_chip(f"{duration} 分钟/集", "⏱"))
+    studios = [to_text(item).strip() for item in (anilist.get("studios") or []) if item]
+    if studios:
+        chips.append(_chip(" / ".join(studios[:2]), "🎬"))
+    chips = chips[:5]
+
+    similarity_raw = 0.0
+    try:
+        similarity_raw = float(top.get("similarity") or 0.0)
+    except (TypeError, ValueError):
+        similarity_raw = 0.0
+    similarity_raw = max(0.0, min(1.0, similarity_raw))
+    similarity_pct = int(round(similarity_raw * 100))
+
+    start_text = _fmt_clock(top.get("from_time"))
+    end_text = _fmt_clock(top.get("to_time"))
+    if start_text and end_text:
+        time_label = f"{start_text} – {end_text}"
+    else:
+        time_label = start_text or end_text or "时间未知"
+
+    # ------------------------------------------------------------ Bangumi 面板
+    bgm_panel: dict[str, Any] | None = None
+    if bgm:
+        score, count = _split_rating(bgm.get("rating"))
+        rank = to_text(bgm.get("rank")).strip()
+        stats: list[dict] = []
+        if rank:
+            stats.append({"label": "排名", "value": esc(rank.replace("排名 ", ""))})
+        if bgm.get("date"):
+            stats.append({"label": "首播", "value": esc(bgm["date"])})
+        if bgm.get("eps_count"):
+            stats.append({"label": "集数", "value": esc(f"{bgm['eps_count']} 集")})
+        try:
+            bar = max(0, min(100, int(round(float(score) * 10))))
+        except (TypeError, ValueError):
+            bar = 0
+        bgm_url = to_text(bgm.get("url")) or (
+            f"https://bgm.tv/subject/{bgm['id']}" if bgm.get("id") else ""
+        )
+        bgm_panel = {
+            "key": "bgm",
+            "name": "Bangumi",
+            "tone": "pink",
+            "score": esc(score or "—"),
+            "unit": "/ 10" if score else "",
+            "note": esc(f"{count} 人评分" if count else "暂无评分"),
+            "bar": bar,
+            "stats": stats,
+            "url": esc(bgm_url),
+            "link_text": esc(_short_url(bgm_url)),
+        }
+
+    # ------------------------------------------------------------ AniList 面板
+    al_panel: dict[str, Any] | None = None
+    if anilist:
+        score_value = anilist.get("score")
+        if score_value is None:
+            score_value = anilist.get("mean_score")
+        try:
+            al_bar = max(0, min(100, int(round(float(score_value)))))
+            al_score = str(int(round(float(score_value))))
+        except (TypeError, ValueError):
+            al_bar = 0
+            al_score = "—"
+        note_parts = []
+        mean_score = anilist.get("mean_score")
+        if mean_score is not None:
+            note_parts.append(f"均分 {mean_score}")
+        popularity = anilist.get("popularity")
+        if popularity:
+            try:
+                note_parts.append(f"热度 {int(popularity):,}")
+            except (TypeError, ValueError):
+                note_parts.append(f"热度 {popularity}")
+        al_stats: list[dict] = []
+        if anilist.get("episodes"):
+            al_stats.append({"label": "集数", "value": esc(f"{anilist['episodes']} 集")})
+        if anilist.get("duration"):
+            al_stats.append({"label": "单集", "value": esc(f"{anilist['duration']} 分钟")})
+        start_date = to_text(anilist.get("start_date")) or to_text(anilist.get("start_year"))
+        if start_date:
+            al_stats.append({"label": "开播", "value": esc(start_date)})
+        al_studios = [to_text(item).strip() for item in (anilist.get("studios") or []) if item]
+        if al_studios:
+            al_stats.append({"label": "制作", "value": esc(" / ".join(al_studios[:2]))})
+        al_url = to_text(anilist.get("site_url"))
+        if not al_url and anilist.get("id"):
+            al_url = f"https://anilist.co/anime/{anilist['id']}"
+        al_panel = {
+            "key": "anilist",
+            "name": "AniList",
+            "tone": "blue",
+            "score": al_score,
+            "unit": "/ 100" if al_score != "—" else "",
+            "note": esc(" · ".join(note_parts) or "暂无评分"),
+            "bar": al_bar,
+            "stats": al_stats[:4],
+            "url": esc(al_url),
+            "link_text": esc(_short_url(al_url)),
+        }
+
+    # ------------------------------------------------------------ 海报与标签
+    poster = to_text(cover_map.get("bgm") or cover_map.get("anilist"))
+    poster_from = (
+        "Bangumi" if cover_map.get("bgm") else ("AniList" if cover_map.get("anilist") else "")
+    )
+
+    tags: list[str] = []
+    if bgm:
+        for tag in to_text(bgm.get("tags")).split("、"):
+            tag = tag.strip()
+            if not tag or re.match(r"^\d{4}年", tag):
+                continue
+            if tag not in tags:
+                tags.append(tag)
+    if not tags and anilist:
+        for tag in [*(anilist.get("genres") or []), *(anilist.get("tags") or [])]:
+            tag = to_text(tag).strip()
+            if tag and tag not in tags:
+                tags.append(tag)
+    tags = tags[:7]
+
+    synopsis = ""
+    bgm_summary = to_text(bgm.get("summary")).strip() if bgm else ""
+    al_description = to_text(anilist.get("description")).strip() if anilist else ""
+    # Bangumi 的 summary 常为日文原文；此时优先展示 AniList 英文简介，中文条目仍用 Bangumi。
+    if bgm_summary and (not _KANA_RE.search(bgm_summary) or not al_description):
+        synopsis = _clean_synopsis(bgm_summary, 176)
+    elif al_description:
+        synopsis = _clean_synopsis(al_description, 176)
+    elif bgm_summary:
+        synopsis = _clean_synopsis(bgm_summary, 176)
+
+    # ------------------------------------------------------------ 其他命中
+    top_id = to_text(top.get("anilist_id"))
+    top_keys = {_norm_title(primary_title), _norm_title(trace_title)}
+    for key in (
+        top.get("title"),
+        top.get("title_english"),
+        top.get("title_romaji"),
+        top.get("title_native"),
+        *(top.get("synonyms") or []),
+        al_title,
+        bgm_title,
+    ):
+        norm = _norm_title(key)
+        if norm:
+            top_keys.add(norm)
+
+    alternates: list[dict] = []
+    same_flags: list[bool] = []
+    seen_scenes: set[tuple[str, str, int]] = set()
+
+    def _scene_signature(match: dict[str, Any], work_key: str) -> tuple[str, str, int]:
+        try:
+            start_bucket = int(round(float(match.get("from_time") or 0)))
+        except (TypeError, ValueError):
+            start_bucket = 0
+        return (work_key, to_text(match.get("episode")), start_bucket)
+
+    top_work_key = top_id or _norm_title(
+        top.get("title_english") or top.get("title_romaji") or top.get("title") or primary_title
+    )
+    if matches:
+        seen_scenes.add(_scene_signature(top, top_work_key))
+    for position, match in enumerate(matches[1:], start=1):
+        if len(alternates) >= max(1, int(max_alternates)):
+            break
+        try:
+            alt_sim = float(match.get("similarity") or 0.0)
+        except (TypeError, ValueError):
+            alt_sim = 0.0
+        alt_sim = max(0.0, min(1.0, alt_sim))
+        alt_id = to_text(match.get("anilist_id"))
+        alt_norms = {
+            _norm_title(match.get(key))
+            for key in (
+                "title",
+                "title_english",
+                "title_romaji",
+                "title_native",
+                *(match.get("synonyms") or []),
+            )
+        }
+        alt_norms.discard("")
+        same_work = (bool(top_id) and top_id == alt_id) or bool(alt_norms & top_keys)
+        alt_work_key = top_work_key if same_work else (alt_id or next(iter(alt_norms), ""))
+        signature = _scene_signature(match, alt_work_key)
+        if signature in seen_scenes:
+            continue
+        seen_scenes.add(signature)
+        same_flags.append(same_work)
+        alt_title = ""
+        if not same_work:
+            alt_title = (
+                to_text(
+                    match.get("title_english")
+                    or match.get("title_romaji")
+                    or match.get("title_native")
+                    or match.get("title")
+                ).strip()
+                or "未知作品"
+            )
+        alt_start = _fmt_clock(match.get("from_time"))
+        alt_end = _fmt_clock(match.get("to_time"))
+        alt_time = f"{alt_start} – {alt_end}" if alt_start and alt_end else (alt_start or alt_end)
+        alternates.append(
+            {
+                "title": esc(alt_title),
+                "episode_label": esc(_episode_label(match.get("episode"))),
+                "time_label": esc(alt_time or "时间未知"),
+                "similarity": int(round(alt_sim * 100)),
+                "bar": int(round(alt_sim * 100)),
+                "note": esc("同一作品 · 另一处命中" if same_work else "其他作品"),
+                "thumb": previews[position] if position < len(previews) else "",
+            }
+        )
+    if not alternates:
+        alternates_title = ""
+    elif all(same_flags):
+        alternates_title = "同一作品的其他命中片段"
+    else:
+        alternates_title = "其他候选（按相似度）"
+
+    # ------------------------------------------------------------ 页脚与提示
+    quota = result.get("quota")
+    quota_used = result.get("quota_used")
+    quota_text = ""
+    if quota is not None and quota_used is not None:
+        try:
+            remaining = max(0, int(quota) - int(quota_used))
+            quota_text = f"今日剩余 {remaining}/{int(quota)} 次"
+        except (TypeError, ValueError):
+            quota_text = ""
+
+    foot_parts: list[str] = []
+    if quota_text:
+        foot_parts.append(f"trace.moe 匿名额度 · {quota_text}")
+    if to_text(extra_note).strip():
+        foot_parts.append(to_text(extra_note).strip())
+
+    links: list[dict] = []
+    if bgm_panel and bgm_panel["link_text"]:
+        links.append({"label": "Bangumi", "text": bgm_panel["link_text"]})
+    if al_panel and al_panel["link_text"]:
+        links.append({"label": "AniList", "text": al_panel["link_text"]})
+
+    sources = ["trace.moe"]
+    if bgm_panel:
+        sources.append("Bangumi")
+    if al_panel:
+        sources.append("AniList")
+
+    warning = ""
+    if matches and similarity_raw < 0.8:
+        warning = "最高相似度较低，结果仅供参考；可裁剪到主体画面或换一张更清晰的截图重试。"
+
+    return {
+        "kind": "image_search",
+        "badge": "🔎 以图搜番",
+        "source": esc(" × ".join(sources)),
+        "title": esc(primary_title),
+        "original": esc(original),
+        "chips": chips,
+        "similarity": similarity_pct,
+        "similarity_raw": round(similarity_raw, 4),
+        "episode_label": esc(_episode_label(top.get("episode"))),
+        "time_label": esc(time_label),
+        "at_label": esc(_fmt_clock(top.get("at_time"))),
+        "query_image": query_image,
+        "scene_image": previews[0] if previews else "",
+        "poster": poster,
+        "poster_from": esc(poster_from),
+        "bgm": bgm_panel,
+        "anilist": al_panel,
+        "score_count": int(bool(bgm_panel)) + int(bool(al_panel)),
+        "tags": [esc(tag) for tag in tags],
+        "synopsis": synopsis,
+        "alternates": alternates,
+        "alternates_title": esc(alternates_title),
+        "links": links,
+        "quota_text": esc(quota_text),
+        "warning": clip(warning, 90),
+        "foot_note": esc(" · ".join(foot_parts) or "trace.moe 截图匹配"),
+        "watermark": "我是冻鳗糕手",
     }
 
 

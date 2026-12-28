@@ -58,6 +58,7 @@ from .core.shelf import (
     update_remote_collection,
     user_key_from_event,
 )
+from .core.tracemoe import preview_image_url
 from .core.utils import clamp, parse_ascii_int, to_text
 
 LOGIN_HELP = (
@@ -92,6 +93,58 @@ def _fmt_seconds(value: Any) -> str:
     except (TypeError, ValueError):
         return "??:??"
     return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _norm_work_title(value: Any) -> str:
+    return "".join(ch for ch in to_text(value).lower() if ch.isalnum())
+
+
+def _pick_image_search_bgm(
+    candidates: list[dict[str, Any]],
+    match: dict[str, Any],
+    *,
+    year: Any = None,
+) -> dict[str, Any] | None:
+    """从 Bangumi 候选里挑与 trace.moe 命中作品最相符的一条（标题优先、年份加权）。"""
+    if not candidates:
+        return None
+    wanted = {
+        _norm_work_title(
+            match.get(key) or "",
+        )
+        for key in ("title", "title_english", "title_romaji", "title_native")
+    }
+    wanted.update(_norm_work_title(item) for item in (match.get("synonyms") or []))
+    wanted.discard("")
+    target_year: int | None = None
+    if year not in (None, ""):
+        try:
+            target_year = int(year)
+        except (TypeError, ValueError):
+            target_year = None
+    best: dict[str, Any] | None = None
+    best_score = -1.0
+    for index, candidate in enumerate(candidates):
+        if not isinstance(candidate, dict):
+            continue
+        names = {
+            _norm_work_title(candidate.get("name")),
+            _norm_work_title(candidate.get("name_cn")),
+        }
+        names.discard("")
+        score = 10.0
+        if names & wanted:
+            score += 60.0
+        elif any(a and b and (a in b or b in a) for a in names for b in wanted):
+            score += 35.0
+        date_text = to_text(candidate.get("date"))
+        if target_year and len(date_text) >= 4 and date_text[:4].isdigit():
+            score += max(0.0, 20.0 - 5.0 * abs(int(date_text[:4]) - target_year))
+        score -= index * 0.5
+        if score > best_score:
+            best_score = score
+            best = candidate
+    return best
 
 
 class FeatureCommandsMixin:
@@ -1042,8 +1095,192 @@ class FeatureCommandsMixin:
                 return data
         return None
 
+    @staticmethod
+    def _image_search_titles(match: dict[str, Any]) -> list[str]:
+        titles: list[str] = []
+        for key in ("title_native", "title_romaji", "title_english", "title"):
+            text = to_text(match.get(key)).strip()
+            if text and text not in titles:
+                titles.append(text)
+        return titles
+
+    async def _enrich_image_search(
+        self, match: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, list[str]]:
+        """以图搜番命中后并行补充 AniList 详情与 Bangumi 条目；失败不影响识番。"""
+        anilist_media: dict[str, Any] | None = None
+        bgm_candidates: list[dict[str, Any]] = []
+        failed = {"anilist": False, "bangumi": False}
+        titles = self._image_search_titles(match)
+
+        async def fetch_anilist() -> None:
+            nonlocal anilist_media
+            if self.anilist is None:
+                return
+            getter = getattr(self.anilist, "get_media", None)
+            anilist_id = parse_ascii_int(match.get("anilist_id"))
+            if not callable(getter) or anilist_id is None:
+                return
+            try:
+                media = await getter(anilist_id)
+            except Exception as exc:  # noqa: BLE001 - 仅作资料补充
+                failed["anilist"] = True
+                logger.debug(f"{LOG_PREFIX} 以图搜番 AniList 补充失败: {exc}")
+                return
+            if isinstance(media, dict) and not media.get("is_adult"):
+                anilist_media = media
+
+        async def fetch_bangumi() -> None:
+            nonlocal bgm_candidates
+            if self.bangumi is None:
+                return
+            for title in titles[:2]:
+                try:
+                    rows = await self.bangumi.search(title, subject_type="动画", limit=3)
+                except Exception as exc:  # noqa: BLE001 - 仅作资料补充
+                    failed["bangumi"] = True
+                    logger.debug(f"{LOG_PREFIX} 以图搜番 Bangumi 补充失败: {exc}")
+                    continue
+                candidates = [row for row in (rows or []) if isinstance(row, dict)]
+                if candidates:
+                    bgm_candidates = candidates
+                    return
+
+        await asyncio.gather(fetch_anilist(), fetch_bangumi())
+        year: Any = None
+        if anilist_media:
+            year = anilist_media.get("start_year") or anilist_media.get("season_year")
+        bgm_subject = _pick_image_search_bgm(bgm_candidates, match, year=year)
+        notes: list[str] = []
+        if self.bangumi is not None and bgm_subject is None:
+            notes.append(
+                "Bangumi 补充信息暂不可用" if failed["bangumi"] else "Bangumi 未匹配到同名条目"
+            )
+        if self.anilist is not None and anilist_media is None:
+            notes.append(
+                "AniList 补充信息暂不可用" if failed["anilist"] else "AniList 未匹配到条目"
+            )
+        return bgm_subject, anilist_media, notes
+
+    @staticmethod
+    def _format_image_search_text(
+        matches: list[dict[str, Any]],
+        result: dict[str, Any],
+        bgm: dict[str, Any] | None,
+        anilist: dict[str, Any] | None,
+        notes: list[str],
+    ) -> str:
+        top = matches[0]
+        bgm = bgm or {}
+        anilist = anilist or {}
+
+        def episode_text(match: dict[str, Any]) -> str:
+            episode = match.get("episode")
+            return f"第 {episode} 集" if episode not in (None, "", 0) else "集数未知"
+
+        trace_title = to_text(
+            top.get("title_english") or top.get("title_romaji") or top.get("title")
+        ).strip()
+        bgm_title = to_text(bgm.get("name_cn") or bgm.get("name")).strip()
+        al_title = to_text(anilist.get("title")).strip()
+        display_title = bgm_title or al_title or trace_title or "未知作品"
+        lines = ["🔎 以图搜番结果（trace.moe）", f"命中：{display_title}"]
+        originals: list[str] = []
+        for candidate in (
+            bgm.get("name"),
+            anilist.get("title_english"),
+            anilist.get("title_romaji"),
+            top.get("title_english"),
+            top.get("title_romaji"),
+            top.get("title_native"),
+        ):
+            text = to_text(candidate).strip()
+            if (
+                text
+                and _norm_work_title(text) != _norm_work_title(display_title)
+                and text not in originals
+            ):
+                originals.append(text)
+        if originals:
+            lines.append(f"原名：{' / '.join(originals[:2])}")
+        try:
+            top_similarity = float(top.get("similarity") or 0)
+        except (TypeError, ValueError):
+            top_similarity = 0.0
+        start = _fmt_seconds(top.get("from_time"))
+        end = _fmt_seconds(top.get("to_time"))
+        lines.append(
+            f"画面相似度：{top_similarity * 100:.0f}% ｜ {episode_text(top)} ｜ {start}-{end}"
+        )
+        if bgm:
+            bgm_url = to_text(bgm.get("url")) or (
+                f"https://bgm.tv/subject/{bgm['id']}" if bgm.get("id") else ""
+            )
+            parts = [
+                to_text(bgm.get("rating")) or "",
+                to_text(bgm.get("rank")) or "",
+                bgm_url,
+            ]
+            lines.append(f"Bangumi：{' · '.join(part for part in parts if part) or '—'}")
+            if to_text(bgm.get("tags")).strip():
+                lines.append(f"Bangumi 标签：{to_text(bgm.get('tags'))}")
+        if anilist:
+            score = anilist.get("score")
+            score_text = f"{int(score)}/100" if score not in (None, "") else "暂无评分"
+            meta: list[str] = []
+            if anilist.get("format"):
+                meta.append(to_text(anilist["format"]))
+            if anilist.get("episodes"):
+                meta.append(f"{anilist['episodes']} 集")
+            if anilist.get("season_year"):
+                meta.append(str(anilist["season_year"]))
+            lines.append(f"AniList：{score_text}" + (f"（{' · '.join(meta)}）" if meta else ""))
+            if anilist.get("site_url"):
+                lines.append(f"AniList 链接：{anilist['site_url']}")
+        else:
+            lines.append(f"AniList：{top.get('site_url') or '—'}")
+        lines.append("候选片段：")
+        seen_scenes: set[tuple[str, str, int]] = set()
+        shown = 0
+        for match in matches:
+            try:
+                start_bucket = int(round(float(match.get("from_time") or 0)))
+            except (TypeError, ValueError):
+                start_bucket = 0
+            scene_key = (
+                to_text(match.get("anilist_id"))
+                or _norm_work_title(match.get("title") or match.get("title_english")),
+                to_text(match.get("episode")),
+                start_bucket,
+            )
+            if scene_key in seen_scenes:
+                continue
+            seen_scenes.add(scene_key)
+            shown += 1
+            try:
+                similarity = float(match.get("similarity") or 0)
+            except (TypeError, ValueError):
+                similarity = 0.0
+            start_text = _fmt_seconds(match.get("from_time"))
+            end_text = _fmt_seconds(match.get("to_time"))
+            lines.append(
+                f"{shown}. {match.get('title') or '未知作品'} ｜ {episode_text(match)} ｜ "
+                f"{start_text}-{end_text} ｜ 相似度 {similarity * 100:.0f}%"
+            )
+        for note in notes:
+            lines.append(f"备注：{note}")
+        if top_similarity < 0.8:
+            lines.append("⚠️ 最高相似度较低，结果仅供参考。")
+        quota = result.get("quota")
+        quota_used = result.get("quota_used")
+        note = "trace.moe 匿名额度"
+        if quota is not None and quota_used is not None:
+            note += f" · 今日剩余 {max(0, int(quota) - int(quota_used))}/{int(quota)} 次"
+        lines.append(note)
+        return "\n".join(lines)
+
     async def _impl_cmd_image_search(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """以图搜番：上传截图识别动画/集数/时间点。"""
+        """以图搜番：上传截图识别动画/集数/时间点，并补全作品档案与命中画面。"""
         event.stop_event()
         if self.tracemoe is None:
             yield event.plain_result("trace.moe 以图搜番已在插件配置中关闭。")
@@ -1061,7 +1298,7 @@ class FeatureCommandsMixin:
             _log_failure("以图搜番", exc)
             yield event.plain_result(f"以图搜番失败：{exc}")
             return
-        matches = result.get("matches") or []
+        matches = [item for item in (result.get("matches") or []) if isinstance(item, dict)]
         if not matches:
             quota_info = ""
             if result.get("quota") is not None and result.get("quota_used") is not None:
@@ -1074,58 +1311,62 @@ class FeatureCommandsMixin:
             )
             return
         top = matches[0]
-        bgm_line = ""
-        if self.bangumi is not None:
-            try:
-                found = await self.bangumi.search(
-                    to_text(
-                        top.get("title_english") or top.get("title_romaji") or top.get("title")
-                    ),
-                    limit=1,
-                )
-                if found:
-                    bgm_line = f"Bangumi：https://bgm.tv/subject/{found[0].get('id')}"
-            except Exception:  # noqa: BLE001 - 仅作附加链接
-                pass
-        rows = []
-        lines = ["🔎 以图搜番结果（trace.moe）"]
-        for index, match in enumerate(matches, start=1):
-            similarity = float(match.get("similarity") or 0)
-            episode = match.get("episode")
-            episode_text = f"第 {episode} 集" if episode not in (None, "", 0) else "集数未知"
-            rows.append(
-                {
-                    "left": f"{similarity * 100:.0f}%",
-                    "main": to_text(match.get("title")) or "未知作品",
-                    "right": episode_text,
-                }
+        bgm_subject, anilist_media, enrich_notes = await self._enrich_image_search(top)
+        fallback = self._format_image_search_text(
+            matches, result, bgm_subject, anilist_media, enrich_notes
+        )
+
+        query_uri = ""
+        preview_uris: list[str] = []
+        covers: dict[str, str] = {}
+        if self._render_mode_for(event) != "纯文本":
+            encoder = getattr(self.renderer, "bytes_uri", None)
+            if callable(encoder):
+                try:
+                    query_uri = encoder(data, max_width=360)
+                except Exception as exc:  # noqa: BLE001 - 缩略图失败不影响卡片
+                    logger.debug(f"{LOG_PREFIX} 以图搜番截图缩略图失败: {exc}")
+
+            async def fetch_uri(url: str, width: int) -> str:
+                if not url:
+                    return ""
+                try:
+                    return await self.renderer.image_uri(url, max_width=width)
+                except Exception as exc:  # noqa: BLE001 - 配图失败不影响文字信息
+                    logger.debug(f"{LOG_PREFIX} 以图搜番配图失败: {exc}")
+                    return ""
+
+            preview_urls = [
+                preview_image_url(match.get("image"), "l" if index == 0 else "m")
+                for index, match in enumerate(matches[:3])
+            ]
+            bgm_cover_url = to_text((bgm_subject or {}).get("image"))
+            al_cover_url = to_text(
+                (anilist_media or {}).get("cover_large") or (anilist_media or {}).get("cover")
             )
-            start = _fmt_seconds(match.get("from_time"))
-            end = _fmt_seconds(match.get("to_time"))
-            lines.append(
-                f"{index}. {match.get('title') or '未知作品'} ｜ {episode_text} ｜ {start}-{end} ｜ 相似度 {similarity * 100:.0f}%"
+            fetched = await asyncio.gather(
+                *(
+                    fetch_uri(url, 640 if index == 0 else 260)
+                    for index, url in enumerate(preview_urls)
+                ),
+                fetch_uri(bgm_cover_url, 420),
+                fetch_uri(al_cover_url, 420),
             )
-        if bgm_line:
-            lines.append(bgm_line)
-        lines.append(f"AniList：{top.get('site_url') or '—'}")
-        if top.get("similarity", 0) < 0.8:
-            lines.append("⚠️ 最高相似度较低，结果仅供参考。")
-        quota = result.get("quota")
-        quota_used = result.get("quota_used")
-        note = "trace.moe 匿名额度"
-        if quota is not None and quota_used is not None:
-            note += f" · 今日剩余 {max(0, int(quota) - int(quota_used))}/{int(quota)} 次"
-        fallback = "\n".join(lines)
-        async for result_item in self._send_list_card(
-            event,
-            kind="以图搜番",
-            title="这是哪部动画？",
-            subtitle="trace.moe 截图匹配（按相似度排序）",
-            rows=rows,
-            url=to_text(top.get("site_url")),
-            note=note,
-            fallback=fallback,
-        ):
+            preview_uris = list(fetched[: len(preview_urls)])
+            for key, uri in (("bgm", fetched[-2]), ("anilist", fetched[-1])):
+                if uri:
+                    covers[key] = uri
+
+        card = card_data.image_search_card(
+            result=result,
+            bgm=bgm_subject,
+            anilist=anilist_media,
+            query_image=query_uri,
+            preview_images=preview_uris,
+            covers=covers,
+            extra_note=" · ".join(enrich_notes),
+        )
+        async for result_item in self._send_card(event, "image_search", card, fallback):
             yield result_item
 
     # ================================================================ Bangumi 登录

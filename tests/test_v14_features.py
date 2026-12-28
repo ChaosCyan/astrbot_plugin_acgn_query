@@ -458,6 +458,7 @@ class FakeAniList:
     def __init__(self):
         self.search_calls = []
         self.rec_calls = []
+        self.media_calls = []
 
     async def search(self, query, *, media_type="ANIME", limit=5):
         self.search_calls.append(query)
@@ -542,6 +543,39 @@ class FakeAniList:
             },
         ]
 
+    async def get_media(self, media_id):
+        self.media_calls.append(int(media_id))
+        if int(media_id) != 9253:
+            return None
+        return {
+            "id": 9253,
+            "title": "Steins;Gate",
+            "title_english": "Steins;Gate",
+            "title_romaji": "Steins;Gate",
+            "title_native": "シュタインズ・ゲート",
+            "synonyms": [],
+            "score": 89,
+            "mean_score": 87,
+            "episodes": 24,
+            "format": "TV",
+            "status": "FINISHED",
+            "season_year": 2011,
+            "start_date": "2011-04-06",
+            "start_year": 2011,
+            "genres": ["Sci-Fi", "Thriller"],
+            "tags": ["Time Travel", "Science Fiction"],
+            "popularity": 12345,
+            "favourites": 6789,
+            "description": "未来的秋叶原，偶然的相遇。",
+            "cover": "https://example.invalid/anilist-9253-m.jpg",
+            "cover_large": "https://example.invalid/anilist-9253-l.jpg",
+            "cover_color": "#6aa6ff",
+            "site_url": "https://anilist.co/anime/9253",
+            "studios": ["White Fox"],
+            "duration": 24,
+            "is_adult": False,
+        }
+
 
 class FakeTrace:
     def __init__(self):
@@ -555,18 +589,34 @@ class FakeTrace:
             "matches": [
                 {
                     "similarity": 0.96,
+                    "anilist_id": 9253,
                     "title": "Steins;Gate",
+                    "title_english": "Steins;Gate",
+                    "title_romaji": "Steins;Gate",
+                    "title_native": "シュタインズ・ゲート",
+                    "synonyms": [],
                     "episode": 2,
                     "from_time": 100.0,
                     "to_time": 105.0,
+                    "at_time": 103.0,
+                    "image": "https://api.trace.moe/image/steins-1",
+                    "video": "https://api.trace.moe/video/steins-1",
                     "site_url": "https://anilist.co/anime/9253",
                 },
                 {
                     "similarity": 0.81,
+                    "anilist_id": 999,
                     "title": "Other Show",
+                    "title_english": "Other Show",
+                    "title_romaji": "Other Show",
+                    "title_native": "Other Show",
+                    "synonyms": [],
                     "episode": 5,
                     "from_time": 10.0,
                     "to_time": 12.0,
+                    "at_time": 11.0,
+                    "image": "https://api.trace.moe/image/other-1",
+                    "video": "https://api.trace.moe/video/other-1",
                     "site_url": "https://anilist.co/anime/999",
                 },
             ],
@@ -739,6 +789,8 @@ def test_anilist_unit() -> None:
                     {
                         "anilist": {
                             "id": 1,
+                            "idMal": 1001,
+                            "synonyms": ["Alias A"],
                             "title": {"english": "A", "romaji": "A", "native": "A"},
                             "isAdult": False,
                         },
@@ -769,6 +821,51 @@ def test_anilist_unit() -> None:
     check("trace.moe 成人结果被过滤", all(m["title"] != "Adult" for m in out["matches"]))
     check("trace.moe 按相似度排序", [m["similarity"] for m in out["matches"]] == [0.92, 0.85])
     check("trace.moe 配额字段", out["quota"] == 100 and out["quota_used"] == 2)
+    check(
+        "trace.moe 归一化保留 AniList/MAL/别名",
+        out["matches"][0]["anilist_id"] == 1
+        and out["matches"][0]["mal_id"] == 1001
+        and out["matches"][0]["synonyms"] == ["Alias A"],
+    )
+    check(
+        "preview_image_url 指定大图",
+        trace_mod.preview_image_url("https://api.trace.moe/image/abc", "l")
+        == "https://api.trace.moe/image/abc?size=l",
+    )
+    check(
+        "preview_image_url 保留原 query",
+        trace_mod.preview_image_url("https://api.trace.moe/image/abc?foo=1", "m")
+        == "https://api.trace.moe/image/abc?foo=1&size=m",
+    )
+    check(
+        "preview_image_url 不改非 trace 链接",
+        trace_mod.preview_image_url("https://example.com/image/abc.jpg", "l")
+        == "https://example.com/image/abc.jpg",
+    )
+    feats = importlib.import_module(f"{PACKAGE}.features")
+    bgm_candidates = [
+        {
+            "id": 1,
+            "name": "ご注文はうさぎですか？",
+            "name_cn": "请问您今天要来点兔子吗？",
+            "date": "2014-04-10",
+        },
+        {
+            "id": 2,
+            "name": "ご注文はうさぎですか？？",
+            "name_cn": "请问您今天要来点兔子吗？？",
+            "date": "2015-10-10",
+        },
+    ]
+    picked_bgm = feats._pick_image_search_bgm(
+        bgm_candidates,
+        {
+            "title_english": "Is the Order a Rabbit?? Season 2",
+            "title_native": "ご注文はうさぎですか？？",
+        },
+        year=2015,
+    )
+    check("以图搜番 BGM 候选按年份选中续作", bool(picked_bgm) and picked_bgm["id"] == 2)
     me = run(tc.me())
     check("trace.moe me()", me["quota_used"] == 7)
 
@@ -3851,6 +3948,95 @@ def test_commands() -> None:
         "dict 形式引用图片可识别",
         "以图搜番结果" in "\n".join(dict_reply_ev.outputs) and trace.payload == b"\xff\xd8\xffdict",
     )
+
+    # 图文卡片：命中后补全 AniList / Bangumi，输出专属 image_search 卡
+    async def fake_bgm_search(keyword, **kwargs):
+        if keyword and ("Steins" in keyword or "シュタイン" in keyword):
+            return [bgm._brief(12345)]
+        return []
+
+    orig_bgm_search = bgm.search
+    orig_image_uri = plugin.renderer.image_uri
+    orig_bytes_uri = getattr(plugin.renderer, "bytes_uri", None)
+    orig_render = plugin.renderer.render
+    bgm.search = fake_bgm_search
+    fetched_urls: list[str] = []
+
+    async def fake_card_image_uri(url, **kwargs):
+        fetched_urls.append(str(url))
+        return f"data:image/jpeg;base64,{len(fetched_urls)}"
+
+    encoded_payloads: list[bytes] = []
+
+    def fake_card_bytes_uri(data, **kwargs):
+        encoded_payloads.append(data)
+        return "data:image/jpeg;base64,QUERY"
+
+    rendered_cards: list[tuple[str, dict]] = []
+
+    async def fake_card_render(kind, card, **kwargs):
+        rendered_cards.append((kind, card))
+        return "E:/fake/image-search.jpg"
+
+    plugin.renderer.image_uri = fake_card_image_uri
+    plugin.renderer.bytes_uri = fake_card_bytes_uri
+    plugin.renderer.render = fake_card_render
+    card_ev = VEvent(private=True, sender="u_imgcard", messages=[ImageStub(b"\xff\xd8\xffcard")])
+    plugin._prefs[plugin._scope(card_ev)] = "图片卡片"
+    run(_collect(plugin.cmd_image_search(card_ev, "")))
+    card_kind, image_card = rendered_cards[-1] if rendered_cards else ("", {})
+    check(
+        "以图搜番输出专属卡片",
+        card_kind == "image_search" and "E:/fake/image-search.jpg" in card_ev.images,
+        str(card_kind),
+    )
+    check(
+        "以图搜番卡片补全双站档案",
+        image_card.get("title") == "命运石之门"
+        and image_card.get("original", "").startswith("STEINS;GATE")
+        and image_card.get("bgm", {}).get("score") == "8.8"
+        and image_card.get("anilist", {}).get("score") == "89",
+        str(image_card)[:300],
+    )
+    check(
+        "以图搜番卡片含命中画面/集数/时间/相似度",
+        image_card.get("similarity") == 96
+        and image_card.get("episode_label") == "第 2 集"
+        and image_card.get("time_label") == "01:40 – 01:45"
+        and image_card.get("query_image") == "data:image/jpeg;base64,QUERY"
+        and image_card.get("scene_image") == "data:image/jpeg;base64,1"
+        and image_card.get("poster", "").startswith("data:image/jpeg;base64,"),
+        str(
+            {
+                key: image_card.get(key)
+                for key in ("similarity", "episode_label", "time_label", "query_image")
+            }
+        )[:300],
+    )
+    check(
+        "以图搜番卡片含标签/简介/其他候选/链接",
+        "科幻" in image_card.get("tags", [])
+        and "测试简介" in image_card.get("synopsis", "")
+        and len(image_card.get("alternates", [])) == 1
+        and image_card["alternates"][0]["title"] == "Other Show"
+        and any(link.get("label") == "Bangumi" for link in image_card.get("links", [])),
+        str(image_card.get("alternates"))[:200],
+    )
+    check(
+        "以图搜番命中帧用大图/候选缩略图",
+        any("size=l" in url for url in fetched_urls)
+        and any("size=m" in url for url in fetched_urls),
+        str(fetched_urls),
+    )
+    check(
+        "以图搜番用户截图走 bytes_uri",
+        bool(encoded_payloads) and encoded_payloads[0] == b"\xff\xd8\xffcard",
+    )
+    bgm.search = orig_bgm_search
+    plugin.renderer.image_uri = orig_image_uri
+    if orig_bytes_uri is not None:
+        plugin.renderer.bytes_uri = orig_bytes_uri
+    plugin.renderer.render = orig_render
 
     no_image_ev = VEvent(private=True, sender="u1")
     run(_collect(plugin.cmd_image_search(no_image_ev, "")))
