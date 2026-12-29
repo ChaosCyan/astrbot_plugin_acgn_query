@@ -7,7 +7,7 @@
 **AstrBot 的 ACGN 追番助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.19-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.20-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -188,7 +188,7 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 ## 开发、测试与贡献
 
 - CI：`ruff` + Python 3.10/3.12 离线测试 + 合规自检 + Dashboard E2E + 真实 AstrBot 4.30.5 宿主。
-- v1.4.19 快照：离线 **1418** 项（含市场合规 **92** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **75** 项；`ruff` 检查通过。
+- v1.4.20 快照：离线 **1420** 项（含市场合规 **92** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **75** 项；`ruff` 检查通过。
 - 开发环境、测试命令、架构与完整目录树 → **[CONTRIBUTING.md](CONTRIBUTING.md)**；当前行为与排错 → **[docs/](docs/README.md)**；版本记录 → [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与数据来源

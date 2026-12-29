@@ -7,7 +7,7 @@
 **An ACGN & anime companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.19-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.20-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -187,7 +187,7 @@ Full FAQ (accounts, collections, subscriptions, WebUI, cards, gateway, upgrade/m
 ## Development, tests & contributing
 
 - CI: `ruff` + Python 3.10/3.12 offline tests + market compliance + Dashboard E2E + real AstrBot 4.30.5 host.
-- v1.4.19 snapshot: **1418** offline checks (including **92** market-compliance checks); **168** Dashboard E2E checks; **75** real AstrBot 4.30.5 host checks; `ruff` clean.
+- v1.4.20 snapshot: **1420** offline checks (including **92** market-compliance checks); **168** Dashboard E2E checks; **75** real AstrBot 4.30.5 host checks; `ruff` clean.
 - Dev setup, test commands, architecture and the full directory tree: **[CONTRIBUTING.md](CONTRIBUTING.md)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Credits & data sources

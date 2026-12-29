@@ -215,18 +215,22 @@ def main() -> int:
     # ---- 裸 /冻鳗（cmd_root_help）与指令组根过滤器：无参数时出图文指南、不重复触发子指令
     bare_md = by_name.get("cmd_root_help")
     bare_filters = bare_md.event_filters if bare_md else []
-    bare_cmd_names: set[str] = set()
+    bare_primary_names: set[str] = set()
+    bare_aliases: set[str] = set()
     for filter_ in bare_filters:
         if isinstance(filter_, CommandFilter):
-            bare_cmd_names.add(filter_.command_name)
-            bare_cmd_names |= set(getattr(filter_, "alias", set()) or set())
+            bare_primary_names.add(filter_.command_name)
+            aliases = set(getattr(filter_, "alias", set()) or set())
+            bare_aliases |= aliases
     check(
-        "裸 /冻鳗 注册为顶层指令（含 acgn 别名 + 精确过滤）",
+        "裸 /冻鳗 注册为顶层指令（主名不与指令组重名 + 冻鳗/acgn 别名 + 精确过滤）",
         bare_md is not None
-        and {"冻鳗", "acgn"} <= bare_cmd_names
+        and len(bare_primary_names) == 1
+        and not (bare_primary_names & set(group_names))
+        and {"冻鳗", "acgn"} <= bare_aliases
         and len(bare_filters) == 2
         and type(bare_filters[0]).__name__ == "_BareCommandOnly",
-        str([type(f).__name__ for f in bare_filters]),
+        f"primary={sorted(bare_primary_names)} aliases={sorted(bare_aliases)}",
     )
 
     class _FilterEvent:
@@ -253,10 +257,12 @@ def main() -> int:
         "冻鳗" in group_names and _filters_pass(groups, "冻鳗") and _filters_pass(groups, "acgn"),
     )
     check(
-        "裸 /冻鳗、/acgn 仅激活 cmd_root_help",
+        "裸 /冻鳗、/acgn、/冻鳗指南 仅激活 cmd_root_help",
         _filters_pass(bare_filters, "冻鳗")
         and _filters_pass(bare_filters, "acgn")
-        and not _filters_pass(bare_filters, "冻鳗 指南"),
+        and _filters_pass(bare_filters, "冻鳗指南")
+        and not _filters_pass(bare_filters, "冻鳗 指南")
+        and not _filters_pass(bare_filters, "冻鳗指南 帮助"),
     )
     check(
         "子指令 /冻鳗 指南 仍由 cmd_help 处理",

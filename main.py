@@ -49,7 +49,7 @@ TEMPLATE_DIR = str(Path(__file__).resolve().parent / "templates")
 
 
 class _BareCommandOnly:
-    """只匹配裸 `/冻鳗` / `/acgn`，避免与子指令 `/冻鳗 指南` 重复触发。"""
+    """只匹配裸 `/冻鳗` / `/acgn` 与指南入口主名 `/冻鳗指南`，避免与子指令重复触发。"""
 
     def __init__(self, raise_error: bool = True) -> None:
         self.raise_error = raise_error
@@ -57,7 +57,7 @@ class _BareCommandOnly:
     def filter(self, event: AstrMessageEvent, cfg: Any) -> bool:
         getter = getattr(event, "get_message_str", None)
         text = getter() if callable(getter) else getattr(event, "message_str", "")
-        return str(text or "").strip() in ("冻鳗", "acgn")
+        return str(text or "").strip() in ("冻鳗", "acgn", "冻鳗指南")
 
 
 class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixin, Star):
@@ -345,7 +345,9 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
         """我是冻鳗糕手：ACGN 百科查询（萌娘百科 / Bangumi）"""
         pass
 
-    @filter.command("冻鳗", alias={"acgn"})
+    # 主名避开指令组 `冻鳗`，防止被 AstrBot 指令管理页当成同名冲突；
+    # 裸 `/冻鳗`、`/acgn` 仍由别名 + 精确过滤器处理。
+    @filter.command("冻鳗指南", alias={"冻鳗", "acgn"})
     @filter.custom_filter(_BareCommandOnly)
     async def cmd_root_help(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """查看插件使用指南（图片）"""

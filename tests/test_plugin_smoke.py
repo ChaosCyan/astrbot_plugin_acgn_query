@@ -239,6 +239,30 @@ def main() -> int:
     source = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
     check("指令组名为 冻鳗", '@filter.command_group("冻鳗"' in source)
     check("指令组保留 acgn 别名", 'alias={"acgn"}' in source)
+    check(
+        "裸指南入口主名不与指令组重名，保留 /冻鳗、/acgn 别名",
+        '@filter.command("冻鳗指南", alias={"冻鳗", "acgn"})' in source,
+    )
+
+    class _BareEvent:
+        def __init__(self, text: str) -> None:
+            self.message_str = text
+
+        def get_message_str(self) -> str:
+            return self.message_str
+
+    bare_filter = main_mod._BareCommandOnly()
+    check(
+        "裸指南过滤器只放行 冻鳗 / acgn / 冻鳗指南",
+        all(
+            bare_filter.filter(_BareEvent(text), {})
+            for text in ("冻鳗", "acgn", "冻鳗指南", " 冻鳗 ")
+        )
+        and not any(
+            bare_filter.filter(_BareEvent(text), {})
+            for text in ("冻鳗 指南", "冻鳗 猜番", "冻鳗指南 帮助", "acgn 状态")
+        ),
+    )
     for name in [
         "指南",
         "状态",
