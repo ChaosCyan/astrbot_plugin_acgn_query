@@ -685,6 +685,31 @@ def test_renderer_encoding() -> None:
     with Image.open(io.BytesIO(decoded)) as im:
         check("按 max_width 缩放", im.width == 200, str(im.width))
     check("非图片返回空", renderer._encode(b"not an image") == "")
+    pixel_uri = renderer._encode_pixelated(png, blocks=8, max_width=120)
+    check("像素化编码为 JPEG data URI", pixel_uri.startswith("data:image/jpeg;base64,"))
+    with Image.open(io.BytesIO(base64.b64decode(pixel_uri.split(",", 1)[1]))) as im:
+        check("像素化输出宽度正确", im.width == 120 and im.height == 150, str(im.size))
+
+    class _PixelHttp:
+        def __init__(self):
+            self.calls = 0
+
+        async def get_bytes(self, url, **kwargs):
+            self.calls += 1
+            return png
+
+    pixel_http = _PixelHttp()
+    pixel_renderer = render_mod.CardRenderer(None, pixel_http, str(TEMPLATE_DIR))
+    px1 = _run(pixel_renderer.pixelated_uri("https://x/y.png", blocks=8, max_width=120))
+    px2 = _run(pixel_renderer.pixelated_uri("https://x/y.png", blocks=8, max_width=120))
+    check(
+        "pixelated_uri 生成并缓存像素图",
+        px1.startswith("data:image/jpeg;base64,") and px1 == px2 and pixel_http.calls == 1,
+    )
+    check(
+        "pixelated_uri 拒绝非法地址",
+        _run(pixel_renderer.pixelated_uri("x", blocks=8)) == "",
+    )
 
     for kind in ("subject", "moegirl", "options", "list", "image_search"):
         try:

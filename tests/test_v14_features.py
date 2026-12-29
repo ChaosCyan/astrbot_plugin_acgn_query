@@ -894,6 +894,64 @@ def test_anilist_unit() -> None:
     check("作答解析 A/1", quiz_mod.parse_choice("A") == 0 and quiz_mod.parse_choice("2") == 1)
     check("作答解析非法", quiz_mod.parse_choice("Z") is None and quiz_mod.parse_choice("9") is None)
     check("池子不足返回 None", quiz_mod.build_quiz(pool[:2]) is None)
+    enriched = {
+        "id": 90001,
+        "name_cn": "命运石之门",
+        "name": "STEINS;GATE",
+        "date": "2011-04-06",
+        "eps_count": 24,
+        "platform": "TV",
+        "rating": "8.8 分 / 1000 人评分",
+        "tags": "命运石之门、科幻、悬疑、2011年4月、TV",
+        "rank": "排名 #8",
+        "summary": "命运石之门发生在秋叶原。故事从一部古怪电话开始……",
+        "image": "https://example.invalid/sg.jpg",
+    }
+    clues = quiz_mod.build_clues(enriched)
+    check(
+        "猜番线索三条且不泄题",
+        len(clues) == 3
+        and "2011 年" in clues[0]
+        and "24 集" in clues[0]
+        and "科幻" in clues[1]
+        and "命运石之门" not in clues[1]
+        and "简介" in clues[2]
+        and "命运石之门" not in clues[2]
+        and "这部作品" in clues[2],
+        str(clues),
+    )
+    check(
+        "猜番计分：首答/答错/提示/下限",
+        quiz_mod.score_for(0, 0) == 100
+        and quiz_mod.score_for(1, 0) == 75
+        and quiz_mod.score_for(1, 1) == 55
+        and quiz_mod.score_for(2, 3) == 20,
+        str([quiz_mod.score_for(w, h) for w, h in ((0, 0), (1, 0), (1, 1), (2, 3))]),
+    )
+    check(
+        "猜番得分说明",
+        quiz_mod.score_breakdown(0, 0) == "首答命中 +100 分"
+        and "答错 1 次" in quiz_mod.score_breakdown(1, 1)
+        and "+55 分" in quiz_mod.score_breakdown(1, 1),
+        quiz_mod.score_breakdown(1, 1),
+    )
+    check(
+        "猜番像素档位随答错推进",
+        quiz_mod.stage_for_attempts(3) == 1
+        and quiz_mod.stage_for_attempts(2) == 2
+        and quiz_mod.stage_for_attempts(1) == 3,
+    )
+    board = quiz_mod.format_leaderboard(
+        {
+            "u1": {"name": "玩家甲", "score": 75, "correct": 1, "best_streak": 0},
+            "u2": {"name": "玩家乙", "score": 100, "correct": 1, "best_streak": 1},
+        }
+    )
+    check(
+        "猜番排行榜按积分降序",
+        board.index("玩家乙") < board.index("玩家甲") and "100 分" in board and "🥇" in board,
+        board,
+    )
 
     # digest（v1.4.2：逐会话启停/时间；内容只保留今日新番）
     digest_mod = importlib.import_module(f"{PACKAGE}.core.digest")
@@ -2753,8 +2811,12 @@ def test_real_pipeline_multi_yield() -> None:
     async def fake_uri(url, **kwargs):
         return "data:image/jpeg;base64,COVER" if url else ""
 
+    async def fake_pixel_uri(url, **kwargs):
+        return "data:image/jpeg;base64,PIXEL" if url else ""
+
     plugin.renderer.render = fake_render
     plugin.renderer.image_uri = fake_uri
+    plugin.renderer.pixelated_uri = fake_pixel_uri
 
     # 1) 候选卡 + 引导文本 是两个 yield；真实调度器下两者都应送达
     ev = VEvent(private=True, sender="u1")
@@ -4325,20 +4387,25 @@ def test_commands() -> None:
     current = state.get("current") or {}
     check(
         "猜番开始输出题目",
-        "猜番时间" in quiz_text
+        "像素猜番" in quiz_text
         and any(work in quiz_text for work in ("作品甲", "作品乙", "作品丙", "作品丁", "作品戊")),
         quiz_text[:260],
     )
     check("猜番形成状态", current.get("subject_id") in {60001, 60002, 60003, 60004, 60005})
     run(_collect(plugin.cmd_quiz(quiz_ev, "提示")))
     check(
-        "猜番提示", any("提示：" in m and ("2020 年" in m or "12 集" in m) for m in quiz_ev.outputs)
+        "猜番提示",
+        any("新线索" in m and ("2020 年" in m or "12 集" in m) for m in quiz_ev.outputs),
     )
     answer_letter = "ABCD"[current.get("answer_index", 0)]
     before = len(quiz_ev.outputs)
     run(_collect(plugin.cmd_quiz(quiz_ev, answer_letter)))
     answer_text = "\n".join(quiz_ev.outputs[before:])
-    check("猜番答对", "答对了" in answer_text and "已答对 1 题" in answer_text, answer_text[:200])
+    check(
+        "猜番答对",
+        "答对了" in answer_text and "答对 1 题" in answer_text and "80 分" in answer_text,
+        answer_text[:260],
+    )
     check("答对后自动展示详情", "作品" in answer_text)
 
     # 无空格指令：/冻鳗 猜A-D（不经 LLM）→ 直接作答
@@ -4351,7 +4418,7 @@ def test_commands() -> None:
     compact_correct = "\n".join(quiz_ev.outputs[before:])
     check(
         "无空格 /猜X 直接走猜番并答对（不落入 LLM）",
-        "答对了" in compact_correct and "已答对 2 题" in compact_correct,
+        "答对了" in compact_correct and "答对 2 题" in compact_correct,
         compact_correct[:200],
     )
     check(
@@ -4363,11 +4430,12 @@ def test_commands() -> None:
     current3 = state3.get("current") or {}
     answer3 = "ABCD"[current3.get("answer_index", 0)]
     wrong3 = next(letter for letter in "ABCD" if letter != answer3)
+    before_wrong = len(quiz_ev.outputs)
     run(_collect(getattr(plugin, f"cmd_guess_{wrong3.lower()}")(quiz_ev)))
     check(
         "无空格 /猜X 答错时仍由猜番提示而非 LLM",
-        "不对哦" in quiz_ev.outputs[-1],
-        quiz_ev.outputs[-1][:200],
+        "不对哦" in "\n".join(quiz_ev.outputs[before_wrong:]),
+        "\n".join(quiz_ev.outputs[before_wrong:])[:200],
     )
 
     run(_collect(plugin.cmd_quiz(quiz_ev, "开始")))
@@ -4377,6 +4445,158 @@ def test_commands() -> None:
     check("结束猜番", "已结束猜番" in quiz_ev.outputs[-1])
     run(_collect(plugin.cmd_guess_a(quiz_ev)))
     check("无进行中猜番时 /猜A 给出猜番提示", "当前没有进行中的猜番" in quiz_ev.outputs[-1])
+
+    # 像素猜番新流程：重发/换题/答错揭像素/已排除/提示扣分/个人积分/排行榜
+    g1 = VEvent(private=False, sender="u_qa", group="quizg")
+    g2 = VEvent(private=False, sender="u_qb", group="quizg")
+    run(_collect(plugin.cmd_quiz(g1, "规则")))
+    check(
+        "猜番规则说明",
+        "像素猜番规则" in g1.outputs[-1]
+        and "3 次" in g1.outputs[-1]
+        and "首答正确 100 分" in g1.outputs[-1],
+        g1.outputs[-1][:200],
+    )
+    run(_collect(plugin.cmd_quiz(g1, "开始")))
+    g_scope = plugin._scope(g1)
+    g_state = plugin._quiz_states.get(g_scope, {})
+    g_cur = g_state.get("current") or {}
+    check(
+        "像素猜番开局状态",
+        g_cur.get("attempts_left") == 3
+        and g_cur.get("stage") == 1
+        and len(g_cur.get("clues") or []) >= 1
+        and g_cur.get("eliminated") == []
+        and "像素猜番" in g1.outputs[-1]
+        and "已解锁线索" not in g1.outputs[-1],
+        g1.outputs[-1][:260],
+    )
+    round_before = int(g_state.get("round") or 0)
+    before = len(g1.outputs)
+    run(_collect(plugin.cmd_quiz(g1, "开始")))
+    check(
+        "进行中重发当前题目而非换题",
+        int(plugin._quiz_states[g_scope].get("round") or 0) == round_before
+        and "还在进行中" in g1.outputs[-1],
+        g1.outputs[-1][:200],
+    )
+    before = len(g1.outputs)
+    run(_collect(plugin.cmd_quiz(g1, "下一题")))
+    g_state = plugin._quiz_states.get(g_scope, {})
+    g_cur = g_state.get("current") or {}
+    check(
+        "下一题强制换题并公布上题答案",
+        int(g_state.get("round") or 0) == round_before + 1
+        and any("已换题，上一题答案是" in out for out in g1.outputs[before:])
+        and g_cur.get("attempts_left") == 3,
+    )
+    wrong_a = next(i for i in range(4) if i != g_cur.get("answer_index"))
+    before = len(g1.outputs)
+    run(_collect(plugin.cmd_quiz(g1, "ABCD"[wrong_a])))
+    g_state = plugin._quiz_states.get(g_scope, {})
+    g_cur = g_state.get("current") or {}
+    check(
+        "答错扣除机会/推进像素/排除选项并重发题目",
+        g_cur.get("attempts_left") == 2
+        and g_cur.get("stage") == 2
+        and wrong_a in (g_cur.get("eliminated") or [])
+        and any("不对哦" in out for out in g1.outputs[before:])
+        and "（已排除）" in g1.outputs[-1]
+        and "还剩 2 次机会" in g1.outputs[before],
+        g1.outputs[-1][:300],
+    )
+    before = len(g1.outputs)
+    run(_collect(plugin.cmd_quiz(g1, "ABCD"[wrong_a])))
+    check(
+        "已排除选项不重复扣机会",
+        plugin._quiz_states[g_scope]["current"]["attempts_left"] == 2
+        and "已经排除" in g1.outputs[-1],
+        g1.outputs[-1][:200],
+    )
+    before = len(g1.outputs)
+    run(_collect(plugin.cmd_quiz(g1, "提示")))
+    g_state = plugin._quiz_states.get(g_scope, {})
+    g_cur = g_state.get("current") or {}
+    check(
+        "提示解锁线索并计入扣分",
+        g_cur.get("hint_level") == 1
+        and any("新线索" in out for out in g1.outputs[before:])
+        and "已解锁线索" in g1.outputs[-1]
+        and "当前得分上限：55 分" in g1.outputs[-1],
+        g1.outputs[-1][:300],
+    )
+    answer_a = int(g_cur.get("answer_index") or 0)
+    before = len(g1.outputs)
+    run(_collect(plugin.cmd_quiz(g1, "ABCD"[answer_a])))
+    g_state = plugin._quiz_states.get(g_scope, {})
+    scores = g_state.get("scores") or {}
+    qa = scores.get("u_qa") or {}
+    check(
+        "答对按答错与提示扣分并记录个人积分",
+        g_state.get("current") is None
+        and qa.get("score") == 55
+        and qa.get("correct") == 1
+        and "答对了" in g1.outputs[before]
+        and "答对 1 题" in g1.outputs[before],
+        str(qa)[:200],
+    )
+    check("答对后展示作品详情", "作品" in "\n".join(g1.outputs[before:]))
+
+    # 三次机会用尽 → 自动揭晓答案
+    run(_collect(plugin.cmd_quiz(g1, "开始")))
+    g_cur = plugin._quiz_states[g_scope]["current"]
+    answer_b = int(g_cur.get("answer_index") or 0)
+    wrongs_b = [i for i in range(4) if i != answer_b]
+    before = len(g1.outputs)
+    for wrong in wrongs_b[:2]:
+        run(_collect(plugin.cmd_quiz(g1, "ABCD"[wrong])))
+    g_after_second = plugin._quiz_states[g_scope]["current"]
+    after_second_left = g_after_second.get("attempts_left")
+    after_second_stage = g_after_second.get("stage")
+    run(_collect(plugin.cmd_quiz(g1, "ABCD"[wrongs_b[2]])))
+    g_state = plugin._quiz_states.get(g_scope, {})
+    check(
+        "三次机会用尽自动揭晓",
+        after_second_left == 1
+        and after_second_stage == 3
+        and g_state.get("current") is None
+        and any("3 次机会用完了" in out for out in g1.outputs[before:])
+        and any("答案是" in out for out in g1.outputs[before:]),
+        f"after2={after_second_left}/{after_second_stage} "
+        f"current={bool(g_state.get('current'))} outputs={g1.outputs[before:]}",
+    )
+
+    # 第二个玩家首答命中 100 分 → 排行榜反超；结束显示最终榜单
+    run(_collect(plugin.cmd_quiz(g1, "开始")))
+    g_cur = plugin._quiz_states[g_scope]["current"]
+    before = len(g2.outputs)
+    run(_collect(plugin.cmd_quiz(g2, "ABCD"[int(g_cur.get("answer_index") or 0)])))
+    check(
+        "第二位玩家首答命中 +100 分",
+        ((plugin._quiz_states[g_scope].get("scores") or {}).get("u_qb") or {}).get("score") == 100
+        and "首答命中 +100 分" in g2.outputs[before],
+        g2.outputs[before][:200],
+    )
+    run(_collect(plugin.cmd_quiz(g1, "排行")))
+    board_text = g1.outputs[-1]
+    check(
+        "排行榜按积分降序展示玩家",
+        "猜番排行榜" in board_text
+        and board_text.index("群友u_qb") < board_text.index("群友u_qa")
+        and "100 分" in board_text
+        and "55 分" in board_text,
+        board_text[:300],
+    )
+    run(_collect(plugin.cmd_quiz(g1, "结束")))
+    end_text = g1.outputs[-1]
+    check(
+        "结束猜番输出最终榜单并清理状态",
+        "已结束猜番" in end_text
+        and "最终排行榜" in end_text
+        and "累计 155 分" in end_text
+        and g_scope not in plugin._quiz_states,
+        end_text[:300],
+    )
 
     # 未登录用户书架指令提示登录
     stranger = VEvent(private=True, sender="u9")
@@ -4403,12 +4623,52 @@ def test_quiz_card_render() -> None:
         round_no=2,
     )
     check("quiz_card 选项", [o["key"] for o in card["options"]] == ["A", "B", "C", "D"])
-    check("quiz_card 标题", card["title"] == "这是哪部动画？" and card["round"] == 2)
+    check("quiz_card 标题", card["title"] == "像素里藏着哪部动画？" and card["round"] == 2)
+    check(
+        "quiz_card 默认像素/机会/计分",
+        card["stage"] == 1
+        and card["stages"] == 3
+        and card["attempts_left"] == 3
+        and card["max_attempts"] == 3
+        and len(card["attempts"]) == 3,
+    )
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(_TEMPLATE_DIR)), autoescape=False)
     html = env.get_template("card_quiz.html").render(card=card)
     check("quiz 模板渲染封面", 'src="data:image/jpeg;base64,AAA"' in html)
     check("quiz 模板渲染选项/提示", "命运石之门" in html and "2011 年" in html and "猜 A-D" in html)
     check("quiz 模板含插件市场入口", "插件市场搜「我是冻鳗糕手」" in html)
+    check(
+        "quiz 模板含像素猜番/机会/计分",
+        "像素猜番" in html and "像素 1/3" in html and "全群剩余机会" in html,
+    )
+    advanced = cards.quiz_card(
+        cover="data:image/jpeg;base64,AAA",
+        options=[
+            {"key": "A", "text": "命运石之门", "eliminated": True},
+            {"key": "B", "text": "作品乙", "eliminated": False},
+            {"key": "C", "text": "作品丙", "eliminated": False},
+            {"key": "D", "text": "作品丁", "eliminated": False},
+        ],
+        round_no=3,
+        stage=2,
+        stages=3,
+        attempts_left=2,
+        max_attempts=3,
+        clues=["2020 年首播 · 12 集 · TV", "8.8 分 ｜ 标签：科幻"],
+        hints_used=2,
+        hints_total=3,
+        score_note="首答满分 100 · 答错 −25 · 提示 −20",
+    )
+    html_adv = env.get_template("card_quiz.html").render(card=advanced)
+    check(
+        "quiz 模板含已排除/像素档位/线索",
+        "已排除" in html_adv
+        and 'class="opt eliminated"' in html_adv
+        and "像素 2/3" in html_adv
+        and "2020 年首播" in html_adv
+        and "2/3" in html_adv
+        and "首答满分 100" in html_adv,
+    )
     check(
         "quiz 模板满足视口约定",
         'name="viewport"' in html and "width=820" in html and "width: 776px" in html,

@@ -628,7 +628,7 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
 
     @acgn.command("猜番", alias={"猜", "quiz"})
     async def cmd_quiz(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """猜番：/冻鳗 猜番 开始，/冻鳗 猜 A-D 或 猜A-D 作答，/冻鳗 猜 提示/跳过/结束"""
+        """像素猜番：/冻鳗 猜番 开局，/冻鳗 猜 A-D 或 猜A-D 作答，/冻鳗 猜 提示/跳过/排行/规则/结束"""
         async for result in self._impl_cmd_quiz(event, args):
             yield result
 

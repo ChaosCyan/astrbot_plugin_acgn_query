@@ -168,6 +168,64 @@ class CardRenderer:
             logger.debug(f"{LOG_PREFIX} 内存图片编码失败: {exc}")
             return ""
 
+    async def pixelated_uri(self, url: str, *, blocks: int, max_width: int = 420) -> str:
+        """下载封面并按 ``blocks`` 宽度做像素化，返回 data URI。
+
+        用于猜番：先展示低分辨率像素图，答错后再逐步增加像素宽度。
+        无 Pillow 或图片下载失败时返回空串，由调用方改用 CSS 模糊兜底。
+        """
+        raw = (url or "").strip()
+        if not raw or not self.show_cover:
+            return ""
+        if not raw.startswith(("http://", "https://", "data:image/")):
+            return ""
+        count = max(4, min(160, int(blocks or 0)))
+        width = max(80, int(max_width or self.max_cover_width))
+        cache_key = f"px|{count}|{width}|{raw}"
+        cached = self._image_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            if raw.startswith("data:image/"):
+                data = base64.b64decode(raw.partition(",")[2])
+            else:
+                data = await self.http.get_bytes(raw, max_size=8 * 1024 * 1024)
+        except Exception as exc:  # noqa: BLE001 - 像素图失败不影响整卡
+            logger.debug(f"{LOG_PREFIX} 猜番封面下载失败 {raw}: {exc}")
+            return ""
+        uri = self._encode_pixelated(data, blocks=count, max_width=width)
+        if uri:
+            if len(self._image_cache) > 48:
+                self._image_cache.clear()
+            self._image_cache[cache_key] = uri
+        return uri
+
+    def _encode_pixelated(self, data: bytes, *, blocks: int, max_width: int) -> str:
+        """把图片缩放为低分辨率色块再用最近邻放大，得到清晰像素风。"""
+        mime = _is_image(data)
+        if not mime:
+            return ""
+        try:
+            from io import BytesIO
+
+            from PIL import Image
+
+            count = max(4, min(160, int(blocks or 0)))
+            width = max(80, int(max_width or self.max_cover_width))
+            with Image.open(BytesIO(data)) as img:
+                img = img.convert("RGB")
+                height = max(1, int(round(width * img.height / img.width)))
+                small_h = max(1, int(round(count * img.height / img.width)))
+                small = img.resize((count, small_h), Image.Resampling.BOX)
+                upscaled = small.resize((width, height), Image.Resampling.NEAREST)
+                buffer = BytesIO()
+                upscaled.save(buffer, format="JPEG", quality=88, optimize=True)
+                payload = buffer.getvalue()
+            encoded = base64.b64encode(payload).decode("ascii")
+            return f"data:image/jpeg;base64,{encoded}"
+        except Exception:  # pragma: no cover - Pillow 缺失时由 CSS 模糊兜底
+            return ""
+
     # ----------------------------------------------------------------- 渲染
     async def render(self, kind: str, card: dict) -> str | None:
         """渲染卡片，成功返回本地图片路径，失败返回 None。"""

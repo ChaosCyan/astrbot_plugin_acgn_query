@@ -407,6 +407,12 @@ def test_changelog_style() -> None:
         "ruff",
         "严格合规",
         "CI",
+        "README",
+        "GitHub",
+        "topics",
+        "代码块",
+        "文档",
+        "徽标",
     ]
     hits = [word for word in banned if word in text]
     check("CHANGELOG 不含过程/调研/验证类元信息", not hits, str(hits))

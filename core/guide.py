@@ -70,7 +70,10 @@ _ZH_SECTIONS = [
             },
             {"cmd": "/冻鳗 随机 [分类]", "desc": "从 Bangumi 高分池抽一部作品"},
             {"cmd": "/冻鳗 以图搜番", "desc": "同条消息附截图，或引用含图片的消息"},
-            {"cmd": "/冻鳗 猜番  ·  /冻鳗 猜A-D", "desc": "封面四选一猜番（无需空格），会话计分"},
+            {
+                "cmd": "/冻鳗 猜番  ·  /冻鳗 猜A-D",
+                "desc": "像素封面渐进猜番（无需空格）；全群 3 次机会，个人积分上榜",
+            },
         ],
     },
     {
@@ -183,7 +186,10 @@ _EN_SECTIONS = [
             },
             {"cmd": "/acgn random [type]", "desc": "Random pick from Bangumi's top pool"},
             {"cmd": "/acgn image", "desc": "Attach a screenshot or quote an image (trace.moe)"},
-            {"cmd": "/acgn quiz  ·  /acgn 猜A-D", "desc": "Four-cover guess-the-anime quiz"},
+            {
+                "cmd": "/acgn quiz  ·  /acgn 猜A-D",
+                "desc": "Pixel-cover quiz: 3 shared tries, clue hints and per-player scores",
+            },
         ],
     },
     {

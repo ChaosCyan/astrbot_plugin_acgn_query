@@ -779,29 +779,83 @@ def image_search_card(
 def quiz_card(
     *,
     cover: str = "",
+    cover_blur: int = 0,
     options: Iterable[Any],
     hint: str = "",
     note: str = "",
     round_no: int = 0,
+    stage: int = 1,
+    stages: int = 3,
+    attempts_left: int = 3,
+    max_attempts: int = 3,
+    clues: Iterable[Any] = (),
+    hints_used: int = 0,
+    hints_total: int = 0,
+    score_note: str = "",
 ) -> dict:
-    """猜番卡片：封面 + 4 个选项（答案不在卡片数据中）。"""
+    """像素猜番卡片：像素化封面 + 选项 + 线索/机会/计分（答案不在卡片数据中）。"""
     letters = "ABCDEFGH"
     rows: list[dict] = []
     for index, option in enumerate(options):
         if index >= len(letters):
             break
+        if isinstance(option, dict):
+            key = to_text(option.get("key")).strip() or letters[index]
+            text = to_text(option.get("text"))
+            eliminated = bool(option.get("eliminated"))
+        else:
+            key = letters[index]
+            text = to_text(option)
+            eliminated = False
         rows.append(
             {
-                "key": letters[index],
-                "text": esc(to_text(option)),
+                "key": esc(key),
+                "text": esc(text),
+                "eliminated": eliminated,
             }
         )
+    try:
+        stage_count = max(1, int(stages))
+    except (TypeError, ValueError):
+        stage_count = 3
+    try:
+        stage_no = max(1, min(stage_count, int(stage)))
+    except (TypeError, ValueError):
+        stage_no = 1
+    try:
+        max_tries = max(1, int(max_attempts))
+    except (TypeError, ValueError):
+        max_tries = 3
+    try:
+        left = max(0, min(max_tries, int(attempts_left)))
+    except (TypeError, ValueError):
+        left = max_tries
+    clue_rows = [esc(clue) for clue in (clues or []) if to_text(clue).strip()]
+    try:
+        used = max(0, int(hints_used))
+    except (TypeError, ValueError):
+        used = 0
+    try:
+        total = max(0, int(hints_total))
+    except (TypeError, ValueError):
+        total = 0
+    total = max(total, len(clue_rows), used)
     return {
         "kind": "quiz",
-        "badge": "🎬 猜番时间",
-        "title": "这是哪部动画？",
+        "badge": "🎬 像素猜番",
+        "title": "像素里藏着哪部动画？",
         "cover": cover,
+        "cover_blur": max(0, min(40, int(cover_blur or 0))),
         "options": rows,
+        "stage": stage_no,
+        "stages": stage_count,
+        "attempts": [index < left for index in range(max_tries)],
+        "attempts_left": left,
+        "max_attempts": max_tries,
+        "clues": clue_rows,
+        "hints_used": used,
+        "hints_total": total,
+        "score_note": clip(score_note, 70),
         "hint": clip(hint, 90),
         "note": clip(note, 90),
         "round": int(round_no or 0),

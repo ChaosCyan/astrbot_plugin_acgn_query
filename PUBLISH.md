@@ -8,7 +8,7 @@
 | --- | --- |
 | `plugin_id`（`author/name`） | `ChaosCyan/astrbot_plugin_acgn_query`（发布后保持稳定） |
 | `author` / `repo` | `ChaosCyan` / <https://github.com/ChaosCyan/astrbot_plugin_acgn_query> |
-| 元数据版本 | `v1.4.18`（`metadata.yaml`、`constants.py`、README 徽标、i18n、CHANGELOG 同步） |
+| 元数据版本 | `v1.4.19`（`metadata.yaml`、`constants.py`、README 徽标、i18n、CHANGELOG 同步） |
 | 分类 / 平台 / 版本 | `utility`、11 个官方 `support_platforms` key、`astrbot_version: ">=4.16,<5"` |
 | 市场简介 | `short_desc` 50 字（卡片一句话）；`desc` 112 字（详情页）；版本历史只放 `CHANGELOG.md` |
 | 标签 | `二次元`、`番剧`、`追番`、`动漫`、`动画`、`QQ机器人`、`Bangumi`、`以图搜番`（≤ 8） |
@@ -51,12 +51,12 @@ git push origin vX.Y.Z
 - [ ] **简介保持精简**：`short_desc` ≤ 50 字、`desc` 30–120 字、纯文本单段、不含版本历史 / 更新日志 / 反引号；`i18n.en-US` 同步简洁版本；
 - [ ] `tags` ≤ 8 个、无重复；`category: utility`；`support_platforms` 均为官方 key；
 - [ ] `logo.png` 存在（256×256）；`views` 指向存在的视图文件；
-- [ ] 压缩包 **< 16MB**（当前约 3.2MB，含 README 首屏卡片轮播与截图）；包内无 `__pycache__`、`.git`、`.venv`、`tests/_preview`；
+- [ ] 压缩包 **< 16MB**（当前约 3.3MB，含 README 首屏卡片轮播与截图）；包内无 `__pycache__`、`.git`、`.venv`、`tests/_preview`；
 - [ ] `README.md` 含功能介绍、安装（插件市场 / 压缩包 / Git 克隆）、配置、指令、常见问题与许可证；
 - [ ] `CHANGELOG.md` 只记录功能更新、优化与修复（无需求复述、调研/对比过程、验证计数），整体精简；由合规测试检查；
 - [ ] `LICENSE` 存在（MIT）；`requirements.txt` 仅列必要依赖（`aiohttp`；AstrBot 本体已含 `aiohttp` 与 Pillow）；
 - [ ] 运行 `ruff check .`、`ruff format --check .`、`tests/test_market_compliance.py --strict` 与全部测试通过；
-  - 当前基线：离线 **1393** 项（含市场合规 **92** 项）、Dashboard E2E **168** 项、真实 AstrBot 4.30.5 宿主 **75** 项。
+  - 当前基线：离线 **1418** 项（含市场合规 **92** 项）、Dashboard E2E **168** 项、真实 AstrBot 4.30.5 宿主 **75** 项。
 
 ## 4. 版本升级流程
 

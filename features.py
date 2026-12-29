@@ -41,7 +41,22 @@ from .core.digest import (
 )
 from .core.logging_utils import log_failure as _log_failure
 from .core.profile import build_profile_stats, compose_profile_text
-from .core.quiz import build_quiz, parse_choice
+from .core.quiz import (
+    BLUR_FALLBACK,
+    PIXEL_BLOCKS,
+    QUIZ_BASE_SCORE,
+    QUIZ_HINT_PENALTY,
+    QUIZ_MAX_ATTEMPTS,
+    QUIZ_STAGES,
+    QUIZ_WRONG_PENALTY,
+    build_quiz,
+    format_leaderboard,
+    parse_choice,
+    rank_scores,
+    score_breakdown,
+    score_for,
+    stage_for_attempts,
+)
 from .core.selection import KIND_BANGUMI_SUBJECT
 from .core.shelf import (
     SHELF_VERSION,
@@ -72,6 +87,15 @@ LOGIN_HELP = (
     "5. /冻鳗 账号 查看状态，/冻鳗 登出 退出登录（同时清除本地缓存）；\n"
     "6. 管理员也可在 AstrBot 插件的 WebUI 控制台「用户账号」页代为绑定/更新/退出/清除缓存/刷新。\n"
     "每个 AstrBot 用户的登录信息与书架相互独立；个人令牌在 WebUI 中也绝不显示。"
+)
+
+QUIZ_RULES = (
+    "🎮 像素猜番规则\n"
+    "1. 每题给出一张像素化封面和 4 个作品选项，全群共用 3 次作答机会；\n"
+    "2. 答错会排除该选项并揭开更多像素；答对/用尽机会/跳过都会揭晓答案与作品详情；\n"
+    "3. 首答正确 100 分；答错一次 -25、用一次提示 -20，最低 20 分；\n"
+    "4. 发送 /冻鳗 猜 A-D（或 猜A-D / 1-4）作答；/冻鳗 猜 提示 解锁文字线索；\n"
+    "5. /冻鳗 猜 跳过 看答案；/冻鳗 猜 排行 看个人积分榜；/冻鳗 猜 结束 结束本局。"
 )
 
 _DIGEST_CHECK_INTERVAL = 30.0
@@ -2422,8 +2446,52 @@ class FeatureCommandsMixin:
                 await task
 
     # ================================================================ 猜番
+    @staticmethod
+    def _quiz_player(event: AstrMessageEvent) -> tuple[str, str]:
+        """当前作答玩家：返回 (稳定键, 展示名)。"""
+        sender = ""
+        getter = getattr(event, "get_sender_id", None)
+        if callable(getter):
+            with contextlib.suppress(Exception):
+                sender = to_text(getter()).strip()
+        name = ""
+        for attr in ("get_sender_name", "get_sender_nickname"):
+            name_getter = getattr(event, attr, None)
+            if not callable(name_getter):
+                continue
+            with contextlib.suppress(Exception):
+                name = to_text(name_getter()).strip()
+            if name:
+                break
+        if not name:
+            name = f"群友{sender[-4:]}" if sender else "群友"
+        return sender or name, name[:16]
+
+    @staticmethod
+    def _quiz_ensure_player(state: dict[str, Any], key: str, name: str) -> dict[str, Any]:
+        """取得/创建玩家积分记录；单会话最多保留 64 人。"""
+        scores = state.setdefault("scores", {})
+        entry = scores.get(key)
+        if not isinstance(entry, dict):
+            if len(scores) >= 64:
+                lowest_key = min(
+                    scores,
+                    key=lambda item: int((scores.get(item) or {}).get("score") or 0),
+                )
+                scores.pop(lowest_key, None)
+            entry = {
+                "name": name,
+                "score": 0,
+                "correct": 0,
+                "streak": 0,
+                "best_streak": 0,
+            }
+            scores[key] = entry
+        entry["name"] = name
+        return entry
+
     async def _impl_cmd_quiz(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
-        """群聊猜番：/冻鳗 猜番 开始，/冻鳗 猜 A-D 或 猜A-D 作答，/冻鳗 猜 提示/跳过/结束。"""
+        """群聊像素猜番：/冻鳗 猜番，/冻鳗 猜 A-D 或 猜A-D 作答，/冻鳗 猜 提示/跳过/排行/规则/结束。"""
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
@@ -2442,12 +2510,26 @@ class FeatureCommandsMixin:
             oldest = sorted(states.items(), key=lambda kv: int(kv[1].get("updated_at") or 0))
             for stale_scope, _st in oldest[: len(states) - 512]:
                 states.pop(stale_scope, None)
-        session_state = states.get(scope) or {"round": 0, "correct": 0, "current": None}
+        session_state = states.get(scope)
+        if not isinstance(session_state, dict):
+            session_state = {"round": 0, "current": None, "scores": {}, "updated_at": now_ts}
+            states[scope] = session_state
+        session_state.setdefault("scores", {})
+        # 兼容旧版本内存状态：缺少新字段的进行中题目直接作废
+        active_current = session_state.get("current")
+        if isinstance(active_current, dict) and (
+            "attempts_left" not in active_current or "clues" not in active_current
+        ):
+            session_state["current"] = None
         raw = "" if args is GreedyStr else to_text(args).strip()
         lower = raw.lower()
+        player_key, player_name = self._quiz_player(event)
+
+        def touch(state: dict[str, Any]) -> None:
+            state["updated_at"] = int(time.time())
 
         async def start_round():
-            current_state = states.get(scope) or {"round": 0, "correct": 0, "current": None}
+            current_state = states.get(scope) or session_state
             try:
                 result = await self.bangumi.browse_subjects(2, sort="rank", limit=50, offset=0)
                 quiz = build_quiz(result.get("items") or [])
@@ -2462,45 +2544,162 @@ class FeatureCommandsMixin:
                 "title": quiz["title"],
                 "options": quiz["options"],
                 "answer_index": quiz["answer_index"],
-                "hint": quiz["hint"],
+                "clues": quiz.get("clues") or [],
+                "hint_level": 0,
+                "attempts_left": QUIZ_MAX_ATTEMPTS,
+                "eliminated": [],
+                "stage": 1,
+                "started_at": int(time.time()),
             }
-            states[scope] = {
+            new_state = {
                 "round": round_no,
-                "correct": int(current_state.get("correct") or 0),
                 "current": current,
+                "scores": dict(current_state.get("scores") or {}),
                 "updated_at": int(time.time()),
             }
-            return states[scope], ""
+            states[scope] = new_state
+            return new_state, ""
 
         async def send_quiz_card(round_state: dict[str, Any]):
             current = round_state.get("current") or {}
             item = current.get("item") or {}
-            cover_uri = await self.renderer.image_uri(to_text(item.get("image")), max_width=420)
+            options = current.get("options") or []
+            eliminated = {int(i) for i in (current.get("eliminated") or []) if str(i).isdigit()}
+            clues = current.get("clues") or []
+            hint_level = max(0, min(len(clues), int(current.get("hint_level") or 0)))
+            attempts_left = max(0, min(QUIZ_MAX_ATTEMPTS, int(current.get("attempts_left") or 0)))
+            stage = max(1, min(QUIZ_STAGES, int(current.get("stage") or 1)))
+            cover_uri = ""
+            cover_blur = 0
+            cover_url = to_text(item.get("image"))
+            if cover_url and self._render_mode_for(event) != "纯文本":
+                blocks = PIXEL_BLOCKS[min(stage, len(PIXEL_BLOCKS)) - 1]
+                pixel_getter = getattr(self.renderer, "pixelated_uri", None)
+                if callable(pixel_getter):
+                    try:
+                        cover_uri = await pixel_getter(cover_url, blocks=blocks, max_width=420)
+                    except Exception as exc:  # noqa: BLE001 - 像素图失败则模糊兜底
+                        logger.debug(f"{LOG_PREFIX} 猜番像素图失败: {exc}")
+                if not cover_uri:
+                    try:
+                        cover_uri = await self.renderer.image_uri(cover_url, max_width=420)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug(f"{LOG_PREFIX} 猜番封面失败: {exc}")
+                    if cover_uri:
+                        cover_blur = BLUR_FALLBACK[min(stage, len(BLUR_FALLBACK)) - 1]
             card = card_data.quiz_card(
                 cover=cover_uri,
-                options=current.get("options") or [],
-                hint="",
-                note="回复 /冻鳗 猜 A-D 或 猜A-D 作答 · /冻鳗 猜 提示 / 跳过",
+                cover_blur=cover_blur,
+                options=[
+                    {"key": "ABCD"[i], "text": option, "eliminated": i in eliminated}
+                    for i, option in enumerate(options)
+                ],
+                note="",
                 round_no=int(round_state.get("round") or 1),
+                stage=stage,
+                stages=QUIZ_STAGES,
+                attempts_left=attempts_left,
+                max_attempts=QUIZ_MAX_ATTEMPTS,
+                clues=clues[:hint_level],
+                hints_used=hint_level,
+                hints_total=len(clues),
+                score_note=(
+                    f"首答满分 {QUIZ_BASE_SCORE} · 答错 −{QUIZ_WRONG_PENALTY}"
+                    f" · 提示 −{QUIZ_HINT_PENALTY}"
+                ),
             )
-            options = current.get("options") or []
             lines = [
-                f"🎬 猜番时间 · 第 {round_state.get('round', 1)} 轮（本会话已答对 {round_state.get('correct', 0)} 题）",
-                "看封面猜作品：",
+                f"🎬 像素猜番 · 第 {round_state.get('round', 1)} 题（全群共用 {QUIZ_MAX_ATTEMPTS} 次机会）",
+                "看像素封面猜作品：",
             ]
             for index, option in enumerate(options):
-                lines.append(f"{'ABCD'[index]}. {option}")
+                suffix = "（已排除）" if index in eliminated else ""
+                lines.append(f"{'ABCD'[index]}. {option}{suffix}")
+            if hint_level:
+                lines.append("已解锁线索：")
+                for index, clue in enumerate(clues[:hint_level], start=1):
+                    lines.append(f"{index}. {clue}")
+            else:
+                lines.append("还没有解锁线索；发送 /冻鳗 猜 提示 可获得文字线索（会扣分）。")
+            wrong_used = max(0, QUIZ_MAX_ATTEMPTS - attempts_left)
             lines.append(
-                "回复 /冻鳗 猜 A-D（或 猜A-D，不加空格也行；1-4）作答；/冻鳗 猜 提示；/冻鳗 猜 跳过。"
+                f"剩余机会：{attempts_left}/{QUIZ_MAX_ATTEMPTS} ｜ 已用提示：{hint_level}/{len(clues)}"
+                f" ｜ 当前得分上限：{score_for(wrong_used, hint_level)} 分"
             )
-            fallback = "\n".join(lines)
-            return card, fallback
+            lines.append(
+                "回复 /冻鳗 猜 A-D（或 猜A-D / 1-4）作答；"
+                "/冻鳗 猜 提示 · /冻鳗 猜 跳过 · /冻鳗 猜 排行 · /冻鳗 猜 规则"
+            )
+            return card, "\n".join(lines)
 
-        if not raw or lower in ("开始", "新题", "再来", "下一题", "start", "new"):
+        async def reveal_answer(current: dict[str, Any], lead: str) -> None:
+            """揭晓答案，并附上作品详情卡。"""
+            options = current.get("options") or []
+            answer = int(current.get("answer_index") or 0)
+            answer_text = options[answer] if 0 <= answer < len(options) else "—"
+            async for result in self._send(event, lead):
+                yield result
+            subject_id = int(current.get("subject_id") or 0)
+            if subject_id:
+                async for result in self._send_subject_detail(
+                    event, subject_id, hint=f"🎬 猜番答案：{answer_text}"
+                ):
+                    yield result
+
+        if lower in ("规则", "玩法", "help", "说明"):
+            yield event.plain_result(QUIZ_RULES)
+            return
+
+        if lower in ("排行", "排行榜", "榜单", "排名", "leaderboard", "lb"):
+            rows = rank_scores(session_state.get("scores"))
+            board = format_leaderboard(session_state.get("scores"))
+            if not rows or not board:
+                yield event.plain_result("🏆 本会话还没有人上榜。发送 /冻鳗 猜番 开始第一题吧～")
+                return
+            text = "🏆 猜番排行榜 · 本会话\n" + board
+            if session_state.get("current"):
+                text += (
+                    f"\n\n第 {session_state.get('round', 1)} 题进行中；发送 /冻鳗 猜番 可重看题目。"
+                )
+            text += "\n发送 /冻鳗 猜番 继续下一题；/冻鳗 猜 结束 结束本局。"
+            yield event.plain_result(text)
+            return
+
+        if lower in ("结束", "退出", "stop", "quit"):
+            rows = rank_scores(session_state.get("scores"))
+            board = format_leaderboard(session_state.get("scores"))
+            total_correct = sum(int(row.get("correct") or 0) for row in rows)
+            total_score = sum(int(row.get("score") or 0) for row in rows)
+            states.pop(scope, None)
+            text = f"已结束猜番。本会话共答对 {total_correct} 题，累计 {total_score} 分。"
+            if board:
+                text += "\n\n🏆 最终排行榜\n" + board
+            text += "\n随时发送 /冻鳗 猜番 重新开局。"
+            yield event.plain_result(text)
+            return
+
+        start_words = {"开始", "新题", "再来", "下一题", "继续", "start", "new", "next"}
+        force_words = {"新题", "下一题", "换题", "换一题", "next"}
+        active = session_state.get("current")
+        if not raw or lower in start_words:
+            if active and lower not in force_words:
+                card, fallback = await send_quiz_card(session_state)
+                lead = f"第 {session_state.get('round', 1)} 题还在进行中，重发当前题目：\n"
+                async for result in self._send_card(event, "quiz", card, lead + fallback):
+                    yield result
+                return
+            previous_answer = ""
+            if active and lower in force_words:
+                prev_options = active.get("options") or []
+                prev_index = int(active.get("answer_index") or 0)
+                if 0 <= prev_index < len(prev_options):
+                    previous_answer = prev_options[prev_index]
             round_state, error = await start_round()
             if round_state is None:
                 yield event.plain_result(error)
                 return
+            if previous_answer:
+                yield event.plain_result(f"已换题，上一题答案是《{previous_answer}》。")
             card, fallback = await send_quiz_card(round_state)
             async for result in self._send_card(event, "quiz", card, fallback):
                 yield result
@@ -2511,32 +2710,43 @@ class FeatureCommandsMixin:
             if not current:
                 yield event.plain_result("当前没有进行中的猜番，发送 /冻鳗 猜番 开始。")
                 return
-            yield event.plain_result(f"💡 提示：{current.get('hint') or '暂无提示'}")
+            clues = current.get("clues") or []
+            used = int(current.get("hint_level") or 0)
+            if used >= len(clues):
+                yield event.plain_result(
+                    "💡 本题线索已经全部解锁啦～直接作答，或发送 /冻鳗 猜 跳过 看答案。"
+                )
+                return
+            current["hint_level"] = used + 1
+            touch(session_state)
+            wrong_used = max(
+                0, QUIZ_MAX_ATTEMPTS - int(current.get("attempts_left") or QUIZ_MAX_ATTEMPTS)
+            )
+            new_clue = clues[used]
+            yield event.plain_result(
+                f"💡 新线索（本题 −{QUIZ_HINT_PENALTY} 分）：{new_clue}\n"
+                f"当前得分上限：{score_for(wrong_used, used + 1)} 分。"
+            )
+            card, fallback = await send_quiz_card(session_state)
+            async for result in self._send_card(event, "quiz", card, fallback):
+                yield result
             return
 
         if lower in ("跳过", "skip", "答案", "看答案"):
             if not current:
                 yield event.plain_result("当前没有进行中的猜番，发送 /冻鳗 猜番 开始。")
                 return
-            answer = current.get("answer_index", 0)
             options = current.get("options") or []
+            answer = int(current.get("answer_index") or 0)
             answer_text = options[answer] if 0 <= answer < len(options) else "—"
-            states[scope] = {
-                "round": session_state.get("round", 1),
-                "correct": session_state.get("correct", 0),
-                "current": None,
-                "updated_at": int(time.time()),
-            }
-            yield event.plain_result(
-                f"⏭️ 答案是：{answer_text}（{'ABCD'[answer]}）。发送 /冻鳗 猜番 继续下一题。"
+            session_state["current"] = None
+            touch(session_state)
+            lead = (
+                f"⏭️ 答案是：《{answer_text}》（{'ABCD'[answer]}）。"
+                "本题不计分，发送 /冻鳗 猜番 继续下一题。"
             )
-            return
-
-        if lower in ("结束", "退出", "stop", "quit"):
-            states.pop(scope, None)
-            yield event.plain_result(
-                f"已结束猜番。本会话共答对 {int(session_state.get('correct') or 0)} 题。"
-            )
+            async for result in reveal_answer(current, lead):
+                yield result
             return
 
         if not current:
@@ -2547,29 +2757,70 @@ class FeatureCommandsMixin:
         options = current.get("options") or []
         choice = parse_choice(raw, len(options))
         if choice is None:
-            yield event.plain_result("请输入 A-D（或 1-4）作答；发送 /冻鳗 猜 提示 / 跳过。")
+            yield event.plain_result(
+                "请输入 A-D（或 1-4）作答；也可 /冻鳗 猜 提示 / 跳过 / 排行 / 规则。"
+            )
             return
-        if choice == current.get("answer_index"):
-            correct = int(session_state.get("correct") or 0) + 1
-            states[scope] = {
-                "round": session_state.get("round", 1),
-                "correct": correct,
-                "current": None,
-                "updated_at": int(time.time()),
-            }
+        eliminated = {int(i) for i in (current.get("eliminated") or []) if str(i).isdigit()}
+        if choice in eliminated:
+            yield event.plain_result(
+                f"这个选项已经排除啦，换一个吧～（剩余机会 {current.get('attempts_left', 0)}/{QUIZ_MAX_ATTEMPTS}）"
+            )
+            return
+
+        if choice == int(current.get("answer_index") or 0):
             answer_text = options[choice]
-            async for result in self._send(
-                event,
-                f"✅ 答对了！答案是《{answer_text}》。本会话已答对 {correct} 题，发送 /冻鳗 猜番 继续。",
-            ):
+            wrong_used = max(
+                0, QUIZ_MAX_ATTEMPTS - int(current.get("attempts_left", QUIZ_MAX_ATTEMPTS))
+            )
+            hints_used = int(current.get("hint_level") or 0)
+            points = score_for(wrong_used, hints_used)
+            entry = self._quiz_ensure_player(session_state, player_key, player_name)
+            entry["score"] = int(entry.get("score") or 0) + points
+            entry["correct"] = int(entry.get("correct") or 0) + 1
+            entry["streak"] = int(entry.get("streak") or 0) + 1 if wrong_used == 0 else 0
+            entry["best_streak"] = max(
+                int(entry.get("best_streak") or 0), int(entry.get("streak") or 0)
+            )
+            session_state["current"] = None
+            touch(session_state)
+            lead = (
+                f"✅ 答对了！答案是《{answer_text}》。（{score_breakdown(wrong_used, hints_used)}）\n"
+                f"{player_name} 当前 {entry['score']} 分 · 答对 {entry['correct']} 题。"
+                "发送 /冻鳗 猜番 继续下一题，或 /冻鳗 猜 排行 看榜单。"
+            )
+            async for result in reveal_answer(current, lead):
                 yield result
-            subject_id = int(current.get("subject_id") or 0)
-            if subject_id:
-                async for result in self._send_subject_detail(
-                    event, subject_id, hint=f"🎉 猜番答对：{answer_text}"
-                ):
-                    yield result
             return
+
+        attempts_left = max(0, int(current.get("attempts_left", QUIZ_MAX_ATTEMPTS)) - 1)
+        current["attempts_left"] = attempts_left
+        current["eliminated"] = sorted({*eliminated, choice})
+        current["stage"] = stage_for_attempts(attempts_left)
+        touch(session_state)
+        chosen_letter = "ABCD"[choice]
+        chosen_text = options[choice] if choice < len(options) else "—"
+        if attempts_left <= 0:
+            entry = self._quiz_ensure_player(session_state, player_key, player_name)
+            entry["streak"] = 0
+            options = current.get("options") or []
+            answer = int(current.get("answer_index") or 0)
+            answer_text = options[answer] if 0 <= answer < len(options) else "—"
+            session_state["current"] = None
+            touch(session_state)
+            lead = (
+                f"❌ {QUIZ_MAX_ATTEMPTS} 次机会用完了！答案是《{answer_text}》（{'ABCD'[answer]}）。"
+                "本题没有得分，发送 /冻鳗 猜番 继续下一题。"
+            )
+            async for result in reveal_answer(current, lead):
+                yield result
+            return
+
+        stage = int(current.get("stage") or 1)
         yield event.plain_result(
-            f"❌ 不对哦，再想想～（你选了 {'ABCD'[choice]}，回复 /冻鳗 猜 A-D 或 猜A-D 继续，或 /冻鳗 猜 提示 / 跳过）"
+            f"❌ 不对哦，{chosen_letter}《{chosen_text}》已排除；"
+            f"已揭开更多像素（{stage}/{QUIZ_STAGES}），还剩 {attempts_left} 次机会。"
         )
+        card, fallback = await send_quiz_card(session_state)
+        async for result in self._send_card(event, "quiz", card, fallback):
+            yield result

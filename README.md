@@ -7,7 +7,7 @@
 **AstrBot 的 ACGN 追番助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.18-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.19-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -23,7 +23,7 @@
 <p align="center">
   <img src="docs/screenshots/cards-showcase.gif" alt="我是冻鳗糕手卡片效果轮播" width="600">
 </p>
-<p align="center"><sub>真实卡片效果轮播：以图搜番 / 多站评分对比 / 图文指南 / 作品详情 / 今日新番</sub></p>
+<p align="center"><sub>真实卡片效果轮播：以图搜番 / 像素猜番 / 多站评分对比 / 图文指南 / 作品详情 / 今日新番</sub></p>
 
 **三步上手**：
 
@@ -35,15 +35,17 @@
 
 ## 效果预览
 
-| 以图搜番 | 多站评分对比 |
+| 以图搜番 | 像素猜番 |
 | :---: | :---: |
-| ![以图搜番卡片](docs/screenshots/image-search-card.jpg) | ![多站评分对比卡](docs/screenshots/compare-card.jpg) |
-| **图文使用指南** | **作品详情卡** |
-| ![图文使用指南](docs/screenshots/guide-card.jpg) | ![作品详情卡](docs/screenshots/subject-card.jpg) |
-| **萌百条目卡** | **今日日漫新番** |
-| ![萌百条目卡](docs/screenshots/moegirl-card.jpg) | ![今日日漫新番图](docs/screenshots/digest-card.jpg) |
-| **Bangumi 个人主页卡** | **WebUI 总览** |
-| ![Bangumi 个人主页卡](docs/screenshots/profile-card.jpg) | ![WebUI 总览](docs/screenshots/console-overview.jpg) |
+| ![以图搜番卡片](docs/screenshots/image-search-card.jpg) | ![像素猜番卡片](docs/screenshots/quiz-card.jpg) |
+| **多站评分对比** | **图文使用指南** |
+| ![多站评分对比卡](docs/screenshots/compare-card.jpg) | ![图文使用指南](docs/screenshots/guide-card.jpg) |
+| **作品详情卡** | **萌百条目卡** |
+| ![作品详情卡](docs/screenshots/subject-card.jpg) | ![萌百条目卡](docs/screenshots/moegirl-card.jpg) |
+| **今日日漫新番** | **Bangumi 个人主页卡** |
+| ![今日日漫新番图](docs/screenshots/digest-card.jpg) | ![Bangumi 个人主页卡](docs/screenshots/profile-card.jpg) |
+| **WebUI 总览** | **逐会话订阅管理** |
+| ![WebUI 总览](docs/screenshots/console-overview.jpg) | ![逐会话订阅管理](docs/screenshots/console-subscriptions.jpg) |
 
 > 更多截图：[docs/screenshots/](docs/screenshots/)。
 
@@ -55,7 +57,7 @@
 | 管理 Bangumi 个人收藏 | 私聊 `/登录` 绑定个人令牌；`想看/在看/看过/搁置/抛弃`、`评分`、`短评`、`进度` 直接写 Bangumi；`书架`、`我的` 每次实时拉取，群聊自动隐藏私密收藏 |
 | 以图搜番 | `/冻鳗 以图搜番` + 同条消息截图，或引用一条含图消息；输出「用户截图 × 命中帧 + 作品档案」图卡 |
 | 每天看日漫新番 | 每个会话独立 `/订阅` 开关与时间；到点推送当日日漫新番图；`/今日新番` 可立刻查看 |
-| 发现与互动 | `/对比`、`/本季`、`/推荐`、`/随机`；`/猜番` 封面四选一；`/对比`、`/推荐` 多候选选择后自动继续 |
+| 发现与互动 | `/对比`、`/本季`、`/推荐`、`/随机`；`/猜番` 像素封面渐进猜番（答错揭像素、提示扣分、个人积分榜）；`/对比`、`/推荐` 多候选选择后自动继续 |
 | 在面板里管理 | WebUI 控制台：总览 / 配置 / 订阅 / 用户账号；29 项配置在线编辑热生效 |
 
 另外：9 个 LLM function tools、10 套图片卡片、代理/限速/自动降级。
@@ -98,7 +100,7 @@
 | 萌百与人物 | `/冻鳗 萌百`、`/冻鳗 人物`、`/冻鳗 人物 角色`、`/冻鳗 作品`、`/冻鳗 作品 角色` | 人物/角色**按名称搜萌娘百科**（如 `/人物 角色 牧濑红莉栖`、`/人物 花泽香菜`；精确标题直接出条目，多候选 `/选择 N`）；数字 ID 与 `/作品` 名称查询仍用 Bangumi；萌百附带信息框/资料表字段；作品默认 20 部、最多 50 |
 | 发现 | `/冻鳗 对比`、`/冻鳗 本季`、`/冻鳗 推荐`、`/冻鳗 随机` | 对比/本季/推荐来自 AniList；`/对比`、`/推荐` 多候选时 `/选择 N` 自动继续；对比图卡含双站封面、评分条、档案表、标签与简介；随机从 Bangumi 高分池抽 |
 | 以图搜番 | `/冻鳗 以图搜番` | 同条消息附图，或引用含图消息；命中后补全 Bangumi / AniList 作品档案，图卡展示截图与命中帧对比、评分条、标签、简介和候选片段；trace.moe 匿名配额约 100 次/24h/IP |
-| 猜番 | `/冻鳗 猜番`、`/冻鳗 猜 A-D` 或 `/冻鳗 猜A-D`、`/冻鳗 猜 提示\|跳过\|结束` | 封面四选一，每会话计分 |
+| 猜番 | `/冻鳗 猜番`、`/冻鳗 猜 A-D` 或 `/冻鳗 猜A-D`、`/冻鳗 猜 提示\|跳过\|排行\|规则\|结束` | 像素封面渐进猜番：4 选 1、全群 3 次机会；答错揭开更多像素并排除选项；提示逐条解锁但扣分；按玩家累计积分与连对 |
 | 登录与账号 | `/冻鳗 登录 <token>`、`/冻鳗 账号`、`/冻鳗 登出` | 登录必须**私聊**；账号/登出不显示令牌 |
 | 收藏写入 | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃`、`/冻鳗 评分`、`/冻鳗 短评`、`/冻鳗 进度` | 直接写 Bangumi；多候选先 `/选择 N`，展示详情后自动继续写入 |
 | 书架与主页 | `/冻鳗 书架`、`/冻鳗 我的`（`统计`）、`/冻鳗 同步` | 每次实时拉取；`/我的` 生成个人主页图卡；`/同步` 仅单向刷新 |
@@ -186,8 +188,8 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 ## 开发、测试与贡献
 
 - CI：`ruff` + Python 3.10/3.12 离线测试 + 合规自检 + Dashboard E2E + 真实 AstrBot 4.30.5 宿主。
-- v1.4.18 快照：离线 **1393** 项（含市场合规 **92** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **75** 项；`ruff` 检查通过。
-- 开发环境、测试命令、架构与完整目录树 → **[CONTRIBUTING.md](CONTRIBUTING.md)**；历史设计审计 → [docs/OPTIMIZATION_AUDIT.md](docs/OPTIMIZATION_AUDIT.md)；版本记录 → [CHANGELOG.md](CHANGELOG.md)。
+- v1.4.19 快照：离线 **1418** 项（含市场合规 **92** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **75** 项；`ruff` 检查通过。
+- 开发环境、测试命令、架构与完整目录树 → **[CONTRIBUTING.md](CONTRIBUTING.md)**；当前行为与排错 → **[docs/](docs/README.md)**；版本记录 → [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与数据来源
 
