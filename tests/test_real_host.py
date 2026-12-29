@@ -119,7 +119,7 @@ def main() -> int:
         "cmd_guess_b",
         "cmd_guess_c",
         "cmd_guess_d",
-        "cmd_root_help",
+        "cmd_guide_entry",
     }
     missing = expected_cmds - set(by_name)
     check(
@@ -212,8 +212,8 @@ def main() -> int:
         f"names={sorted(compact_names)} aliases={sorted(compact_aliases)}",
     )
 
-    # ---- 裸 /冻鳗（cmd_root_help）与指令组根过滤器：无参数时出图文指南、不重复触发子指令
-    bare_md = by_name.get("cmd_root_help")
+    # ---- 裸 /冻鳗（cmd_guide_entry）与指令组根过滤器：无参数时出图文指南、不重复触发子指令
+    bare_md = by_name.get("cmd_guide_entry")
     bare_filters = bare_md.event_filters if bare_md else []
     bare_primary_names: set[str] = set()
     bare_aliases: set[str] = set()
@@ -257,7 +257,7 @@ def main() -> int:
         "冻鳗" in group_names and _filters_pass(groups, "冻鳗") and _filters_pass(groups, "acgn"),
     )
     check(
-        "裸 /冻鳗、/acgn、/冻鳗指南 仅激活 cmd_root_help",
+        "裸 /冻鳗、/acgn、/冻鳗指南 仅激活 cmd_guide_entry",
         _filters_pass(bare_filters, "冻鳗")
         and _filters_pass(bare_filters, "acgn")
         and _filters_pass(bare_filters, "冻鳗指南")

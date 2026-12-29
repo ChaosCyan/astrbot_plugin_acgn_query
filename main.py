@@ -347,9 +347,11 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
 
     # 主名避开指令组 `冻鳗`，防止被 AstrBot 指令管理页当成同名冲突；
     # 裸 `/冻鳗`、`/acgn` 仍由别名 + 精确过滤器处理。
+    # 处理函数必须换新名字：AstrBot 按「模块名_函数名」持久化指令配置，
+    # 旧函数名 cmd_root_help 保存的 resolved_command 可能是「冻鳗」，会覆盖新主名。
     @filter.command("冻鳗指南", alias={"冻鳗", "acgn"})
     @filter.custom_filter(_BareCommandOnly)
-    async def cmd_root_help(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
+    async def cmd_guide_entry(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
         """查看插件使用指南（图片）"""
         if args is not GreedyStr and to_text(args).strip():
             return
@@ -659,7 +661,7 @@ class AcgnQueryPlugin(CommandsMixin, FeatureCommandsMixin, PrefsMixin, WebUIMixi
             yield result
 
 
-# 裸 `/冻鳗` 由 cmd_root_help 输出图文指南：让指令组根过滤器不再抛「参数不足」帮助错误，
+# 裸 `/冻鳗` 由 cmd_guide_entry 输出图文指南：让指令组根过滤器不再抛「参数不足」帮助错误，
 # 子指令仍由各自的 CommandFilter 匹配；仅在真实 AstrBot（存在 parent_group）时生效。
 _acgn_commandable = getattr(AcgnQueryPlugin, "acgn", None)
 _acgn_group_filter = getattr(_acgn_commandable, "parent_group", None)

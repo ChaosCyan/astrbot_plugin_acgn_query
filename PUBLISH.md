@@ -8,7 +8,7 @@
 | --- | --- |
 | `plugin_id`（`author/name`） | `ChaosCyan/astrbot_plugin_acgn_query`（发布后保持稳定） |
 | `author` / `repo` | `ChaosCyan` / <https://github.com/ChaosCyan/astrbot_plugin_acgn_query> |
-| 元数据版本 | `v1.4.20`（`metadata.yaml`、`constants.py`、README 徽标、i18n、CHANGELOG 同步） |
+| 元数据版本 | `v1.4.21`（`metadata.yaml`、`constants.py`、README 徽标、i18n、CHANGELOG 同步） |
 | 分类 / 平台 / 版本 | `utility`、11 个官方 `support_platforms` key、`astrbot_version: ">=4.16,<5"` |
 | 市场简介 | `short_desc` 50 字（卡片一句话）；`desc` 112 字（详情页）；版本历史只放 `CHANGELOG.md` |
 | 标签 | `二次元`、`番剧`、`追番`、`动漫`、`动画`、`QQ机器人`、`Bangumi`、`以图搜番`（≤ 8） |

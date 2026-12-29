@@ -240,8 +240,10 @@ def main() -> int:
     check("指令组名为 冻鳗", '@filter.command_group("冻鳗"' in source)
     check("指令组保留 acgn 别名", 'alias={"acgn"}' in source)
     check(
-        "裸指南入口主名不与指令组重名，保留 /冻鳗、/acgn 别名",
-        '@filter.command("冻鳗指南", alias={"冻鳗", "acgn"})' in source,
+        "裸指南入口主名不与指令组重名，处理函数使用新名字",
+        '@filter.command("冻鳗指南", alias={"冻鳗", "acgn"})' in source
+        and "async def cmd_guide_entry(" in source
+        and "async def cmd_root_help(" not in source,
     )
 
     class _BareEvent:

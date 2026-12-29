@@ -4793,10 +4793,10 @@ def test_guide_and_compare_upgrade() -> None:
     )
 
     ev_bare = VEvent(private=True, sender="g2")
-    run(_collect(plugin.cmd_root_help(ev_bare)))
+    run(_collect(plugin.cmd_guide_entry(ev_bare)))
     bare_call = rendered["calls"][-1]
     check(
-        "裸 /冻鳗（cmd_root_help）输出 guide 图卡并停止事件",
+        "裸 /冻鳗（cmd_guide_entry）输出 guide 图卡并停止事件",
         bare_call[0] == "guide"
         and ev_bare.images == ["E:/fake/guide.jpg"]
         and ev_bare.is_stopped(),
@@ -4804,9 +4804,9 @@ def test_guide_and_compare_upgrade() -> None:
     )
 
     ev_guard = VEvent(private=True, sender="g3")
-    run(_collect(plugin.cmd_root_help(ev_guard, "指南")))
+    run(_collect(plugin.cmd_guide_entry(ev_guard, "指南")))
     check(
-        "cmd_root_help 带参数时不重复触发子指令",
+        "cmd_guide_entry 带参数时不重复触发子指令",
         not ev_guard.images and not ev_guard.outputs and not ev_guard.is_stopped(),
         f"images={ev_guard.images} outputs={ev_guard.outputs}",
     )

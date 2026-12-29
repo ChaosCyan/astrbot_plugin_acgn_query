@@ -55,7 +55,7 @@ python tests/test_real_host.py
 
 ### AstrBot 兼容
 
-- **指令注册留在 `main.py`**（AstrBot 按 handler 的 `__module__` 绑定插件）。不要删除裸 `/冻鳗` / `/acgn` 的兼容钩子（`_BareCommandOnly`、`CommandGroupFilter.equals = False`）。
+- **指令注册留在 `main.py`**（AstrBot 按 handler 的 `__module__` 绑定插件）。不要删除裸 `/冻鳗` / `/acgn` 的兼容钩子（`_BareCommandOnly`、`CommandGroupFilter.equals = False`）；指南入口处理函数使用 `cmd_guide_entry`，不要改回 `cmd_root_help`（AstrBot 按「模块名_函数名」持久化 `resolved_command`，旧配置会把生效主名覆盖回 `冻鳗`）。
 - **不要过早 `event.stop_event()`**：AstrBot 4.30.5 的调度器在 handler `yield` 后检查 `is_stopped()`，会关闭生成器。会多次 yield 或 yield 后还要写状态/发详情的命令必须自然跑完；单结果命令才提前 stop。多 yield 流程用 `_collect_pipeline` 测试。
 - **存储统一走 `self.storage`**，不要直接读 `self.context.storage`（4.30.5 的 `Context` 没有该属性）。
 - **WebUI**：`error_response(..., status_code=...)` 的 `status_code` 是 keyword-only；确认操作使用页面内 `confirmDialog`，不要用 `window.confirm`。
