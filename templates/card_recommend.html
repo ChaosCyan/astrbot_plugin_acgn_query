@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=820">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 820px; margin: 0 auto; padding: 22px; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #33344a;
+    background:
+      radial-gradient(circle at 12% 7%, rgba(255,190,215,.46), transparent 44%),
+      radial-gradient(circle at 90% 10%, rgba(160,185,255,.52), transparent 46%),
+      radial-gradient(circle at 48% 100%, rgba(180,245,225,.42), transparent 52%),
+      linear-gradient(140deg, #fff7fc 0%, #f0f4ff 54%, #f5fff9 100%);
+  }
+  .card { width: 776px; position: relative; background: rgba(255,255,255,.93); border: 1.5px solid #fff;
+    border-radius: 30px; box-shadow: 0 18px 46px rgba(122,140,220,.20); padding: 24px 28px 18px; overflow: hidden; }
+  .card::before, .card::after { content: ""; position: absolute; border-radius: 50%; filter: blur(8px); }
+  .card::before { width: 240px; height: 240px; left: -60px; top: -80px;
+    background: linear-gradient(135deg, #ffd5ea, #ffe9d0); opacity: .55; }
+  .card::after { width: 260px; height: 260px; right: -70px; bottom: -95px;
+    background: linear-gradient(135deg, #d5e6ff, #d7fff1); opacity: .60; }
+  .inner { position: relative; z-index: 1; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 15px; border-radius: 999px;
+    font-size: 13px; font-weight: 800; color: #fff; letter-spacing: .5px;
+    background: linear-gradient(120deg, #ff82b9, #8d86ff 60%, #6fa7ff); box-shadow: 0 6px 15px rgba(150,140,255,.32); }
+  .source { font-size: 12px; color: #a6a9c2; }
+  h1 { font-size: 25px; line-height: 1.32; margin: 12px 0 4px; color: #2b2c40; word-break: break-word; }
+  .sub { font-size: 13px; color: #9396b2; }
+
+  .source-box { display: flex; align-items: center; gap: 13px; margin-top: 14px; padding: 10px 13px;
+    border-radius: 18px; background: linear-gradient(120deg, #fff5fb, #f1f5ff); border: 1px solid #eee9fa; }
+  .source-cover { flex: 0 0 62px; width: 62px; height: 88px; border-radius: 10px; overflow: hidden; background: #f0ecff;
+    border: 2px solid #fff; box-shadow: 0 5px 12px rgba(100,110,190,.18); }
+  .source-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .source-cover .ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 18px; color: #b7b0d7; }
+  .source-main { flex: 1; min-width: 0; }
+  .source-kicker { font-size: 10px; letter-spacing: .5px; color: #ae84b5; font-weight: 800; }
+  .source-title { font-size: 16px; font-weight: 800; color: #3c3d59; margin-top: 3px; word-break: break-word; }
+  .source-orig { font-size: 11px; color: #9a9db5; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .source-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 5px; font-size: 10.5px; color: #8e91aa; }
+  .source-meta b { color: #e05f91; font-size: 14px; }
+  .source-meta .g { padding: 2px 7px; border-radius: 999px; background: #fff; border: 1px solid #eee8fa; color: #7b6bac; font-size: 10px; }
+
+  .stats { display: flex; gap: 8px; margin-top: 10px; }
+  .stat { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 10px; border-radius: 999px;
+    background: #fff; border: 1px solid #eceaf8; box-shadow: 0 3px 8px rgba(140,150,220,.07); }
+  .stat b { font-size: 12px; color: #585a7d; }
+  .stat small { font-size: 10px; color: #a1a4bb; }
+
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; margin-top: 14px; }
+  .rec { background: #fff; border: 1px solid #eeecf9; border-radius: 17px; padding: 10px 11px 10px;
+    box-shadow: 0 5px 14px rgba(140,150,220,.07); min-width: 0; }
+  .rec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .rank { font-size: 12px; font-weight: 900; color: #ff85ad; letter-spacing: .3px; }
+  .votes { font-size: 10px; color: #b07bb3; background: #fbf3ff; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .rec-body { display: flex; align-items: flex-start; gap: 9px; }
+  .cover { flex: 0 0 58px; width: 58px; height: 82px; border-radius: 9px; overflow: hidden; background: #f0ecff;
+    border: 2px solid #fff; box-shadow: 0 4px 10px rgba(100,110,190,.16); }
+  .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover .ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 17px; color: #b8b1d8; }
+  .rec-tx { flex: 1; min-width: 0; }
+  .rec-title { font-size: 13px; line-height: 1.4; font-weight: 800; color: #3a3c58;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .rec-orig { font-size: 10.5px; color: #9a9db5; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rec-score { margin-top: 4px; font-size: 14px; font-weight: 900; color: #e66f8e; }
+  .rec-score small { font-size: 10px; color: #a1a4bb; font-weight: 600; }
+  .rec-meta { display: flex; flex-wrap: wrap; gap: 3px 7px; margin-top: 5px; font-size: 10px; color: #8e91aa; }
+  .rec-genres { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .rec-genres span { padding: 2px 7px; border-radius: 999px; background: #f7f3ff; color: #7b6bac; font-size: 9.5px; font-weight: 700; }
+  .rec-sum { margin-top: 6px; font-size: 10.5px; line-height: 1.58; color: #747790;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  .note { margin-top: 12px; font-size: 11px; color: #8579ad; background: linear-gradient(120deg, #fbf7ff, #f4f8ff);
+    border: 1px dashed #e1d9fb; border-radius: 12px; padding: 7px 11px; line-height: 1.6; }
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 13px; padding-top: 10px;
+    border-top: 1px dashed #e6e6f5; font-size: 10.5px; color: #a3a6bd; }
+  .foot-left { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; min-width: 0; }
+  .link { color: #9396b1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 400px; }
+  .market { color: #a66eb1; font-weight: 700; }
+  .wm { flex: 0 0 auto; font-size: 12px; font-weight: 800; letter-spacing: .5px;
+    background: linear-gradient(120deg, #ff7ab8, #7d8dff); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="inner">
+      <div class="topbar">
+        <span class="badge">{{ card.badge }}</span>
+        <span class="source">{{ card.source }}</span>
+      </div>
+      <h1>{{ card.title }}</h1>
+      <div class="sub">{{ card.subtitle }}</div>
+
+      <div class="source-box">
+        <div class="source-cover">
+          {% if card.source_info.cover %}<img src="{{ card.source_info.cover }}" alt="{{ card.source_info.title }}">
+          {% else %}<div class="ph">🎬</div>{% endif %}
+        </div>
+        <div class="source-main">
+          <div class="source-kicker">因为喜欢</div>
+          <div class="source-title">{{ card.source_info.title }}</div>
+          {% if card.source_info.original %}<div class="source-orig">{{ card.source_info.original }}</div>{% endif %}
+          <div class="source-meta">
+            {% if card.source_info.score %}<b>★ {{ card.source_info.score }}</b>{% endif %}
+            {% if card.source_info.format %}<span>{{ card.source_info.format }}</span>{% endif %}
+            {% if card.source_info.year %}<span>{{ card.source_info.year }}</span>{% endif %}
+            {% for genre in card.source_info.genres %}<span class="g">{{ genre }}</span>{% endfor %}
+          </div>
+        </div>
+      </div>
+
+      {% if card.stats %}
+      <div class="stats">
+        {% for stat in card.stats %}
+        <span class="stat"><b>{{ stat.value }}</b><small>{{ stat.label }}</small></span>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      <div class="grid">
+        {% for item in card.entries %}
+        <div class="rec">
+          <div class="rec-head">
+            <span class="rank">推荐 #{{ item.rank }}</span>
+            {% if item.votes %}<span class="votes">推荐热度 {{ item.votes }}</span>{% endif %}
+          </div>
+          <div class="rec-body">
+            <div class="cover">
+              {% if item.cover %}<img src="{{ item.cover }}" alt="{{ item.title }}">
+              {% else %}<div class="ph">📺</div>{% endif %}
+            </div>
+            <div class="rec-tx">
+              <div class="rec-title">{{ item.title }}</div>
+              {% if item.original %}<div class="rec-orig">{{ item.original }}</div>{% endif %}
+              {% if item.score %}<div class="rec-score">{{ item.score }}<small> 均分 / 100</small></div>{% endif %}
+              <div class="rec-meta">
+                {% if item.format %}<span>{{ item.format }}</span>{% endif %}
+                {% if item.episodes %}<span>{{ item.episodes }}</span>{% endif %}
+                {% if item.year %}<span>{{ item.year }}</span>{% endif %}
+                {% if item.popularity %}<span>热度 {{ item.popularity }}</span>{% endif %}
+              </div>
+            </div>
+          </div>
+          {% if item.genres %}
+          <div class="rec-genres">{% for genre in item.genres %}<span>{{ genre }}</span>{% endfor %}</div>
+          {% endif %}
+          {% if item.summary %}<div class="rec-sum">{{ item.summary }}</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      {% if card.note %}<div class="note">💡 {{ card.note }}</div>{% endif %}
+      <div class="foot">
+        <div class="foot-left">
+          {% if card.url %}<span class="link">{{ card.url }}</span>{% endif %}
+          <span class="market">{{ card.market_hint }}</span>
+        </div>
+        <span class="wm">我是冻鳗糕手</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -586,6 +586,13 @@ class BangumiClient:
                     "name": to_text(item.get("name")),
                     "relation": to_text(item.get("relation")),
                     "actors": actors[:3],
+                    "image": pick(
+                        item.get("images") or {},
+                        "large",
+                        "common",
+                        "medium",
+                        default="",
+                    ),
                 }
             )
             if len(characters) >= clamp(limit, 1, 50, 12):
@@ -625,8 +632,16 @@ class BangumiClient:
                 {
                     "id": item.get("id"),
                     "name": pick(item, "name_cn", "name", default=""),
+                    "original": to_text(item.get("name")),
                     "relation": to_text(item.get("relation")),
                     "type": SUBJECT_TYPE_NAMES.get(item.get("type"), to_text(item.get("type"))),
+                    "image": pick(
+                        item.get("images") or {},
+                        "large",
+                        "common",
+                        "medium",
+                        default="",
+                    ),
                 }
             )
             if len(related) >= clamp(limit, 1, 50, 10):
@@ -675,7 +690,7 @@ class BangumiClient:
         if not isinstance(items, list):
             return []
         results: list[dict] = []
-        for item in items:
+        for item in items[:count]:
             if not isinstance(item, dict) or not item.get("id"):
                 continue
             results.append(
@@ -953,6 +968,10 @@ class BangumiClient:
             for item in day.get("items") or []:
                 if not isinstance(item, dict):
                     continue
+                rating = item.get("rating") if isinstance(item.get("rating"), dict) else {}
+                collection = (
+                    item.get("collection") if isinstance(item.get("collection"), dict) else {}
+                )
                 items.append(
                     {
                         "id": item.get("id"),
@@ -960,6 +979,13 @@ class BangumiClient:
                         "name_original": to_text(item.get("name")),
                         "air_date": to_text(item.get("air_date")),
                         "rating": format_rating(item.get("rating")),
+                        "rating_score": rating.get("score"),
+                        "rating_total": rating.get("total"),
+                        "watching": collection.get("doing") or 0,
+                        "summary": truncate(
+                            strip_html_tags(item.get("summary")), self.summary_max_chars
+                        ),
+                        "url": to_text(item.get("url")),
                         "image": pick(
                             item.get("images") or {},
                             "large",
@@ -1034,9 +1060,17 @@ class BangumiClient:
             "name": to_text(item.get("name")),
             "type": "人物" if item.get("type") in (None, 1, 2, 3) else to_text(item.get("type")),
             "gender": to_text(item.get("gender")),
+            "blood_type": to_text(item.get("blood_type")),
             "birthday": self._format_birthday(item),
             "career": "、".join(to_text(c) for c in (item.get("career") or []) if c),
             "summary": truncate(strip_html_tags(item.get("summary")), self.summary_max_chars),
+            "image": pick(
+                item.get("images") or {},
+                "large",
+                "common",
+                "medium",
+                default="",
+            ),
         }
         if full:
             brief["url"] = f"https://bgm.tv/person/{item.get('id')}"
@@ -1047,8 +1081,16 @@ class BangumiClient:
             "id": item.get("id"),
             "name": to_text(item.get("name")),
             "gender": to_text(item.get("gender")),
+            "blood_type": to_text(item.get("blood_type")),
             "birthday": self._format_birthday(item),
             "summary": truncate(strip_html_tags(item.get("summary")), self.summary_max_chars),
+            "image": pick(
+                item.get("images") or {},
+                "large",
+                "common",
+                "medium",
+                default="",
+            ),
         }
         if full:
             brief["url"] = f"https://bgm.tv/character/{item.get('id')}"

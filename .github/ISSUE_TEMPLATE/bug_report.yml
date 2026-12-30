@@ -25,15 +25,11 @@ body:
         3. 出现……
     validations:
       required: true
-  - type: dropdown
+  - type: input
     id: version
     attributes:
       label: 插件版本
-      options:
-        - 1.2.x
-        - 1.1.x
-        - 1.0.x
-        - 其他（请在下方补充）
+      placeholder: 例如 1.5.0（AstrBot 插件页可查看）
     validations:
       required: true
   - type: input

@@ -7,7 +7,7 @@
 **AstrBot 的 ACGN 追番助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.21-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.5.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -23,7 +23,7 @@
 <p align="center">
   <img src="docs/screenshots/cards-showcase.gif" alt="我是冻鳗糕手卡片效果轮播" width="600">
 </p>
-<p align="center"><sub>真实卡片效果轮播：以图搜番 / 像素猜番 / 多站评分对比 / 图文指南 / 作品详情 / 今日新番</sub></p>
+<p align="center"><sub>真实卡片效果轮播：以图搜番 / 像素猜番 / 多站评分对比 / 图文指南 / 放送表 / 本季新番 / 作品详情 / 今日新番</sub></p>
 
 **三步上手**：
 
@@ -44,6 +44,14 @@
 | ![作品详情卡](docs/screenshots/subject-card.jpg) | ![萌百条目卡](docs/screenshots/moegirl-card.jpg) |
 | **今日日漫新番** | **Bangumi 个人主页卡** |
 | ![今日日漫新番图](docs/screenshots/digest-card.jpg) | ![Bangumi 个人主页卡](docs/screenshots/profile-card.jpg) |
+| **放送表（周视图）** | **本季新番** |
+| ![放送表图卡](docs/screenshots/schedule-card.jpg) | ![本季新番图卡](docs/screenshots/season-card.jpg) |
+| **相似推荐** | **人物作品一览** |
+| ![相似推荐图卡](docs/screenshots/recommend-card.jpg) | ![人物作品图卡](docs/screenshots/works-card.jpg) |
+| **剧集表** | **角色与声优** |
+| ![剧集表图卡](docs/screenshots/episodes-card.jpg) | ![角色声优图卡](docs/screenshots/characters-card.jpg) |
+| **关联作品** | **人物 / 角色档案** |
+| ![关联作品图卡](docs/screenshots/related-card.jpg) | ![人物档案图卡](docs/screenshots/entity-card.jpg) |
 | **WebUI 总览** | **逐会话订阅管理** |
 | ![WebUI 总览](docs/screenshots/console-overview.jpg) | ![逐会话订阅管理](docs/screenshots/console-subscriptions.jpg) |
 
@@ -60,7 +68,7 @@
 | 发现与互动 | `/对比`、`/本季`、`/推荐`、`/随机`；`/猜番` 像素封面渐进猜番（答错揭像素、提示扣分、个人积分榜）；`/对比`、`/推荐` 多候选选择后自动继续 |
 | 在面板里管理 | WebUI 控制台：总览 / 配置 / 订阅 / 用户账号；29 项配置在线编辑热生效 |
 
-另外：9 个 LLM function tools、10 套图片卡片、代理/限速/自动降级。
+另外：9 个 LLM function tools、18 套专属图片卡片、代理/限速/自动降级。
 
 ## 安装
 
@@ -78,7 +86,7 @@
 ```text
 /冻鳗 番组 命运石之门     # 多候选 → 候选卡
 /冻鳗 选择 1               # 选定 → 作品详情卡
-/冻鳗 剧集                 # 复用已选条目 → 列表卡
+/冻鳗 剧集                 # 复用已选条目 → 剧集表图卡
 /冻鳗 角色
 /冻鳗 人物 角色 牧濑红莉栖  # 按角色名搜萌娘百科
 /冻鳗 人物 花泽香菜        # 按人物名搜萌娘百科
@@ -87,7 +95,7 @@
 ```
 
 自然语言示例（模型需支持 function calling）：「命运石之门评分多少？」「御坂美琴是谁？」「今天有什么新番？」
-`/冻鳗` 也可写作 `/acgn`；常用子指令有英文别名（如 `/acgn search`、`/acgn guide`）。单独发送 `/冻鳗` 或 `/冻鳗 指南` 会输出一份精美的图文指令速查图。WebUI：AstrBot 插件页 →「我是冻鳗糕手」。
+`/冻鳗` 也可写作 `/acgn`；常用子指令有英文别名（如 `/acgn search`、`/acgn guide`）。单独发送 `/冻鳗` 或 `/冻鳗 指南` 会输出一份图文指令速查图。WebUI：AstrBot 插件页 →「我是冻鳗糕手」。
 
 ## 核心指令
 
@@ -103,7 +111,7 @@
 | 猜番 | `/冻鳗 猜番`、`/冻鳗 猜 A-D` 或 `/冻鳗 猜A-D`、`/冻鳗 猜 提示\|跳过\|排行\|规则\|结束` | 像素封面渐进猜番：4 选 1、全群 3 次机会；答错揭开更多像素并排除选项；提示逐条解锁但扣分；按玩家累计积分与连对 |
 | 登录与账号 | `/冻鳗 登录 <token>`、`/冻鳗 账号`、`/冻鳗 登出` | 登录必须**私聊**；账号/登出不显示令牌 |
 | 收藏写入 | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃`、`/冻鳗 评分`、`/冻鳗 短评`、`/冻鳗 进度` | 直接写 Bangumi；多候选先 `/选择 N`，展示详情后自动继续写入 |
-| 书架与主页 | `/冻鳗 书架`、`/冻鳗 我的`（`统计`）、`/冻鳗 同步` | 每次实时拉取；`/我的` 生成个人主页图卡；`/同步` 仅单向刷新 |
+| 书架与主页 | `/冻鳗 书架`、`/冻鳗 我的`（`统计`）、`/冻鳗 同步` | 每次实时拉取；`/书架` 图卡展示状态统计、封面、评分与进度；`/我的` 生成个人主页图卡；`/同步` 仅单向刷新 |
 | 订阅与新番 | `/冻鳗 订阅`、`/冻鳗 订阅 开启 [HH:MM]`、`/冻鳗 订阅 HH:MM`、`/冻鳗 订阅 关闭`、`/冻鳗 订阅 时间 HH:MM`、`/冻鳗 今日新番` | 逐会话独立；关闭保留时间；时间用服务器本地时区 |
 | 系统 | `/冻鳗 状态`、`/冻鳗 偏好`、`/冻鳗 重载`、`/冻鳗 指南` | `/重载` 仅管理员；`/偏好` 设当前会话输出形式；裸 `/冻鳗` 或 `/指南` 输出图文指南 |
 
@@ -172,23 +180,20 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 | 现象 | 处理 |
 | --- | --- |
 | Bangumi 超时 / 500 / 502 | 配置 `proxy`（Docker 用宿主机网关）、`timeout` 20–30、`bangumi_fallback_api_base`；429 按 `Retry-After` 单层重试，5xx 才重试/切备用地址 |
-| 萌百只能前缀匹配 / 查不到 | 匿名接口限制；用更完整的条目名（可带 `(作品名)`）；网络故障会直接报错，不再误报“条目不存在” |
+| 萌百只能前缀匹配 / 查不到 | 匿名接口限制；用更完整的条目名（可带 `(作品名)`）；网络故障会直接报错，不会误报为条目不存在 |
 | 图片卡片只发文字 / 不出现 | T2I 需 remote 策略；`render_mode=自动/纯文本`；检查 `card_show_cover` 与日志 |
 | 每日新番没收到 | 在该会话 `/订阅` 或 WebUI 确认开关/时间；部分平台（如 `qq_official`）主动推送受限；先用 `/今日新番` 验证 |
 | 登录 / 令牌无效或过期 | 到官方令牌页重新生成，**私聊** `/登录`；不要贴群；令牌不回显 |
 | 收藏没更新 / 上限 | 远端为准，每次实时拉取；上限 3000 并提示；`/同步` 强制刷新；无取消收藏接口；群聊只显示公开收藏 |
 | WebUI 打不开 / 保存报错 | 需 AstrBot 4.30+；旧版用聊天指令 + 原生配置页；确认已升级并重载，仍失败看 `[冻鳗]` 日志 |
-| `/角色`、`/人物` 输入名字没反应 / 想直接搜萌娘百科 | v1.4.12 起按名称查角色/人物走萌娘百科：`/人物 角色 牧濑红莉栖`、`/人物 花泽香菜`、`/角色 牧濑红莉栖` 精确标题直接出条目，多候选 `/选择 N`；数字 ID 仍查 Bangumi；`/角色 <完整作品名>` 仍出 Bangumi 作品角色与声优表；`/作品` 名称查询仍用 Bangumi |
-| `/选择 N` 只出详情、没写入 / 猜番答对没详情图 | v1.4.10 修复 AstrBot 调度器提前 stop_event 截断多结果/后置处理；升级重载后 `/选择` 自动续写、`/今日新番` 记已推送、猜番答对详情恢复正常 |
-| 候选卡后几项没封面 / `/想看 2` 报 404 | v1.4.9 起候选封面默认 10 张（旧默认 4 自动迁移一次，最多 20）；候选列表后可用 `/选择 2` 或直接 `/想看 2`、`/评分 2 9`、`/进度 2 2` 按序号操作 |
+| 按角色/人物名查萌娘百科 | 按名称查角色/人物搜索萌娘百科：精确标题直接出条目，否则给候选并用 `/选择 N`；数字 ID、`/角色 <完整作品名>` 与 `/作品` 名称查询仍用 Bangumi |
+| 候选卡封面 / 用序号写收藏 | 候选封面默认 10 张（可调 0–20）；候选卡后可用 `/选择 2`，或直接用 `/想看 2`、`/评分 2 9`、`/进度 2 2` 按候选序号操作 |
 | 以图搜番无结果 / 配额 | 同条消息附图或引用含图消息；截图清晰；约 100 次/24h/IP；真人/非动画截图可能无结果 |
 
 完整 FAQ（账号/收藏/订阅/WebUI/卡片排错/网关重试/升级迁移）→ **[docs/FAQ.md](docs/FAQ.md)**；版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 开发、测试与贡献
 
-- CI：`ruff` + Python 3.10/3.12 离线测试 + 合规自检 + Dashboard E2E + 真实 AstrBot 4.30.5 宿主。
-- v1.4.21 快照：离线 **1420** 项（含市场合规 **92** 项）；Dashboard E2E **168** 项；真实 AstrBot 4.30.5 宿主 **75** 项；`ruff` 检查通过。
 - 开发环境、测试命令、架构与完整目录树 → **[CONTRIBUTING.md](CONTRIBUTING.md)**；当前行为与排错 → **[docs/](docs/README.md)**；版本记录 → [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与数据来源

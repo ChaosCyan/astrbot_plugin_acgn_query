@@ -27,13 +27,21 @@ TEMPLATE_FILES = {
     "subject": "card_subject.html",
     "moegirl": "card_moegirl.html",
     "options": "card_options.html",
-    "list": "card_list.html",
     "quiz": "card_quiz.html",
     "digest": "card_digest.html",
     "profile": "card_profile.html",
     "guide": "card_guide.html",
     "compare": "card_compare.html",
     "image_search": "card_image_search.html",
+    "schedule": "card_schedule.html",
+    "season": "card_season.html",
+    "recommend": "card_recommend.html",
+    "works": "card_works.html",
+    "episodes": "card_episodes.html",
+    "characters": "card_characters.html",
+    "related": "card_related.html",
+    "entity": "card_entity.html",
+    "shelf": "card_shelf.html",
 }
 
 # html_render 的截图选项（remote T2I 服务支持这些键）

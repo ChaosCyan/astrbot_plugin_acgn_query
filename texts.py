@@ -44,7 +44,7 @@ Bangumi（结构化数据）
 /冻鳗 萌百 [条目名]          条目正文；可加 --章节 <名称> / --简介
                              自动附带人物信息框/资料表字段（本名/声优/萌点等）
 
-────── v1.4 综合体验 ──────
+────── 发现与互动 ──────
 发现 / 多站：
 /冻鳗 对比 [ID|名称]          Bangumi × AniList 多站评分对比（不带参数用当前选择；多候选选择后自动继续）
 /冻鳗 本季 [数量]             AniList 本季新番（按热度，默认 10 条）
@@ -62,8 +62,8 @@ Bangumi 个人账号 / 收藏（远端为准；指令直接管理 Bangumi，每�
   /冻鳗 进度 [ID|名称] <集数>  直接写入 Bangumi 进度（动画/三次元按集，书籍按话）
   多候选操作（收藏写指令、对比、推荐）：发 /冻鳗 选择 <序号> 会先展示详情并自动继续；写指令也可直接 /冻鳗 想看 <序号>（评分/进度带分值/集数）
   /冻鳗 书架 [状态]            先从 Bangumi 实时拉取，再查看书架（想看/在看/看过/搁置/抛弃）
-/冻鳗 我的 / 统计            实时拉取个人资料 + 收藏统计，生成精美 Bangumi 个人主页图卡
-/冻鳗 同步（别名 刷新）      强制重新从 Bangumi 拉取收藏缓存（单向刷新，已取消双向同步）
+/冻鳗 我的 / 统计            实时拉取个人资料 + 收藏统计，生成 Bangumi 个人主页图卡
+/冻鳗 同步（别名 刷新）      强制重新从 Bangumi 拉取收藏（单向刷新）
 /冻鳗 订阅 开启|关闭|HH:MM   本会话每日日漫推送（逐会话独立开关与时间）
 /冻鳗 今日新番                 手动立即查看今日日漫新番（仅日漫，名称+封面一张图）
 
@@ -75,8 +75,8 @@ Bangumi 个人账号 / 收藏（远端为准；指令直接管理 Bangumi，每�
 /冻鳗 指南                   查看图文使用指南（别名 用法 / 说明书 / guide；裸 /冻鳗 同效）
 
 【输出形式】
-指令查询默认渲染成**图片卡片**：详情卡、候选卡、对比卡、图文使用指南、
-个人主页卡、列表卡（剧集/角色/相关/放送）等。渲染服务不可用时自动改为文本。
+指令查询默认渲染成**图片卡片**：详情、候选、放送表、本季、推荐、剧集表、角色声优、
+关联作品、人物档案、书架、对比与图文使用指南等。渲染服务不可用时自动改为文本。
 
 【小技巧】
 · 条目 / 剧集 / 角色 / 相关 / 萌百 不带参数时，默认使用你上次搜索或"选择"的条目；
@@ -127,7 +127,7 @@ Bangumi (structured data)
 Moegirlpedia (narrative content)
 /acgn article [title]         Article body + infobox/data-panel facts; --section <name> / --intro
 
-────── v1.4 Discovery / Personal ──────
+────── Discovery / Personal ──────
 /acgn compare [ID|name]      Bangumi × AniList score comparison (current selection if omitted; candidates auto-continue)
 /acgn season [N]             AniList current-season chart (by popularity)
 /acgn recommend [ID|name]    AniList similar-work recommendations (candidates auto-continue)
@@ -143,7 +143,7 @@ Moegirlpedia (narrative content)
   Multi-match actions (writes, compare, recommend): /acgn 选择 <N> shows the detail and continues automatically; write shortcuts include /acgn 想看 <N>, /acgn rate <N> <score>, /acgn progress <N> <ep>
   /acgn shelf [status]         Fetch fresh from Bangumi, then view your shelf
 /acgn stats / 我的             Live profile + collection stats rendered as a Bangumi profile card
-/acgn sync (alias 刷新)      Force-refresh the shelf cache from Bangumi (one-way; two-way sync removed)
+/acgn sync (alias 刷新)      Force-refresh your shelf from Bangumi (one-way pull)
 /acgn subscribe 开启|关闭|HH:MM  Per-session daily Japanese-anime push (own on/off & time)
 /acgn 今日新番                Manually get today's Japanese anime (covers + titles, one image)
 
@@ -155,7 +155,7 @@ Moegirlpedia (narrative content)
 /acgn guide                   Show the visual command guide (bare /acgn works too)
 
 【Output】
-Command results render as illustrated cards by default (detail / Moegirl / candidates / compare / guide / list).
+Command results render as illustrated cards by default (details, Moegirl articles, candidates, schedules, seasons, recommendations, episodes, characters, related works, shelves, compare, guide).
 Falls back to text automatically if rendering is unavailable.
 Use `/acgn pref 纯文本` to force text for this session (persisted across reloads).
 

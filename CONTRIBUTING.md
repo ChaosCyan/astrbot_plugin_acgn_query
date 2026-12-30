@@ -46,7 +46,7 @@ python tests/test_real_host.py
 | `prefs.py` | 每会话渲染偏好 |
 | `webui.py` / `core/console.py` | Dashboard 页面接口与后端（配置、账号、订阅） |
 | `core/` | 数据客户端与模型：Bangumi / 萌娘百科 / AniList / trace.moe / HTTP / 存储 / 候选 / 收藏 / 订阅 / 猜番 / 卡片 / 渲染 / 指南 |
-| `templates/` | 10 套 Jinja 图片卡片模板 |
+| `templates/` | Jinja 图片卡片模板（详情、角色、剧集、放送、本季、推荐、书架等） |
 | `tools/acgn.py` | 9 个 LLM 工具 |
 | `views/dashboard/` | WebUI 控制台前端 |
 | `tests/` | 离线测试与联网/浏览器/真实宿主验证脚本 |
@@ -96,8 +96,8 @@ python tests/test_real_host.py
 ## 提交与发布
 
 - 提交信息简洁说明改动内容；一个 PR 尽量只做一件事，附测试结果与必要的截图。
-- 版本使用 SemVer。发布时更新 `metadata.yaml`、`constants.py`、README 徽标与 `CHANGELOG.md`（只写面向用户的变化），并按 `PUBLISH.md` 打包、打 tag、创建 Release。
-- 行为变更同步 `README.md`、`README_EN.md` 与 `docs/`；文档只保留当前有效内容。
+- 版本使用 SemVer。发布流程、上架自检与压缩包命名见 [PUBLISH.md](PUBLISH.md)；`CHANGELOG.md` 只写面向用户的变化。
+- 行为变更同步 `README.md`、`README_EN.md` 与 `docs/`；文档只写当前有效内容。
 
 ## 反馈问题
 

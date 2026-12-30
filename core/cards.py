@@ -320,39 +320,727 @@ def options_card(
     }
 
 
-def list_card(
-    *,
-    kind: str,
-    title: str,
-    subtitle: str = "",
-    rows: Iterable[dict],
-    url: str = "",
-    source: str = "Bangumi",
-    max_rows: int = 18,
-    note: str = "",
-) -> dict:
-    """通用列表卡（剧集 / 角色 / 关联作品 / 放送 / 人物）。"""
-    items: list[dict] = []
-    for position, row in enumerate(rows):
-        if position >= max_rows:
+_SUBJECT_TYPE_LABELS = {1: "书籍", 2: "动画", 3: "音乐", 4: "游戏", 6: "三次元"}
+_ANILIST_FORMAT_LABELS = {
+    "TV": "TV 动画",
+    "TV_SHORT": "TV 短片",
+    "OVA": "OVA",
+    "ONA": "网络动画",
+    "MOVIE": "剧场版",
+    "SPECIAL": "特别篇",
+    "MUSIC": "音乐影像",
+}
+_ANILIST_STATUS_LABELS = {
+    "FINISHED": "已完结",
+    "RELEASING": "连载中",
+    "NOT_YET_RELEASED": "未开播",
+    "CANCELLED": "已取消",
+    "HIATUS": "停更",
+}
+_SHELF_STATUS_LABELS = {1: "想看", 2: "看过", 3: "在看", 4: "搁置", 5: "抛弃"}
+_GENDER_LABELS = {"male": "男", "female": "女", "male/female": "双性"}
+_CAREER_LABELS = {
+    "artist": "艺人",
+    "seiyu": "声优",
+    "singer": "歌手",
+    "musician": "音乐人",
+    "actor": "演员",
+    "director": "导演",
+    "producer": "制作人",
+    "scriptwriter": "编剧",
+    "mangaka": "漫画家",
+    "illustrator": "插画师",
+    "animator": "动画师",
+    "composer": "作曲家",
+    "lyricist": "作词",
+    "arranger": "编曲",
+}
+
+
+def _fmt_count(value: Any) -> str:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return to_text(value).strip()
+    return f"{number:,}" if number > 0 else ""
+
+
+def _fmt_score(value: Any, digits: int = 1) -> str:
+    if value in (None, "", 0):
+        return ""
+    try:
+        return f"{float(value):.{digits}f}"
+    except (TypeError, ValueError):
+        return to_text(value).strip()
+
+
+def _image_url(value: Any) -> str:
+    """从字符串或 Bangumi images 字典中取一张优先封面。"""
+    if isinstance(value, dict):
+        return to_text(
+            value.get("large")
+            or value.get("common")
+            or value.get("medium")
+            or value.get("small")
+            or value.get("grid")
+            or ""
+        ).strip()
+    return to_text(value).strip()
+
+
+def _gender_label(value: Any) -> str:
+    text = to_text(value).strip()
+    return _GENDER_LABELS.get(text.lower(), text)
+
+
+def _career_label(value: Any) -> str:
+    parts = [part.strip() for part in to_text(value).split("、") if part.strip()]
+    return "、".join(_CAREER_LABELS.get(part.lower(), part) for part in parts)
+
+
+def _rating_parts(rating: Any) -> tuple[str, str, str]:
+    """兼容 Bangumi 原始 rating dict 与格式化字符串。"""
+    if isinstance(rating, dict):
+        score = _fmt_score(rating.get("score"))
+        count = _fmt_count(rating.get("total"))
+        rank = rating.get("rank")
+        try:
+            rank_text = f"#{int(rank)}" if int(rank) > 0 else ""
+        except (TypeError, ValueError):
+            rank_text = ""
+        return score, count, rank_text
+    score, count = _split_rating(rating)
+    return score, count, ""
+
+
+def _subject_header(subject: dict, *, cover: str = "", max_tags: int = 8) -> dict:
+    """条目头部数据：用于剧集、角色、关联作品等派生卡片。"""
+    subject = subject if isinstance(subject, dict) else {}
+    title = to_text(subject.get("name_cn") or subject.get("name") or "（无标题）")
+    original = to_text(subject.get("name"))
+    if original == title:
+        original = ""
+    raw_type = subject.get("type")
+    type_label = (
+        _SUBJECT_TYPE_LABELS.get(raw_type, to_text(raw_type))
+        if isinstance(raw_type, (int, float))
+        else to_text(raw_type)
+    )
+    score, count, rank = _rating_parts(subject.get("rating"))
+    raw_tags = subject.get("tags")
+    tags: list[str] = []
+    if isinstance(raw_tags, list):
+        for item in raw_tags:
+            name = to_text(item.get("name") if isinstance(item, dict) else item).strip()
+            if name and name not in tags:
+                tags.append(name)
+            if len(tags) >= max_tags:
+                break
+    elif isinstance(raw_tags, str):
+        tags = [part.strip() for part in raw_tags.replace("、", ",").split(",") if part.strip()]
+        tags = tags[:max_tags]
+    chips: list[dict] = []
+    if type_label:
+        chips.append(_chip(type_label, "🎬"))
+    if subject.get("platform"):
+        chips.append(_chip(subject["platform"], "📺"))
+    if subject.get("date"):
+        chips.append(_chip(subject["date"], "📅"))
+    eps = subject.get("eps_count") or subject.get("eps")
+    if eps:
+        chips.append(_chip(f"{eps} 集", "▶"))
+    image_url = _image_url(subject.get("image") or subject.get("images"))
+    subject_id = subject.get("id")
+    url = to_text(subject.get("url"))
+    if not url and subject_id:
+        url = f"https://bgm.tv/subject/{subject_id}"
+    return {
+        "title": esc(title),
+        "original": esc(original),
+        "cover": cover,
+        "image_url": image_url,
+        "chips": chips,
+        "score": esc(score),
+        "rating_count": esc(count),
+        "rank": esc(rank),
+        "tags": [esc(tag) for tag in tags],
+        "url": url,
+        "id": subject_id,
+    }
+
+
+def _anilist_title_parts(item: dict) -> tuple[str, str]:
+    title = to_text(item.get("title") or "（无标题）")
+    original = ""
+    for candidate in (
+        item.get("title_romaji"),
+        item.get("title_native"),
+        item.get("title_english"),
+    ):
+        text = to_text(candidate).strip()
+        if text and text != title:
+            original = text
             break
-        items.append(
+    return title, original
+
+
+def _anilist_entry(item: dict, rank: int) -> dict:
+    title, original = _anilist_title_parts(item)
+    score = _fmt_score(item.get("score"), 0)
+    score_bar = 0
+    if score:
+        try:
+            score_bar = max(0, min(100, int(round(float(score)))))
+        except (TypeError, ValueError):
+            score_bar = 0
+    status = to_text(item.get("status")).upper()
+    format_label = _ANILIST_FORMAT_LABELS.get(
+        to_text(item.get("format")).upper(), to_text(item.get("format"))
+    )
+    next_airing = item.get("next_airing") if isinstance(item.get("next_airing"), dict) else {}
+    next_episode = next_airing.get("episode")
+    next_label = f"下集 第{int(next_episode)}集" if isinstance(next_episode, (int, float)) else ""
+    episodes = item.get("episodes")
+    duration = item.get("duration")
+    genres = [to_text(genre) for genre in (item.get("genres") or []) if to_text(genre).strip()]
+    studios = [to_text(name) for name in (item.get("studios") or []) if to_text(name).strip()]
+    summary = strip_html(to_text(item.get("description")))
+    votes = item.get("recommend_rating")
+    return {
+        "rank": rank,
+        "id": item.get("id"),
+        "title": esc(title),
+        "original": esc(original),
+        "cover": "",
+        "image_url": _image_url(item.get("cover_large") or item.get("cover")),
+        "score": esc(score),
+        "score_bar": score_bar,
+        "popularity": esc(_fmt_count(item.get("popularity"))),
+        "favourites": esc(_fmt_count(item.get("favourites"))),
+        "format": esc(format_label),
+        "episodes": esc(f"{episodes} 集" if episodes else ""),
+        "duration": esc(f"{duration} 分钟/集" if duration else ""),
+        "year": esc(item.get("season_year") or ""),
+        "status": esc(_ANILIST_STATUS_LABELS.get(status, to_text(item.get("status")))),
+        "next_label": esc(next_label),
+        "studio": esc(studios[0] if studios else ""),
+        "genres": [esc(genre) for genre in genres[:5]],
+        "summary": clip(summary, 118),
+        "votes": esc(_fmt_count(votes)),
+        "site_url": to_text(item.get("site_url")),
+    }
+
+
+def schedule_card(
+    days: Iterable[dict],
+    *,
+    weekday_id: int | None = None,
+    max_per_day: int = 4,
+) -> dict:
+    """本周放送表 / 指定星期放送表。"""
+    selected: list[tuple[dict, list[dict]]] = []
+    total_in_scope = 0
+    for day in days or []:
+        if not isinstance(day, dict):
+            continue
+        if weekday_id is not None and day.get("weekday_id") != weekday_id:
+            continue
+        items = [item for item in (day.get("items") or []) if isinstance(item, dict)]
+
+        def sort_key(item: dict) -> tuple[float, int, str]:
+            raw_score = item.get("rating_score")
+            if raw_score in (None, "", 0):
+                raw_score, _ = _split_rating(item.get("rating"))
+            try:
+                score_value = float(raw_score or 0)
+            except (TypeError, ValueError):
+                score_value = 0.0
+            try:
+                watching = int(item.get("watching") or 0)
+            except (TypeError, ValueError):
+                watching = 0
+            return (-score_value, -watching, to_text(item.get("name")))
+
+        items.sort(key=sort_key)
+        selected.append((day, items))
+        total_in_scope += len(items)
+    single = weekday_id is not None
+    groups: list[dict] = []
+    shown_total = 0
+    for day, items in selected:
+        limit = len(items) if single else max(0, max_per_day)
+        shown = items[:limit]
+        shown_total += len(shown)
+        entries: list[dict] = []
+        for index, item in enumerate(shown, start=1):
+            score = _fmt_score(item.get("rating_score"))
+            count = _fmt_count(item.get("rating_total"))
+            if not score and not count:
+                score, count = _split_rating(item.get("rating"))
+            watching = item.get("watching") or 0
+            try:
+                watching_int = int(watching)
+            except (TypeError, ValueError):
+                watching_int = 0
+            name = to_text(item.get("name") or "（未知）")
+            original = to_text(item.get("name_original"))
+            if original == name:
+                original = ""
+            entries.append(
+                {
+                    "rank": index,
+                    "id": item.get("id"),
+                    "title": esc(name),
+                    "original": esc(original),
+                    "cover": "",
+                    "image_url": _image_url(item.get("image")),
+                    "score": esc(score),
+                    "rating_count": esc(count),
+                    "watching": esc(_fmt_count(watching_int)),
+                    "air_date": esc(item.get("air_date") or ""),
+                    "summary": clip(item.get("summary"), 86),
+                    "url": to_text(item.get("url")),
+                }
+            )
+        groups.append(
             {
-                "left": esc(to_text(row.get("left"))),
-                "main": esc(to_text(row.get("main"))),
-                "right": esc(to_text(row.get("right"))),
+                "weekday": esc(day.get("weekday") or ""),
+                "weekday_id": day.get("weekday_id"),
+                "count": len(items),
+                "more": max(0, len(items) - len(entries)),
+                "items": entries,
             }
         )
-    total = len(list(rows)) if not isinstance(rows, list) else len(rows)
+    selected_label = groups[0]["weekday"] if single and groups else ""
+    if not groups:
+        return {
+            "kind": "schedule",
+            "badge": "📺 每日放送",
+            "source": "Bangumi 每日放送",
+            "title": "每日放送",
+            "subtitle": "",
+            "empty": True,
+            "empty_text": "没有找到对应的放送数据。",
+            "days": [],
+            "groups": 0,
+            "total": 0,
+            "shown": 0,
+            "single": single,
+            "selected_label": esc(selected_label),
+            "stats": [],
+            "note": "",
+            "url": "https://bgm.tv/calendar",
+            "market_hint": "插件市场搜「我是冻鳗糕手」",
+        }
+    title = f"{selected_label}放送表" if single else "本季新番 · 本周放送表"
+    subtitle = (
+        f"共 {total_in_scope} 部 · 按评分与在看人数排序"
+        if single
+        else f"{len(groups)} 天 · 共 {total_in_scope} 部在播 · 每天展示评分最高的 {max_per_day} 部"
+    )
+    hidden_total = max(0, total_in_scope - shown_total)
+    note = ""
+    if not single and hidden_total:
+        note = f"这里每天展示 {max_per_day} 部；发送 /冻鳗 放送 周X 查看当天完整列表。"
+    elif single and hidden_total:
+        note = f"还有 {hidden_total} 部未显示。"
+    stats = [
+        {"label": "在播" if not single else "当日", "value": f"{total_in_scope} 部"},
+        {"label": "展示", "value": f"{shown_total} 部"},
+    ]
     return {
-        "kind": esc(kind),
-        "source": esc(source),
+        "kind": "schedule",
+        "badge": "📺 每日放送",
+        "source": "Bangumi 每日放送",
         "title": esc(title),
-        "subtitle": clip(subtitle, 90),
-        "rows": items,
-        "hidden": max(0, total - len(items)),
-        "url": to_text(url),
+        "subtitle": esc(subtitle),
+        "empty": False,
+        "days": groups,
+        "groups": len(groups),
+        "total": total_in_scope,
+        "shown": shown_total,
+        "single": single,
+        "selected_label": esc(selected_label),
+        "stats": stats,
+        "note": esc(note),
+        "url": "https://bgm.tv/calendar",
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
+    }
+
+
+def season_card(season_cn: str, year: int, items: Iterable[dict]) -> dict:
+    """AniList 本季新番：排名、封面、评分、热度、类型与简介。"""
+    source_items = [item for item in (items or []) if isinstance(item, dict)]
+    entries = [_anilist_entry(item, index) for index, item in enumerate(source_items, start=1)]
+    scores = []
+    genre_counter: dict[str, int] = {}
+    for item in source_items:
+        try:
+            score = float(item.get("score"))
+        except (TypeError, ValueError):
+            score = 0.0
+        if score > 0:
+            scores.append(score)
+        for genre in item.get("genres") or []:
+            name = to_text(genre).strip()
+            if name:
+                genre_counter[name] = genre_counter.get(name, 0) + 1
+    average = sum(scores) / len(scores) if scores else 0
+    stats = [{"label": "收录", "value": f"{len(entries)} 部"}]
+    if average:
+        stats.append({"label": "均分", "value": f"{average:.1f}"})
+    top_genres = [
+        esc(name) for name, _count in sorted(genre_counter.items(), key=lambda pair: -pair[1])[:5]
+    ]
+    return {
+        "kind": "season",
+        "badge": "🍂 本季新番",
+        "source": "AniList · 按热度",
+        "title": esc(f"{year} {season_cn}新番"),
+        "subtitle": esc(f"共 {len(entries)} 部 · 按 AniList 热度排序"),
+        "entries": entries,
+        "stats": stats,
+        "top_genres": top_genres,
+        "note": "评分与热度为 AniList 数据（百分制）；已过滤成人内容。",
+        "url": "https://anilist.co/search/anime/this-season",
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
+    }
+
+
+def recommend_card(
+    source: dict, recommendations: Iterable[dict], *, display_title: str = ""
+) -> dict:
+    """相似推荐卡：以当前作品为线索，列出有推荐票和简介的候选。"""
+    source = source if isinstance(source, dict) else {}
+    source_title, source_original = _anilist_title_parts(source)
+    title = to_text(display_title).strip() or source_title
+    source_score = _fmt_score(source.get("score"), 0)
+    source_genres = [
+        esc(to_text(genre)) for genre in (source.get("genres") or []) if to_text(genre).strip()
+    ][:4]
+    source_format = _ANILIST_FORMAT_LABELS.get(
+        to_text(source.get("format")).upper(), to_text(source.get("format"))
+    )
+    entries = [
+        _anilist_entry(item, index)
+        for index, item in enumerate(
+            [item for item in (recommendations or []) if isinstance(item, dict)], start=1
+        )
+    ]
+    source_info = {
+        "title": esc(source_title),
+        "original": esc(source_original),
+        "score": esc(source_score),
+        "genres": source_genres,
+        "format": esc(source_format),
+        "year": esc(source.get("season_year") or ""),
+        "cover": "",
+        "image_url": _image_url(source.get("cover_large") or source.get("cover")),
+        "url": to_text(source.get("site_url")),
+    }
+    scores = []
+    for entry in entries:
+        try:
+            scores.append(float(entry["score"]))
+        except (TypeError, ValueError):
+            continue
+    stats = [{"label": "推荐", "value": f"{len(entries)} 部"}]
+    if scores:
+        stats.append({"label": "均分", "value": f"{sum(scores) / len(scores):.1f}"})
+    return {
+        "kind": "recommend",
+        "badge": "✨ 相似推荐",
+        "source": "AniList 推荐",
+        "title": esc(f"喜欢《{title}》的人还喜欢"),
+        "subtitle": "按 AniList 推荐排序 · 附作品评分、类型与简介",
+        "source_info": source_info,
+        "entries": entries,
+        "stats": stats,
+        "note": "推荐来自 AniList 用户；评分为 AniList 平均分（百分制），已过滤成人内容。",
+        "url": to_text(source.get("site_url")),
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
+    }
+
+
+def works_card(
+    profile: dict,
+    subjects: Iterable[dict],
+    *,
+    kind: str = "person",
+    note: str = "",
+) -> dict:
+    """人物参与作品 / 角色登场作品卡。"""
+    profile = profile if isinstance(profile, dict) else {}
+    works = [item for item in (subjects or []) if isinstance(item, dict)]
+    name = to_text(profile.get("name") or "（未知）")
+    heading = "角色登场作品" if kind == "character" else "人物参与作品"
+    label = "角色" if kind == "character" else "人物"
+    entries = [
+        {
+            "id": item.get("id"),
+            "title": esc(to_text(item.get("name")) or "（未知）"),
+            "original": esc(
+                to_text(item.get("original"))
+                if to_text(item.get("original")) != to_text(item.get("name"))
+                else ""
+            ),
+            "type": esc(item.get("type") or ""),
+            "staff": esc(item.get("staff") or ""),
+            "eps": esc(f"{item.get('eps')} 集" if item.get("eps") else ""),
+            "cover": "",
+            "image_url": _image_url(item.get("image")),
+        }
+        for item in works
+    ]
+    type_counts: dict[str, int] = {}
+    role_counts: dict[str, int] = {}
+    for item in works:
+        type_name = to_text(item.get("type")).strip() or "其他"
+        type_counts[type_name] = type_counts.get(type_name, 0) + 1
+        role = to_text(item.get("staff")).strip()
+        if role:
+            role_counts[role] = role_counts.get(role, 0) + 1
+    stats = [{"label": "作品", "value": f"{len(entries)} 部"}]
+    stats.extend(
+        {"label": esc(type_name), "value": f"{count} 部"}
+        for type_name, count in sorted(type_counts.items(), key=lambda pair: -pair[1])[:4]
+    )
+    facts = []
+    if profile.get("gender"):
+        facts.append({"label": "性别", "value": esc(_gender_label(profile["gender"]))})
+    if profile.get("birthday"):
+        facts.append({"label": "生日", "value": esc(profile["birthday"])})
+    if profile.get("career"):
+        facts.append({"label": "职业", "value": esc(_career_label(profile["career"]))})
+    profile_info = {
+        "name": esc(name),
+        "label": label,
+        "facts": facts,
+        "roles": [
+            {"name": esc(role), "count": count}
+            for role, count in sorted(role_counts.items(), key=lambda pair: -pair[1])[:4]
+        ],
+        "cover": "",
+        "image_url": _image_url(profile.get("image")),
+        "url": to_text(profile.get("url")),
+    }
+    return {
+        "kind": "works",
+        "badge": "🎬 作品一览",
+        "source": "Bangumi",
+        "title": esc(f"{name} · {heading}"),
+        "subtitle": esc(f"共 {len(entries)} 部 · 封面、原名、类型与参与角色"),
+        "profile": profile_info,
+        "entries": entries,
+        "stats": stats,
         "note": clip(note, 120),
+        "url": profile_info["url"],
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
+    }
+
+
+def entity_card(profile: dict, *, kind: str = "person", note: str = "") -> dict:
+    """Bangumi 人物 / 角色档案卡。"""
+    profile = profile if isinstance(profile, dict) else {}
+    type_label = "角色" if kind == "character" else "人物"
+    name = to_text(profile.get("name") or "（未知）")
+    facts = []
+    for key, title, icon in (
+        ("gender", "性别", "🚻"),
+        ("birthday", "生日", "🎂"),
+        ("blood_type", "血型", "🩸"),
+        ("career", "职业", "💼"),
+    ):
+        value = to_text(profile.get(key)).strip()
+        if value:
+            if key == "gender":
+                value = _gender_label(value)
+            elif key == "career":
+                value = _career_label(value)
+            facts.append({"label": title, "icon": icon, "value": esc(value)})
+    entity_id = profile.get("id")
+    action = f"/冻鳗 作品 {type_label} {entity_id}" if entity_id else ""
+    return {
+        "kind": "entity",
+        "badge": "🎭 角色档案" if kind == "character" else "👤 人物档案",
+        "source": "Bangumi",
+        "title": esc(name),
+        "type_label": esc(type_label),
+        "original": esc(to_text(profile.get("name"))),
+        "facts": facts,
+        "summary": clip(profile.get("summary"), 360),
+        "cover": "",
+        "image_url": _image_url(profile.get("image")),
+        "url": to_text(profile.get("url")),
+        "note": clip(note, 120),
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
+        "actions": [{"label": "查看作品", "value": esc(action)}] if action else [],
+    }
+
+
+def episodes_card(subject: dict, episodes: Iterable[dict], *, note: str = "") -> dict:
+    """剧集表卡：条目头部 + 剧集时间线。"""
+    subject = subject if isinstance(subject, dict) else {}
+    subject_info = _subject_header(subject)
+    entries = []
+    for index, ep in enumerate(
+        [item for item in (episodes or []) if isinstance(item, dict)], start=1
+    ):
+        no = ep.get("sort")
+        number = f"第{int(no)}话" if isinstance(no, (int, float)) else "特别篇"
+        name = to_text(ep.get("name") or ep.get("name_jp")) or "（未命名）"
+        name_jp = to_text(ep.get("name_jp"))
+        if name_jp == name:
+            name_jp = ""
+        entries.append(
+            {
+                "index": index,
+                "no": esc(number),
+                "title": esc(name),
+                "original": esc(name_jp),
+                "air_date": esc(ep.get("airdate") or ""),
+                "duration": esc(ep.get("duration") or ""),
+            }
+        )
+    return {
+        "kind": "episodes",
+        "badge": "📽 剧集表",
+        "source": "Bangumi",
+        "subject": subject_info,
+        "entries": entries,
+        "subtitle": esc(f"共 {len(entries)} 集 · 按放送顺序"),
+        "note": clip(note, 120),
+        "url": subject_info["url"],
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
+    }
+
+
+def characters_card(subject: dict, characters: Iterable[dict], *, note: str = "") -> dict:
+    """作品角色与声优卡。"""
+    subject = subject if isinstance(subject, dict) else {}
+    subject_info = _subject_header(subject)
+    entries = []
+    for index, item in enumerate(
+        [item for item in (characters or []) if isinstance(item, dict)], start=1
+    ):
+        actors = [to_text(actor) for actor in (item.get("actors") or []) if to_text(actor).strip()]
+        entries.append(
+            {
+                "index": index,
+                "id": item.get("id"),
+                "name": esc(to_text(item.get("name")) or "（未知）"),
+                "relation": esc(to_text(item.get("relation")) or "角色"),
+                "cv": esc("、".join(actors[:3])),
+                "cover": "",
+                "image_url": _image_url(item.get("image")),
+            }
+        )
+    return {
+        "kind": "characters",
+        "badge": "🎭 角色与声优",
+        "source": "Bangumi",
+        "subject": subject_info,
+        "entries": entries,
+        "subtitle": esc(f"共 {len(entries)} 位角色 · 按官方顺序"),
+        "note": clip(note, 120),
+        "url": subject_info["url"],
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
+    }
+
+
+def related_card(subject: dict, related: Iterable[dict], *, note: str = "") -> dict:
+    """关联作品卡：按关系分组，带封面与作品类型。"""
+    subject = subject if isinstance(subject, dict) else {}
+    subject_info = _subject_header(subject)
+    groups: list[dict] = []
+    group_map: dict[str, dict] = {}
+    total = 0
+    for item in related or []:
+        if not isinstance(item, dict):
+            continue
+        relation = to_text(item.get("relation")).strip() or "其他关联"
+        if relation not in group_map:
+            group_map[relation] = {"relation": esc(relation), "items": []}
+            groups.append(group_map[relation])
+        entry = {
+            "id": item.get("id"),
+            "title": esc(to_text(item.get("name")) or "（未知）"),
+            "original": esc(
+                to_text(item.get("original"))
+                if to_text(item.get("original")) != to_text(item.get("name"))
+                else ""
+            ),
+            "type": esc(item.get("type") or ""),
+            "cover": "",
+            "image_url": _image_url(item.get("image")),
+        }
+        group_map[relation]["items"].append(entry)
+        total += 1
+    return {
+        "kind": "related",
+        "badge": "🔗 关联作品",
+        "source": "Bangumi",
+        "subject": subject_info,
+        "groups": groups,
+        "total": total,
+        "subtitle": esc(f"共 {total} 个关联条目 · 分为 {len(groups)} 组"),
+        "note": clip(note, 120),
+        "url": subject_info["url"],
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
+    }
+
+
+def shelf_card(
+    account: dict,
+    entries: Iterable[dict],
+    stats: dict,
+    *,
+    label: str = "全部",
+    note: str = "",
+) -> dict:
+    """个人书架卡：状态、评分、进度与封面。"""
+    account = account if isinstance(account, dict) else {}
+    stats = stats if isinstance(stats, dict) else {}
+    cards: list[dict] = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        status_code = int(entry.get("status") or 0)
+        cards.append(
+            {
+                "subject_id": entry.get("subject_id"),
+                "title": esc(to_text(entry.get("title")) or f"ID {entry.get('subject_id')}"),
+                "status": esc(_SHELF_STATUS_LABELS.get(status_code, "—")),
+                "status_code": status_code,
+                "rate": esc(f"★{int(entry.get('rate'))}" if int(entry.get("rate") or 0) else ""),
+                "progress": esc(
+                    f"看到 {int(entry.get('ep_status'))} 集"
+                    if int(entry.get("ep_status") or 0)
+                    else ""
+                ),
+                "cover": "",
+                "image_url": _image_url(entry.get("image")),
+            }
+        )
+    nickname = to_text(account.get("nickname") or account.get("username") or "我的")
+    by_status = stats.get("by_status") if isinstance(stats.get("by_status"), dict) else {}
+    status_pills = [
+        {"label": _SHELF_STATUS_LABELS[code], "value": int(by_status.get(code, 0))}
+        for code in (3, 1, 2, 4, 5)
+        if code in _SHELF_STATUS_LABELS
+    ]
+    return {
+        "kind": "shelf",
+        "badge": "📚 我的书架",
+        "source": "Bangumi",
+        "title": esc(f"📚 {nickname} 的书架"),
+        "subtitle": esc(f"{label} · {int(stats.get('total') or 0)} 部收藏"),
+        "status_pills": status_pills,
+        "entries": cards,
+        "count": len(cards),
+        "note": clip(note, 160),
+        "url": "",
+        "market_hint": "插件市场搜「我是冻鳗糕手」",
     }
 
 

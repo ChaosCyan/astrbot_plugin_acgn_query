@@ -5091,11 +5091,11 @@ def test_guide_and_compare_upgrade() -> None:
     rec_card = rendered["calls"][-1][1] if rendered["calls"] else {}
     check(
         "/选择 2 先出详情再自动出相似推荐",
-        rec_sel.images == ["E:/fake/subject.jpg", "E:/fake/list.jpg"]
-        and rec_kinds == ["subject", "list"]
-        and rec_card.get("kind") == "相似推荐"
-        and rec_card.get("title") == "《追番动画》的相似作品"
-        and any(row.get("main") == "Rec Alpha" for row in rec_card.get("rows") or [])
+        rec_sel.images == ["E:/fake/subject.jpg", "E:/fake/recommend.jpg"]
+        and rec_kinds == ["subject", "recommend"]
+        and rec_card.get("kind") == "recommend"
+        and rec_card.get("title") == "喜欢《追番动画》的人还喜欢"
+        and any(entry.get("title") == "Rec Alpha" for entry in rec_card.get("entries") or [])
         and plugin.selection.get_pending(rec_scope) is None
         and plugin.anilist.rec_calls[-1][0] == 9253,
         f"images={rec_sel.images} kinds={rec_kinds} rec_calls={plugin.anilist.rec_calls}",
@@ -5172,6 +5172,241 @@ def test_guide_and_compare_upgrade() -> None:
     )
 
 
+def test_rich_card_routes() -> None:
+    """放送/本季/推荐/作品/档案/剧集/角色/相关/书架均走独立富卡片。"""
+    print("\n[2g] 富卡片路由：所有集合类指令不再回退到通用列表卡")
+    main_mod = importlib.import_module(f"{PACKAGE}.main")
+
+    class RichBgm(FakeBgm):
+        async def get_episodes(self, subject_id, *, limit=20):
+            return [
+                {
+                    "id": 1,
+                    "sort": 1,
+                    "name": "第1话 标题",
+                    "name_jp": "Episode 1",
+                    "airdate": "2011-04-06",
+                    "duration": "00:23:40",
+                },
+                {
+                    "id": 2,
+                    "sort": 2,
+                    "name": "第2话 标题",
+                    "name_jp": "Episode 2",
+                    "airdate": "2011-04-13",
+                    "duration": "00:23:40",
+                },
+            ]
+
+        async def get_characters(self, subject_id, *, limit=15):
+            return [
+                {
+                    "id": 1,
+                    "name": "冈部伦太郎",
+                    "relation": "主角",
+                    "actors": ["宫野真守"],
+                    "image": "https://example.invalid/char1.jpg",
+                },
+                {
+                    "id": 2,
+                    "name": "牧濑红莉栖",
+                    "relation": "主角",
+                    "actors": ["今井麻美"],
+                    "image": "https://example.invalid/char2.jpg",
+                },
+            ]
+
+        async def get_related(self, subject_id, *, limit=12):
+            return [
+                {
+                    "id": 2,
+                    "name": "关联作品",
+                    "original": "Related Work",
+                    "relation": "续集",
+                    "type": "动画",
+                    "image": "https://example.invalid/rel.jpg",
+                }
+            ]
+
+        async def get_character(self, character_id):
+            return {
+                "id": int(character_id),
+                "name": "牧濑红莉栖",
+                "gender": "女",
+                "birthday": "7月25日",
+                "blood_type": "O",
+                "summary": "未来道具研究所的成员，傲娇的天才少女。",
+                "image": "https://example.invalid/character.jpg",
+                "url": "https://bgm.tv/character/1",
+            }
+
+        async def get_person(self, person_id):
+            return {
+                "id": int(person_id),
+                "name": "花泽香菜",
+                "gender": "女",
+                "birthday": "1989年2月25日",
+                "career": "声优",
+                "summary": "日本声优、演员、歌手。",
+                "image": "https://example.invalid/person.jpg",
+                "url": "https://bgm.tv/person/1",
+            }
+
+        async def get_character_subjects(self, character_id, *, limit=20, offset=0):
+            return [
+                {
+                    "id": 12345,
+                    "name": "命运石之门",
+                    "original": "STEINS;GATE",
+                    "type": "动画",
+                    "staff": "主角",
+                    "eps": "25",
+                    "image": "https://example.invalid/work.jpg",
+                }
+            ]
+
+        async def get_person_subjects(self, person_id, *, limit=20, offset=0):
+            return [
+                {
+                    "id": 12345,
+                    "name": "命运石之门",
+                    "original": "STEINS;GATE",
+                    "type": "动画",
+                    "staff": "配音",
+                    "eps": "25",
+                    "image": "https://example.invalid/work.jpg",
+                }
+            ]
+
+    cfg = copy.deepcopy(CONFIG)
+    cfg["reply"]["render_mode"] = "图片卡片"
+    plugin = main_mod.AcgnQueryPlugin(FakeContext(), cfg)
+    bgm = RichBgm()
+    plugin.bangumi = bgm
+    plugin.anilist = FakeAniList()
+    captured: list[tuple[str, dict]] = []
+
+    async def fake_render(kind, card, **kwargs):
+        captured.append((kind, copy.deepcopy(card)))
+        return f"E:/fake/{kind}.jpg"
+
+    async def fake_uri(url, **kwargs):
+        return "data:image/jpeg;base64,COVER" if url else ""
+
+    plugin.renderer.render = fake_render
+    plugin.renderer.image_uri = fake_uri
+
+    def last(kind):
+        return next(card for name, card in reversed(captured) if name == kind)
+
+    def run_cmd(coro):
+        captured.clear()
+        ev = VEvent(private=True, sender="rich")
+        run(_collect(coro(ev)))
+        return ev
+
+    ev = run_cmd(lambda event: plugin.cmd_calendar(event, "星期三"))
+    card = last("schedule")
+    check(
+        "放送：独立 schedule 卡片与封面",
+        ev.images == ["E:/fake/schedule.jpg"]
+        and card.get("single") is True
+        and card["days"][0]["items"][0]["cover"].startswith("data:image/jpeg"),
+        f"images={ev.images} title={card.get('title')}",
+    )
+
+    ev = run_cmd(lambda event: plugin.cmd_season(event, "5"))
+    card = last("season")
+    check(
+        "本季：独立 season 卡片与热度字段",
+        ev.images == ["E:/fake/season.jpg"]
+        and card["kind"] == "season"
+        and len(card["entries"]) == 2
+        and card["entries"][0]["title"] == "Season Pick One",
+        str(ev.images),
+    )
+
+    ev = run_cmd(lambda event: plugin.cmd_recommend(event, "12345"))
+    card = last("recommend")
+    check(
+        "推荐：独立 recommend 卡片、源封面与条目",
+        ev.images == ["E:/fake/recommend.jpg"]
+        and card["kind"] == "recommend"
+        and card["title"] == "喜欢《命运石之门》的人还喜欢"
+        and card["source_info"]["cover"].startswith("data:image/jpeg")
+        and card["entries"][0]["title"] == "Rec Alpha",
+        f"images={ev.images} title={card.get('title')}",
+    )
+
+    ev = run_cmd(lambda event: plugin.cmd_works(event, "角色 1"))
+    card = last("works")
+    check(
+        "作品：独立 works 卡片、头像与条目封面",
+        ev.images == ["E:/fake/works.jpg"]
+        and card["kind"] == "works"
+        and card["profile"]["cover"].startswith("data:image/jpeg")
+        and card["entries"][0]["cover"].startswith("data:image/jpeg"),
+        f"images={ev.images} entries={len(card.get('entries') or [])}",
+    )
+
+    ev = run_cmd(lambda event: plugin.cmd_person(event, "角色 1"))
+    card = last("entity")
+    check(
+        "人物/角色档案：独立 entity 卡片与头像",
+        ev.images == ["E:/fake/entity.jpg"]
+        and card["kind"] == "entity"
+        and card["badge"] == "🎭 角色档案"
+        and card["cover"].startswith("data:image/jpeg"),
+        f"images={ev.images}",
+    )
+
+    ev = run_cmd(lambda event: plugin.cmd_episodes(event, "12345"))
+    card = last("episodes")
+    check(
+        "剧集：独立 episodes 卡片与条目头部封面",
+        ev.images == ["E:/fake/episodes.jpg"]
+        and card["kind"] == "episodes"
+        and len(card["entries"]) == 2
+        and card["subject"]["cover"].startswith("data:image/jpeg"),
+        f"images={ev.images} episodes={len(card.get('entries') or [])}",
+    )
+
+    ev = run_cmd(lambda event: plugin.cmd_characters(event, "12345"))
+    card = last("characters")
+    check(
+        "角色：独立 characters 卡片与角色头像",
+        ev.images == ["E:/fake/characters.jpg"]
+        and card["kind"] == "characters"
+        and len(card["entries"]) == 2
+        and card["entries"][0]["cover"].startswith("data:image/jpeg")
+        and card["entries"][0]["cv"] == "宫野真守",
+        f"images={ev.images}",
+    )
+
+    ev = run_cmd(lambda event: plugin.cmd_related(event, "12345"))
+    card = last("related")
+    check(
+        "相关：独立 related 卡片、分组与封面",
+        ev.images == ["E:/fake/related.jpg"]
+        and card["kind"] == "related"
+        and card["groups"][0]["items"][0]["cover"].startswith("data:image/jpeg"),
+        f"images={ev.images}",
+    )
+
+    login_ev = VEvent(private=True, sender="rich")
+    run(_collect(plugin.cmd_login(login_ev, "valid-token")))
+    ev = run_cmd(lambda event: plugin.cmd_shelf(event, ""))
+    card = last("shelf")
+    check(
+        "书架：独立 shelf 卡片、封面与书籍条目",
+        ev.images == ["E:/fake/shelf.jpg"]
+        and card["kind"] == "shelf"
+        and card["entries"][0]["cover"].startswith("data:image/jpeg")
+        and card["title"].endswith("测试员 的书架"),
+        f"images={ev.images} title={card.get('title')} entries={len(card.get('entries') or [])}",
+    )
+
+
 def main() -> int:
     print("=" * 60)
     print("astrbot_plugin_acgn_query :: v1.4 feature tests")
@@ -5194,6 +5429,7 @@ def main() -> int:
     test_commands()
     test_quiz_card_render()
     test_guide_and_compare_upgrade()
+    test_rich_card_routes()
     print("\n" + "=" * 60)
     print(f"RESULT: {PASS} passed, {FAIL} failed")
     print("=" * 60)

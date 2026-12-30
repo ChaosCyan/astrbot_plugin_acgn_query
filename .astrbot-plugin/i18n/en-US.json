@@ -94,7 +94,7 @@
     },
     "subscriptions": {
       "description": "Subscriptions & daily digest",
-      "hint": "Enable a session with /冻鳗 订阅 HH:MM; the plugin pushes today's airing + personal watchlist via AstrBot proactive messages.",
+      "hint": "Enable a session with /冻鳗 订阅 HH:MM; the plugin pushes that day's Japanese anime via AstrBot proactive messages (no personal watchlist).",
       "enable": {
         "description": "Enable subscriptions / daily digest"
       },
@@ -133,7 +133,7 @@
       },
       "search_cover_limit": {
         "description": "Number of candidate thumbnails",
-        "hint": "Number of candidate covers to attach, default 10 (matches the default candidate list size); 0 disables covers to save bandwidth. Keep it at least as large as the candidate list limit, otherwise later candidates show empty placeholders. A legacy default of 4 is migrated to 10 once on upgrade (you can lower it afterwards). Covers use the plugin proxy as well."
+        "hint": "Number of candidate covers to attach, default 10 (matches the default candidate list size); 0 disables covers to save bandwidth. Keep it at least as large as the candidate list limit, otherwise later candidates show empty placeholders. Covers use the plugin proxy as well."
       },
       "session_ttl": {
         "description": "Selection state TTL (seconds)",

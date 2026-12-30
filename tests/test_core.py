@@ -302,6 +302,9 @@ async def test_person_subjects() -> None:
         and fake.calls[1][1] == {"limit": 5, "offset": 0},
         str(fake.calls),
     )
+    small_client = bgm.BangumiClient(FakeHttp(), retry_times=0)
+    small = await small_client.get_person_subjects(200, limit=1)
+    check("API 多返回时仍按 limit 截断", len(small) == 1, str(len(small)))
     text = bgm.format_person_subjects(people, name="佐藤卓哉", kind="person")
     check("人物作品文本标题", "人物参与作品：佐藤卓哉" in text, text[:80])
     check("人物作品文本条目", "《魔神坛斗士》" in text and "补间动画" in text and "ID 3621" in text)

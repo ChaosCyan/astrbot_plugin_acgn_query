@@ -7,7 +7,7 @@
 **An ACGN & anime companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.4.21-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.5.0-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -23,7 +23,7 @@ AstrBot's ACGN toolkit: four-source lookups, a Bangumi shelf, daily Japanese-ani
 <p align="center">
   <img src="docs/screenshots/cards-showcase.gif" alt="ACGN Master card showcase" width="600">
 </p>
-<p align="center"><sub>Real card output: screenshot search / pixel quiz / rating comparison / visual guide / subject detail / daily anime</sub></p>
+<p align="center"><sub>Real card output: screenshot search / pixel quiz / rating comparison / visual guide / air schedule / season chart / subject detail / daily anime</sub></p>
 
 **Three steps to start**:
 
@@ -44,6 +44,14 @@ AstrBot's ACGN toolkit: four-source lookups, a Bangumi shelf, daily Japanese-ani
 | ![Subject detail card](docs/screenshots/subject-card.jpg) | ![Moegirlpedia article card](docs/screenshots/moegirl-card.jpg) |
 | **Today's Japanese-anime digest** | **Bangumi profile card** |
 | ![Today's Japanese-anime digest](docs/screenshots/digest-card.jpg) | ![Bangumi profile card](docs/screenshots/profile-card.jpg) |
+| **Air schedule (week view)** | **Seasonal chart** |
+| ![Air schedule card](docs/screenshots/schedule-card.jpg) | ![Seasonal chart card](docs/screenshots/season-card.jpg) |
+| **Similar recommendations** | **Person's works** |
+| ![Recommendation card](docs/screenshots/recommend-card.jpg) | ![Works card](docs/screenshots/works-card.jpg) |
+| **Episode list** | **Characters and voice actors** |
+| ![Episode list card](docs/screenshots/episodes-card.jpg) | ![Characters card](docs/screenshots/characters-card.jpg) |
+| **Related works** | **Person / character profile** |
+| ![Related works card](docs/screenshots/related-card.jpg) | ![Profile card](docs/screenshots/entity-card.jpg) |
 | **WebUI overview** | **Per-session subscriptions** |
 | ![WebUI overview](docs/screenshots/console-overview.jpg) | ![Per-session subscriptions](docs/screenshots/console-subscriptions.jpg) |
 
@@ -60,7 +68,7 @@ AstrBot's ACGN toolkit: four-source lookups, a Bangumi shelf, daily Japanese-ani
 | Discover and play | `/对比`, `/本季`, `/推荐`, `/随机`; `/猜番` is a pixel-cover quiz with progressive reveal, clue hints and a player leaderboard; `/对比` and `/推荐` auto-continue after candidate selection |
 | Manage in the dashboard | WebUI console: Overview / Config / Subscriptions / User accounts; all 29 settings editable with hot-apply |
 
-Also: 9 LLM function tools, 10 image-card templates, proxy support and automatic text fallback.
+Also: 9 LLM function tools, 18 purpose-built image cards, proxy support and automatic text fallback.
 
 ## Installation
 
@@ -78,7 +86,7 @@ Dependencies: `aiohttp` and `Pillow` ship with AstrBot (missing Pillow falls bac
 ```text
 /冻鳗 番组 命运石之门     # multiple matches → candidate card
 /冻鳗 选择 1               # pick one → subject detail card
-/冻鳗 剧集                 # reuse the selection → list card
+/冻鳗 剧集                 # reuse the selection → episode card
 /冻鳗 角色
 /冻鳗 人物 角色 牧濑红莉栖  # character name search on Moegirlpedia
 /冻鳗 人物 花泽香菜        # person name search on Moegirlpedia
@@ -103,7 +111,7 @@ Natural language examples (the model must support function calling): "Steins;Gat
 | Quiz | `/冻鳗 猜番`, `/冻鳗 猜 A-D` or `/冻鳗 猜A-D`, `/冻鳗 猜 提示\|跳过\|排行\|规则\|结束` | Pixel-cover quiz: four options, three shared tries; wrong guesses reveal more pixels and remove that option; hints unlock clues at a score cost; per-player scores and streaks |
 | Login & account | `/冻鳗 登录 <token>`, `/冻鳗 账号`, `/冻鳗 登出` | Login must be in a **private chat**; tokens are never shown |
 | Collection writes | `/冻鳗 想看\|在看\|看过\|搁置\|抛弃`, `/冻鳗 评分`, `/冻鳗 短评`, `/冻鳗 进度` | Written straight to Bangumi; with multiple matches, pick via `/选择 N` and the write continues automatically |
-| Shelf & profile | `/冻鳗 书架`, `/冻鳗 我的` (`统计`), `/冻鳗 同步` | Fresh remote fetch each time; `/我的` renders the profile card; `/同步` is pull-only |
+| Shelf & profile | `/冻鳗 书架`, `/冻鳗 我的` (`统计`), `/冻鳗 同步` | Fresh remote fetch each time; the shelf card shows status totals, covers, ratings and progress; `/我的` renders the profile card; `/同步` is pull-only |
 | Subscriptions | `/冻鳗 订阅`, `/冻鳗 订阅 开启 [HH:MM]`, `/冻鳗 订阅 HH:MM`, `/冻鳗 订阅 关闭`, `/冻鳗 订阅 时间 HH:MM`, `/冻鳗 今日新番` | Per-session; closing keeps the time; server-local time |
 | System | `/冻鳗 状态`, `/冻鳗 偏好`, `/冻鳗 重载`, `/冻鳗 指南` | `/重载` is admin-only; `/偏好` sets this session's output format; bare `/冻鳗` or `/指南` shows the visual guide |
 
@@ -144,7 +152,7 @@ Requires AstrBot **4.30+** plugin Web API/View; older hosts fall back to chat co
 - **Group privacy**: private Bangumi collections are hidden in group `/书架` and `/我的` output (with a count note); group `/账号` never shows the shelf count. Writes keep the entry's private flag.
 - Accounts and caches are isolated per platform + sender; tokens live only in plugin storage, are never logged or echoed, and are not visible to other users.
 - Per-user writes are serialized; a logout racing an in-flight refresh cannot resurrect the account; storage failures are reported instead of pretending success.
-- **Auto-continue after picking a candidate**: when a collection write (status / rating / progress, etc.), `/对比` or `/推荐` matches several entries, `/冻鳗 选择 N` shows the detail and then continues the original action automatically; you can also reply directly with `/冻鳗 想看 2`, `/冻鳗 评分 2 9` or `/冻鳗 进度 2 2` to target candidate #2 (no longer mistaken for Bangumi subject ID 2). It runs once; new searches or write commands clear stale intents. In group chats only the initiator's selection continues the operation.
+- **Auto-continue after picking a candidate**: when a collection write (status / rating / progress, etc.), `/对比` or `/推荐` matches several entries, `/冻鳗 选择 N` shows the detail and then continues the original action automatically; you can also reply directly with `/冻鳗 想看 2`, `/冻鳗 评分 2 9` or `/冻鳗 进度 2 2` to target candidate #2 rather than treating 2 as a Bangumi subject ID. It runs once; new searches or write commands clear stale intents. In group chats only the initiator's selection continues the operation.
 - **Visual command guide**: send `/冻鳗`, `/acgn` or `/冻鳗 指南` alone to get a grouped command cheat sheet with a four-step flow, command notes and tips (English in en-US sessions). Pure-text preference or a render failure falls back to the original help text.
 
 More edge cases: **[docs/FAQ.md](docs/FAQ.md) (Chinese)**.
@@ -177,17 +185,14 @@ Full tool list, routing table and examples: **[docs/COMMANDS.md](docs/COMMANDS.m
 | Login / token invalid or expired | Regenerate on the official token page; send `/登录` by DM; never paste tokens in groups |
 | Collections not updated / cap | Remote-first, fresh fetch; 3000-entry cap with a note; `/同步` force-refreshes; no uncollect endpoint; group chats show public entries only |
 | WebUI won't open / save error | Needs AstrBot 4.30+; old hosts use chat commands + native config page; upgrade and reload, then check `[冻鳗]` logs |
-| `/角色`/`/人物` name search does nothing / should use Moegirlpedia | Since v1.4.12 character/person name queries search Moegirlpedia: `/人物 角色 牧濑红莉栖`, `/人物 花泽香菜`, `/角色 牧濑红莉栖` open the exact page or list candidates for `/选择 N`; numeric IDs still use Bangumi; `/角色 <full work name>` still lists the Bangumi cast; `/作品` name queries still use Bangumi |
-| `/选择 N` shows only the detail card / quiz answer misses the detail card | v1.4.10 fixes early `event.stop_event()` truncating multi-yield/post-yield work in AstrBot; after upgrading, `/选择` auto-continue, `/今日新番` last_date and quiz-answer details work again |
-| Later candidates have no cover / `/想看 2` gives 404 | Since v1.4.9 candidate covers default to 10 (legacy default 4 migrated once, max 20); after a candidate list use `/选择 2` or directly `/想看 2`, `/评分 2 9`, `/进度 2 2` by candidate index |
+| Character/person name lookup via Moegirlpedia | Name queries search Moegirlpedia: an exact title opens the page, otherwise candidates are listed for `/选择 N`; numeric IDs, `/角色 <full work name>` and `/作品` name queries still use Bangumi |
+| Candidate covers / using an index in collection commands | Candidate covers default to 10 (0–20 adjustable); after a candidate list use `/选择 2` or directly `/想看 2`, `/评分 2 9`, `/进度 2 2` by candidate index |
 | Screenshot search empty / quota | Attach a clear screenshot or quote an image message; ≈100/24h per IP; non-anime images may return nothing |
 
 Full FAQ (accounts, collections, subscriptions, WebUI, cards, gateway, upgrade/migration): **[docs/FAQ.md](docs/FAQ.md) (Chinese)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Development, tests & contributing
 
-- CI: `ruff` + Python 3.10/3.12 offline tests + market compliance + Dashboard E2E + real AstrBot 4.30.5 host.
-- v1.4.21 snapshot: **1420** offline checks (including **92** market-compliance checks); **168** Dashboard E2E checks; **75** real AstrBot 4.30.5 host checks; `ruff` clean.
 - Dev setup, test commands, architecture and the full directory tree: **[CONTRIBUTING.md](CONTRIBUTING.md)**; version history: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## Credits & data sources

@@ -61,7 +61,6 @@ from .core.selection import KIND_BANGUMI_SUBJECT
 from .core.shelf import (
     SHELF_VERSION,
     STATUS_NAMES,
-    STATUS_ORDER,
     SUBJECT_TYPE_LABELS,
     UserDataStore,
     entry_from_subject,
@@ -811,17 +810,9 @@ class FeatureCommandsMixin:
         season_cn = {"WINTER": "冬季", "SPRING": "春季", "SUMMER": "夏季", "FALL": "秋季"}.get(
             season, season
         )
-        rows = []
         lines = [f"📺 {year} {season_cn}新番（AniList 热度 · 前 {len(items)} 部）"]
         for index, item in enumerate(items, start=1):
             score = item.get("score")
-            rows.append(
-                {
-                    "left": to_text(item.get("format")) or "ANIME",
-                    "main": to_text(item.get("title")),
-                    "right": f"★{score}" if score is not None else "—",
-                }
-            )
             extra = []
             if item.get("episodes"):
                 extra.append(f"{item['episodes']} 集")
@@ -834,20 +825,13 @@ class FeatureCommandsMixin:
             )
         lines.append("数据来源：AniList")
         fallback = "\n".join(lines)
-        async for result in self._send_list_card(
-            event,
-            kind="本季新番",
-            title=f"{year} {season_cn}新番",
-            subtitle="AniList 热度排行 · 回复 /冻鳗 推荐 <作品> 找相似",
-            rows=rows,
-            url="https://anilist.co/search/anime/this-season",
-            note="AniList 数据（默认过滤成人内容）",
-            fallback=fallback,
-        ):
+        card = card_data.season_card(season_cn, year, items)
+        await self._fill_card_covers(card["entries"])
+        async for result in self._send_card(event, "season", card, fallback):
             yield result
 
     async def _send_recommend_result(self, event: AstrMessageEvent, subject: dict[str, Any]):
-        """输出 AniList 相似推荐列表卡。"""
+        """输出 AniList 相似推荐图卡。"""
         if self.anilist is None:
             yield event.plain_result("AniList 扩展已在插件配置中关闭。")
             return
@@ -866,90 +850,31 @@ class FeatureCommandsMixin:
         if not recs:
             yield event.plain_result("AniList 暂时没有这部作品的相似推荐。")
             return
-        title = to_text(subject.get("name_cn")) or to_text(subject.get("name")) or "该作品"
-        rows = []
-        lines = [f"✨ 喜欢《{title}》的人还喜欢（AniList 推荐）"]
+        subject_title = to_text(subject.get("name_cn")) or to_text(subject.get("name")) or "该作品"
+        lines = [f"✨ 喜欢《{subject_title}》的人还喜欢（AniList 推荐）"]
         for index, item in enumerate(recs, start=1):
             score = item.get("score")
-            year = item.get("season_year") or ""
-            pub = " · ".join(
-                part for part in (to_text(item.get("format")), str(year) if year else "") if part
-            )
-            rows.append(
-                {
-                    "left": f"★{score}" if score is not None else to_text(item.get("format")),
-                    "main": to_text(item.get("title")),
-                    "right": pub,
-                }
-            )
+            extra = []
+            if item.get("format"):
+                extra.append(to_text(item["format"]))
+            if item.get("season_year"):
+                extra.append(str(item["season_year"]))
+            if item.get("episodes"):
+                extra.append(f"{item['episodes']} 集")
             lines.append(
-                f"{index}. {item.get('title')}（{pub or '—'}，★{score if score is not None else '—'}）"
+                f"{index}. {item.get('title')}（{'，'.join(extra) or '—'}，★{score if score is not None else '—'}）"
             )
+            genres = [
+                to_text(genre) for genre in (item.get("genres") or []) if to_text(genre).strip()
+            ]
+            if genres:
+                lines.append(f"   {' / '.join(genres[:4])}")
         lines.append("数据来源：AniList 推荐")
         fallback = "\n".join(lines)
-        async for result in self._send_list_card(
-            event,
-            kind="相似推荐",
-            title=f"《{title}》的相似作品",
-            subtitle="AniList 推荐 · 回复 /冻鳗 对比 <作品> 看多站评分",
-            rows=rows,
-            url=to_text(media.get("site_url")),
-            note=f"基于 AniList：{media.get('title')}",
-            fallback=fallback,
-        ):
-            yield result
-
-    async def _send_recommend_result(self, event: AstrMessageEvent, subject: dict[str, Any]):
-        """输出 AniList 相似推荐列表卡。"""
-        if self.anilist is None:
-            yield event.plain_result("AniList 扩展已在插件配置中关闭。")
-            return
-        try:
-            media = await self._find_anilist_media(subject)
-            if media is None:
-                yield event.plain_result(
-                    "没有在 AniList 找到对应条目；可以换用原名/罗马音搜索，或用 /冻鳗 相关 查看 Bangumi 关联作品。"
-                )
-                return
-            recs = await self.anilist.recommendations(int(media["id"]), limit=8)
-        except Exception as exc:  # noqa: BLE001
-            _log_failure("AniList 查询", exc)
-            yield event.plain_result(f"AniList 推荐查询失败：{exc}")
-            return
-        if not recs:
-            yield event.plain_result("AniList 暂时没有这部作品的相似推荐。")
-            return
-        title = to_text(subject.get("name_cn")) or to_text(subject.get("name")) or "该作品"
-        rows = []
-        lines = [f"✨ 喜欢《{title}》的人还喜欢（AniList 推荐）"]
-        for index, item in enumerate(recs, start=1):
-            score = item.get("score")
-            year = item.get("season_year") or ""
-            pub = " · ".join(
-                part for part in (to_text(item.get("format")), str(year) if year else "") if part
-            )
-            rows.append(
-                {
-                    "left": f"★{score}" if score is not None else to_text(item.get("format")),
-                    "main": to_text(item.get("title")),
-                    "right": pub,
-                }
-            )
-            lines.append(
-                f"{index}. {item.get('title')}（{pub or '—'}，★{score if score is not None else '—'}）"
-            )
-        lines.append("数据来源：AniList 推荐")
-        fallback = "\n".join(lines)
-        async for result in self._send_list_card(
-            event,
-            kind="相似推荐",
-            title=f"《{title}》的相似作品",
-            subtitle="AniList 推荐 · 回复 /冻鳗 对比 <作品> 看多站评分",
-            rows=rows,
-            url=to_text(media.get("site_url")),
-            note=f"基于 AniList：{media.get('title')}",
-            fallback=fallback,
-        ):
+        card = card_data.recommend_card(media, recs, display_title=subject_title)
+        await self._fill_card_image(card["source_info"])
+        await self._fill_card_covers(card["entries"])
+        async for result in self._send_card(event, "recommend", card, fallback):
             yield result
 
     async def _impl_cmd_recommend(self, event: AstrMessageEvent, args: GreedyStr = GreedyStr):
@@ -1987,26 +1912,6 @@ class FeatureCommandsMixin:
                 empty_text += f"\n{privacy_note}"
             yield event.plain_result(empty_text)
             return
-        rows = []
-        for entry in entries[:18]:
-            sid = str(entry.get("subject_id"))
-            extras = []
-            if int(entry.get("rate") or 0):
-                extras.append(f"★{int(entry.get('rate'))}")
-            if int(entry.get("ep_status") or 0):
-                extras.append(f"进度 {int(entry.get('ep_status'))}")
-            left = STATUS_NAMES.get(int(entry.get("status") or 0), "—")
-            rows.append(
-                {
-                    "left": left,
-                    "main": f"《{entry.get('title', '')}》",
-                    "right": " ｜ ".join(extras) or f"ID {sid}",
-                }
-            )
-        status_summary = " ｜ ".join(
-            f"{STATUS_NAMES[code]} {stats['by_status'].get(code, 0)}" for code in STATUS_ORDER
-        )
-        subtitle = f"{account.get('nickname') or account.get('username') or ''} ｜ {stats['total']} 部 ｜ {status_summary}"
         note = f"还有 {max(0, len(entries) - 18)} 部未显示" if len(entries) > 18 else ""
         if privacy_note:
             note = f"{privacy_note}；{note}" if note else privacy_note
@@ -2016,17 +1921,12 @@ class FeatureCommandsMixin:
         note = (
             note + "；" if note else ""
         ) + f"实时拉取：{self._format_ts(meta.get('fetched_at'))}"
-        async for result in self._send_list_card(
-            event,
-            kind=f"我的书架 · {label}",
-            title=f"📚 {account.get('nickname') or account.get('username') or '我的'} 的书架",
-            subtitle=subtitle,
-            rows=rows,
-            url="",
-            note=note,
-            fallback=format_shelf_text(entries, status_label=label)
-            + (f"\n{privacy_note}" if privacy_note else ""),
-        ):
+        card = card_data.shelf_card(account, entries[:18], stats, label=label, note=note)
+        await self._fill_card_covers(card["entries"])
+        fallback = format_shelf_text(entries, status_label=label) + (
+            f"\n{privacy_note}" if privacy_note else ""
+        )
+        async for result in self._send_card(event, "shelf", card, fallback):
             yield result
 
     async def _impl_cmd_stats(self, event: AstrMessageEvent):

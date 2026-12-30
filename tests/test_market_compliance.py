@@ -130,8 +130,21 @@ def test_required_files() -> None:
         "card_subject.html",
         "card_moegirl.html",
         "card_options.html",
-        "card_list.html",
         "card_image_search.html",
+        "card_schedule.html",
+        "card_season.html",
+        "card_recommend.html",
+        "card_works.html",
+        "card_episodes.html",
+        "card_characters.html",
+        "card_related.html",
+        "card_entity.html",
+        "card_shelf.html",
+        "card_quiz.html",
+        "card_digest.html",
+        "card_profile.html",
+        "card_guide.html",
+        "card_compare.html",
     ):
         check(f"存在模板 {html}", (PLUGIN_ROOT / "templates" / html).is_file())
     for name in (

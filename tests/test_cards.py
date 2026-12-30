@@ -257,8 +257,8 @@ def test_wiki_clean() -> None:
     check("moegirl chips", len(card["chips"]) == 3, str(card["chips"]))
 
 
-def test_options_and_list() -> None:
-    print("\n[4] options_card / list_card")
+def test_options_card() -> None:
+    print("\n[4] options_card")
     items = [{"title": f"作品{i}", "subtitle": "动画 ｜ 2020"} for i in range(1, 13)]
     card = cards.options_card(
         items, keyword="测试", source="Bangumi", covers={1: "data:a", 2: "data:b"}, max_items=10
@@ -269,11 +269,372 @@ def test_options_and_list() -> None:
     check("hidden 统计", card["hidden"] == 2, str(card["hidden"]))
     check("封面映射", card["options"][0]["cover"] == "data:a")
 
-    rows = [{"left": f"第{i}话", "main": f"标题{i}", "right": "2011-04-05"} for i in range(1, 25)]
-    lcard = cards.list_card(kind="剧集表", title="《X》", subtitle="共 24 集", rows=rows)
-    check("rows 上限 18", len(lcard["rows"]) == 18, str(len(lcard["rows"])))
-    check("list hidden", lcard["hidden"] == 6, str(lcard["hidden"]))
-    check("list kind", lcard["kind"] == "剧集表")
+
+def sample_calendar_days() -> list[dict]:
+    return [
+        {
+            "weekday_id": 1,
+            "weekday": "星期一",
+            "items": [
+                {
+                    "id": 1,
+                    "name": "低分作品",
+                    "name_original": "Low Score",
+                    "air_date": "2026-10-05",
+                    "rating": "6.0 分 / 100 人评分",
+                    "rating_score": 6.0,
+                    "rating_total": 100,
+                    "watching": 12,
+                    "summary": "低分简介",
+                    "image": "https://example.com/1.jpg",
+                },
+                {
+                    "id": 2,
+                    "name": "高分作品",
+                    "name_original": "High Score",
+                    "air_date": "2026-10-05",
+                    "rating": "8.5 分 / 200 人评分",
+                    "rating_score": 8.5,
+                    "rating_total": 200,
+                    "watching": 99,
+                    "summary": "高分作品简介",
+                    "image": "https://example.com/2.jpg",
+                },
+            ],
+        },
+        {
+            "weekday_id": 3,
+            "weekday": "星期三",
+            "items": [
+                {
+                    "id": 3,
+                    "name": "周三作品",
+                    "name_original": "Wednesday",
+                    "air_date": "2026-10-07",
+                    "rating": "7.1 分 / 50 人评分",
+                    "rating_score": 7.1,
+                    "rating_total": 50,
+                    "watching": 5,
+                    "summary": "周三简介",
+                    "image": "https://example.com/3.jpg",
+                },
+            ],
+        },
+    ]
+
+
+def sample_anilist(index: int = 1) -> dict:
+    return {
+        "id": index,
+        "title": f"Show {index}",
+        "title_english": f"Show {index}",
+        "title_romaji": f"Show {index} Romaji",
+        "title_native": f"作品{index}",
+        "score": 81 + index,
+        "mean_score": 80,
+        "popularity": 12345 + index,
+        "favourites": 678 + index,
+        "format": "TV",
+        "episodes": 12,
+        "season_year": 2026,
+        "status": "RELEASING",
+        "next_airing": {"episode": 5, "airing_at": 1790000000},
+        "genres": ["Drama", "Mystery"] if index % 2 else ["Action", "Drama"],
+        "description": f"<p>第 {index} 部作品简介，讲述一段故事。</p>",
+        "cover": f"https://example.com/{index}s.jpg",
+        "cover_large": f"https://example.com/{index}l.jpg",
+        "site_url": f"https://anilist.co/anime/{index}",
+        "studios": ["Studio A"],
+        "duration": 24,
+        "recommend_rating": 1200 - index * 10,
+    }
+
+
+def sample_subject_raw() -> dict:
+    return {
+        "id": 10380,
+        "name": "STEINS;GATE",
+        "name_cn": "命运石之门",
+        "type": 2,
+        "platform": "TV",
+        "date": "2011-04-06",
+        "eps": 25,
+        "rating": {"score": 8.9, "total": 41535, "rank": 7},
+        "tags": [{"name": "科幻"}, {"name": "游戏改"}],
+        "images": {"large": "https://example.com/subject.jpg"},
+    }
+
+
+def sample_entity_profile() -> dict:
+    return {
+        "id": 1,
+        "name": "牧濑红莉栖",
+        "gender": "女",
+        "birthday": "7月25日",
+        "blood_type": "O",
+        "career": "",
+        "summary": "未来道具研究所的成员，傲娇的天才少女。" * 8,
+        "image": "https://example.com/char.jpg",
+        "url": "https://bgm.tv/character/1",
+    }
+
+
+def test_rich_cards() -> None:
+    print("\n[4a] 放送 / 本季 / 推荐 / 作品 / 档案 / 剧集 / 角色 / 相关 / 书架")
+    weekly = cards.schedule_card(sample_calendar_days(), max_per_day=1)
+    check("放送：按天分组", len(weekly["days"]) == 2 and weekly["groups"] == 2)
+    check(
+        "放送：总条数/展示/隐藏",
+        weekly["total"] == 3 and weekly["shown"] == 2,
+        str(weekly["shown"]),
+    )
+    check("放送：按评分排序", weekly["days"][0]["items"][0]["title"] == "高分作品")
+    check(
+        "放送：高信息字段",
+        weekly["days"][0]["items"][0]["score"] == "8.5"
+        and weekly["days"][0]["items"][0]["watching"] == "99",
+    )
+    check("放送：总览有提示", "发送 /冻鳗 放送 周X" in weekly["note"])
+    single = cards.schedule_card(sample_calendar_days(), weekday_id=1)
+    check(
+        "放送：指定星期显示完整当天",
+        single["single"] and len(single["days"]) == 1 and len(single["days"][0]["items"]) == 2,
+    )
+    check("放送：保留原始顺序的完整数据", single["days"][0]["items"][1]["summary"] == "低分简介")
+    empty = cards.schedule_card(sample_calendar_days(), weekday_id=7)
+    check("放送：空数据卡", empty["empty"] and empty["days"] == [])
+
+    season = cards.season_card("秋季", 2026, [sample_anilist(1), sample_anilist(2)])
+    check("本季：排名与条目", len(season["entries"]) == 2 and season["entries"][1]["rank"] == 2)
+    check("本季：英文/罗马音原名", season["entries"][0]["original"] == "Show 1 Romaji")
+    check(
+        "本季：热度/收藏/评分条",
+        season["entries"][0]["popularity"] == "12,346" and season["entries"][0]["score_bar"] == 82,
+    )
+    check(
+        "本季：简介去 HTML",
+        "作品简介" in season["entries"][0]["summary"]
+        and "<p>" not in season["entries"][0]["summary"],
+    )
+    check("本季：热门标签与均分", season["top_genres"] and season["stats"][1]["value"] == "82.5")
+    check(
+        "本季：下集与制作",
+        season["entries"][0]["next_label"] == "下集 第5集"
+        and season["entries"][0]["studio"] == "Studio A",
+    )
+
+    source = sample_anilist(9)
+    recs = [sample_anilist(1), sample_anilist(2)]
+    recommend = cards.recommend_card(source, recs)
+    check(
+        "推荐：源作品标题",
+        "Show 9" in recommend["title"] and recommend["source_info"]["cover"] == "",
+    )
+    check(
+        "推荐：条目数与均分",
+        len(recommend["entries"]) == 2 and recommend["stats"][1]["value"] == "82.5",
+    )
+    check(
+        "推荐：推荐票与来源",
+        recommend["entries"][0]["votes"] == "1,190" and recommend["source"] == "AniList 推荐",
+    )
+
+    profile = {
+        "id": 258,
+        "name": "花泽香菜",
+        "gender": "女",
+        "birthday": "1989年2月25日",
+        "career": "声优",
+        "image": "https://example.com/person.jpg",
+        "url": "https://bgm.tv/person/258",
+    }
+    works = cards.works_card(
+        profile,
+        [
+            {
+                "id": 1,
+                "name": "命运石之门",
+                "original": "STEINS;GATE",
+                "type": "动画",
+                "staff": "配音",
+                "eps": "25",
+                "image": "https://example.com/w1.jpg",
+            },
+            {
+                "id": 2,
+                "name": "物语系列",
+                "original": "",
+                "type": "动画",
+                "staff": "配音",
+                "eps": "",
+                "image": "",
+            },
+            {
+                "id": 3,
+                "name": "某游戏",
+                "original": "",
+                "type": "游戏",
+                "staff": "主题曲",
+                "eps": "",
+                "image": "",
+            },
+        ],
+    )
+    check(
+        "作品：封面/类型/角色",
+        len(works["entries"]) == 3 and works["entries"][0]["image_url"].endswith("w1.jpg"),
+    )
+    check(
+        "作品：类型统计与角色统计",
+        any(stat["label"] == "动画" and stat["value"] == "2 部" for stat in works["stats"])
+        and any(
+            role["name"] == "配音" and role["count"] == 2 for role in works["profile"]["roles"]
+        ),
+    )
+    check(
+        "作品：角色标题", "人物参与作品" in works["title"] and works["profile"]["label"] == "人物"
+    )
+
+    entity = cards.entity_card(sample_entity_profile(), kind="character")
+    check(
+        "档案：字段与血型",
+        entity["badge"] == "🎭 角色档案"
+        and any(fact["label"] == "血型" for fact in entity["facts"]),
+    )
+    check(
+        "档案：简介裁剪且无标签",
+        "未来道具研究所" in entity["summary"] and "<p>" not in entity["summary"],
+    )
+
+    episodes = cards.episodes_card(
+        sample_subject_raw(),
+        [
+            {
+                "sort": 1,
+                "name": "第1话标题",
+                "name_jp": "タイトル1",
+                "airdate": "2011-04-05",
+                "duration": "00:23:40",
+            },
+            {
+                "sort": 2,
+                "name": "第2话标题",
+                "name_jp": "タイトル2",
+                "airdate": "2011-04-12",
+                "duration": "00:23:40",
+            },
+        ],
+    )
+    check(
+        "剧集：条目头部",
+        episodes["subject"]["title"] == "命运石之门"
+        and episodes["subject"]["score"] == "8.9"
+        and episodes["subject"]["rank"] == "#7",
+    )
+    check(
+        "剧集：集号与原名",
+        episodes["entries"][0]["no"] == "第1话"
+        and episodes["entries"][0]["original"] == "タイトル1",
+    )
+    check("剧集：时长保留", episodes["entries"][0]["duration"] == "00:23:40")
+
+    chars = cards.characters_card(
+        sample_subject_raw(),
+        [
+            {
+                "id": 1,
+                "name": "冈部伦太郎",
+                "relation": "主角",
+                "actors": ["宫野真守", "声优B"],
+                "image": "https://example.com/c1.jpg",
+            },
+            {"id": 2, "name": "牧濑红莉栖", "relation": "主角", "actors": [], "image": ""},
+        ],
+    )
+    check(
+        "角色：声优拼接",
+        chars["entries"][0]["cv"] == "宫野真守、声优B" and chars["entries"][1]["cv"] == "",
+    )
+    check(
+        "角色：头像与关系",
+        chars["entries"][0]["image_url"].endswith("c1.jpg")
+        and chars["entries"][0]["relation"] == "主角",
+    )
+
+    related = cards.related_card(
+        sample_subject_raw(),
+        [
+            {
+                "id": 1,
+                "name": "前传作品",
+                "original": "PREV",
+                "relation": "前传",
+                "type": "动画",
+                "image": "https://example.com/r1.jpg",
+            },
+            {
+                "id": 2,
+                "name": "续作作品",
+                "original": "NEXT",
+                "relation": "续集",
+                "type": "动画",
+                "image": "",
+            },
+            {
+                "id": 3,
+                "name": "外传作品",
+                "original": "",
+                "relation": "前传",
+                "type": "动画",
+                "image": "",
+            },
+        ],
+    )
+    check(
+        "相关：按关系分组", len(related["groups"]) == 2 and len(related["groups"][0]["items"]) == 2
+    )
+    check(
+        "相关：组内字段",
+        related["groups"][0]["relation"] == "前传"
+        and related["groups"][0]["items"][0]["original"] == "PREV",
+    )
+
+    shelf = cards.shelf_card(
+        {"nickname": "测试员"},
+        [
+            {
+                "subject_id": 1,
+                "title": "作品甲",
+                "status": 3,
+                "rate": 9,
+                "ep_status": 2,
+                "image": "https://example.com/b1.jpg",
+            },
+            {
+                "subject_id": 2,
+                "title": "作品乙",
+                "status": 2,
+                "rate": 0,
+                "ep_status": 0,
+                "image": "",
+            },
+        ],
+        {"total": 2, "by_status": {3: 1, 2: 1}},
+        label="全部",
+        note="实时拉取：2026-12-31",
+    )
+    check(
+        "书架：状态/评分/进度",
+        shelf["entries"][0]["status"] == "在看"
+        and shelf["entries"][0]["rate"] == "★9"
+        and shelf["entries"][0]["progress"] == "看到 2 集",
+    )
+    check(
+        "书架：封面与统计",
+        shelf["entries"][0]["image_url"].endswith("b1.jpg")
+        and shelf["count"] == 2
+        and shelf["title"].startswith("📚 测试员"),
+    )
 
 
 def test_image_search_card() -> None:
@@ -394,7 +755,7 @@ def test_image_search_card() -> None:
 
 # --------------------------------------------------------------- 模板
 def test_templates() -> None:
-    print("\n[5] 4 套模板 Jinja2 渲染")
+    print("\n[5] 全部模板 Jinja2 渲染")
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(TEMPLATE_DIR)), autoescape=False)
     cases = {
         "subject": cards.subject_card(sample_subject(), cover="data:image/jpeg;base64,AAA"),
@@ -405,10 +766,55 @@ def test_templates() -> None:
             source="Bangumi",
             covers={1: "data:image/jpeg;base64,CCC"},
         ),
-        "list": cards.list_card(
-            kind="角色",
-            title="《X》",
-            rows=[{"left": "主角", "main": "冈部", "right": "CV 宫野真守"}],
+        "schedule": cards.schedule_card(sample_calendar_days(), max_per_day=1),
+        "season": cards.season_card("秋季", 2026, [sample_anilist(1), sample_anilist(2)]),
+        "recommend": cards.recommend_card(
+            sample_anilist(9), [sample_anilist(1), sample_anilist(2)]
+        ),
+        "works": cards.works_card(
+            {
+                "id": 258,
+                "name": "花泽香菜",
+                "gender": "女",
+                "birthday": "1989-02-25",
+                "career": "声优",
+            },
+            [
+                {
+                    "id": 1,
+                    "name": "命运石之门",
+                    "original": "STEINS;GATE",
+                    "type": "动画",
+                    "staff": "配音",
+                    "eps": "25",
+                },
+            ],
+        ),
+        "episodes": cards.episodes_card(
+            sample_subject_raw(),
+            [
+                {
+                    "sort": 1,
+                    "name": "第1话标题",
+                    "name_jp": "タイトル1",
+                    "airdate": "2011-04-05",
+                    "duration": "00:23:40",
+                }
+            ],
+        ),
+        "characters": cards.characters_card(
+            sample_subject_raw(),
+            [{"id": 1, "name": "冈部伦太郎", "relation": "主角", "actors": ["宫野真守"]}],
+        ),
+        "related": cards.related_card(
+            sample_subject_raw(),
+            [{"id": 1, "name": "前传作品", "original": "PREV", "relation": "前传", "type": "动画"}],
+        ),
+        "entity": cards.entity_card(sample_entity_profile(), kind="character"),
+        "shelf": cards.shelf_card(
+            {"nickname": "测试员"},
+            [{"subject_id": 1, "title": "作品甲", "status": 3, "rate": 9, "ep_status": 2}],
+            {"total": 1, "by_status": {3: 1}},
         ),
         "guide": cards.guide_card(
             guide_mod.build_guide_payload("zh-CN", "9.9.9"),
@@ -483,6 +889,32 @@ def test_templates() -> None:
         check(f"{kind} 渲染成功", len(html) > 500, str(len(html)))
         check(f"{kind} 含卡片容器", '<div class="card">' in html)
         check(f"{kind} 含水印", "我是冻鳗糕手" in html)
+        if kind in {
+            "schedule",
+            "season",
+            "recommend",
+            "works",
+            "episodes",
+            "characters",
+            "related",
+            "entity",
+            "shelf",
+        }:
+            check(f"{kind} 含插件市场入口", "插件市场搜「我是冻鳗糕手」" in html)
+
+    for kind, needle in {
+        "schedule": "星期一",
+        "season": "Show 1",
+        "recommend": "推荐热度",
+        "works": "命运石之门",
+        "episodes": "第1话标题",
+        "characters": "宫野真守",
+        "related": "前传作品",
+        "entity": "档案简介",
+        "shelf": "作品甲",
+    }.items():
+        html = env.get_template(render_mod.TEMPLATE_FILES[kind]).render(card=cases[kind])
+        check(f"{kind} 模板含关键内容", needle in html, needle)
 
     # 具体内容断言
     html_subject = env.get_template(render_mod.TEMPLATE_FILES["subject"]).render(
@@ -711,7 +1143,7 @@ def test_renderer_encoding() -> None:
         _run(pixel_renderer.pixelated_uri("x", blocks=8)) == "",
     )
 
-    for kind in ("subject", "moegirl", "options", "list", "image_search"):
+    for kind in render_mod.TEMPLATE_FILES:
         try:
             html = renderer._template(kind)
             check(f"模板 {kind} 可加载", len(html) > 500)
@@ -1073,7 +1505,8 @@ def main() -> int:
     test_subject_card()
     test_escaping()
     test_wiki_clean()
-    test_options_and_list()
+    test_options_card()
+    test_rich_cards()
     test_image_search_card()
     test_templates()
     test_renderer_encoding()

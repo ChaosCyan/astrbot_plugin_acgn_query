@@ -187,6 +187,38 @@ class CommandsMixin:
         )
         return [r if isinstance(r, str) else "" for r in results]
 
+    async def _fill_card_covers(self, entries: list[dict], *, max_width: int = 260) -> None:
+        """为卡片条目补充封面 data URI（图片失败保持空串）。"""
+        pending = [
+            (index, to_text(entry.get("image_url")))
+            for index, entry in enumerate(entries or [])
+            if isinstance(entry, dict) and entry.get("image_url") and not entry.get("cover")
+        ]
+        if not pending:
+            return
+        uris = await asyncio.gather(
+            *(self.renderer.image_uri(url, max_width=max_width) for _index, url in pending),
+            return_exceptions=True,
+        )
+        for (index, _url), uri in zip(pending, uris, strict=False):
+            if isinstance(uri, str) and uri:
+                entries[index]["cover"] = uri
+
+    async def _fill_card_image(self, container: dict, *, max_width: int = 260) -> None:
+        """为单张头部封面/头像补充 data URI。"""
+        if not isinstance(container, dict) or container.get("cover"):
+            return
+        url = to_text(container.get("image_url"))
+        if not url:
+            return
+        try:
+            uri = await self.renderer.image_uri(url, max_width=max_width)
+        except Exception as exc:  # noqa: BLE001 - 配图失败不影响卡片主体
+            logger.debug(f"{LOG_PREFIX} 卡片配图编码失败: {exc}")
+            uri = ""
+        if isinstance(uri, str) and uri:
+            container["cover"] = uri
+
     @staticmethod
     def _parse_int(text: str) -> int:
         text = to_text(text).strip()
@@ -394,7 +426,6 @@ class CommandsMixin:
         if self.bangumi is None:
             yield event.plain_result("Bangumi 查询已在插件配置中关闭。")
             return
-        label = ENTITY_KIND_LABELS.get(kind, "人物")
         try:
             if kind == "character":
                 data = await self.bangumi.get_character(int(entity_id))
@@ -407,27 +438,11 @@ class CommandsMixin:
                     self._scope(event), self._entity_selection_item(kind, data)
                 )
                 await self._persist_selection(self._scope(event))
-            rows = []
-            if data.get("gender"):
-                rows.append({"left": "性别", "main": to_text(data["gender"]), "right": ""})
-            if data.get("birthday"):
-                rows.append({"left": "生日", "main": to_text(data["birthday"]), "right": ""})
-            if data.get("career"):
-                rows.append({"left": "职业", "main": to_text(data["career"]), "right": ""})
-            if data.get("summary"):
-                rows.append({"left": "简介", "main": to_text(data["summary"]), "right": ""})
             if note:
                 fallback = f"{note}\n\n{fallback}"
-            async for result in self._send_list_card(
-                event,
-                kind=f"{label}档案",
-                title=to_text(data.get("name")) or "（未知）",
-                subtitle=f"Bangumi {label} ID {entity_id}",
-                rows=rows,
-                url=to_text(data.get("url")),
-                note=note,
-                fallback=fallback,
-            ):
+            card = card_data.entity_card(data, kind=kind, note=note)
+            await self._fill_card_image(card)
+            async for result in self._send_card(event, "entity", card, fallback):
                 yield result
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 查询", exc)
@@ -489,13 +504,9 @@ class CommandsMixin:
             if kind == "character":
                 profile = await self.bangumi.get_character(int(entity_id))
                 subjects = await self.bangumi.get_character_subjects(int(entity_id), limit=limit)
-                heading = "角色登场作品"
-                profile_kind = "characters"
             else:
                 profile = await self.bangumi.get_person(int(entity_id))
                 subjects = await self.bangumi.get_person_subjects(int(entity_id), limit=limit)
-                heading = "人物参与作品"
-                profile_kind = "persons"
             name = to_text(profile.get("name")) or f"ID {entity_id}"
             fallback = bgm_fmt.format_person_subjects(subjects, name=name, kind=kind)
             if note:
@@ -504,27 +515,10 @@ class CommandsMixin:
                 async for result in self._send(event, fallback):
                     yield result
                 return
-            rows = []
-            for item in subjects:
-                left = to_text(item.get("staff")) or to_text(item.get("type")) or "作品"
-                right = (
-                    f"{item.get('type')} · ID {item.get('id')}"
-                    if item.get("type")
-                    else f"ID {item.get('id')}"
-                )
-                rows.append(
-                    {"left": left, "main": f"《{to_text(item.get('name'))}》", "right": right}
-                )
-            async for result in self._send_list_card(
-                event,
-                kind=heading,
-                title=f"{name} · 作品",
-                subtitle=f"Bangumi {profile_kind} ID {entity_id} ｜ 显示前 {len(subjects)} 部",
-                rows=rows,
-                url=to_text(profile.get("url")),
-                note=note,
-                fallback=fallback,
-            ):
+            card = card_data.works_card(profile, subjects, kind=kind, note=note)
+            await self._fill_card_image(card["profile"])
+            await self._fill_card_covers(card["entries"])
+            async for result in self._send_card(event, "works", card, fallback):
                 yield result
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 查询", exc)
@@ -543,25 +537,10 @@ class CommandsMixin:
         fallback = bgm_fmt.format_characters(subject, characters)
         if hint:
             fallback = f"{hint}\n\n{fallback}"
-        rows = [
-            {
-                "left": to_text(ch.get("relation")) or "角色",
-                "main": to_text(ch.get("name")) or "（未知）",
-                "right": ("CV " + "、".join(ch.get("actors") or [])) if ch.get("actors") else "",
-            }
-            for ch in characters
-        ]
-        name = to_text(subject.get("name_cn") or subject.get("name"))
-        async for result in self._send_list_card(
-            event,
-            kind="角色与声优",
-            title=f"《{name}》" if name else "角色与声优",
-            subtitle=f"共 {len(characters)} 位角色",
-            rows=rows,
-            url=f"https://bgm.tv/subject/{subject_id}",
-            note=hint,
-            fallback=fallback,
-        ):
+        card = card_data.characters_card(subject, characters, note=hint)
+        await self._fill_card_image(card["subject"])
+        await self._fill_card_covers(card["entries"])
+        async for result in self._send_card(event, "characters", card, fallback):
             yield result
 
     async def _send_search_result(
@@ -1079,30 +1058,6 @@ class CommandsMixin:
         async for result in self._send_card(event, "moegirl", card, fallback):
             yield result
 
-    async def _send_list_card(
-        self,
-        event: AstrMessageEvent,
-        *,
-        kind: str,
-        title: str,
-        subtitle: str = "",
-        rows: list[dict],
-        url: str = "",
-        note: str = "",
-        fallback: str,
-    ):
-        """通用列表卡输出（剧集/角色/相关/放送/人物）。"""
-        card = card_data.list_card(
-            kind=kind,
-            title=title,
-            subtitle=subtitle,
-            rows=rows,
-            url=url,
-            note=note,
-        )
-        async for result in self._send_card(event, "list", card, fallback):
-            yield result
-
     async def _impl_cmd_search(self, event: AstrMessageEvent, keyword: GreedyStr = GreedyStr):
         """同时搜索萌娘百科与 Bangumi"""
         event.stop_event()
@@ -1334,28 +1289,9 @@ class CommandsMixin:
             fallback = bgm_fmt.format_episodes(subject, episodes)
             if hint:
                 fallback = f"{hint}\n\n{fallback}"
-            rows = []
-            for ep in episodes:
-                no = ep.get("sort")
-                left = f"第{int(no)}话" if isinstance(no, (int, float)) else "特别篇"
-                rows.append(
-                    {
-                        "left": left,
-                        "main": to_text(ep.get("name") or ep.get("name_jp")) or "（未命名）",
-                        "right": to_text(ep.get("airdate")),
-                    }
-                )
-            name = to_text(subject.get("name_cn") or subject.get("name"))
-            async for result in self._send_list_card(
-                event,
-                kind="剧集表",
-                title=f"《{name}》" if name else "剧集表",
-                subtitle=f"共 {len(episodes)} 集",
-                rows=rows,
-                url=f"https://bgm.tv/subject/{subject_id}",
-                note=hint,
-                fallback=fallback,
-            ):
+            card = card_data.episodes_card(subject, episodes, note=hint)
+            await self._fill_card_image(card["subject"])
+            async for result in self._send_card(event, "episodes", card, fallback):
                 yield result
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 查询", exc)
@@ -1503,25 +1439,11 @@ class CommandsMixin:
             fallback = bgm_fmt.format_related(subject, related)
             if hint:
                 fallback = f"{hint}\n\n{fallback}"
-            rows = [
-                {
-                    "left": to_text(item.get("relation")) or "关联",
-                    "main": to_text(item.get("name")) or "（未知）",
-                    "right": to_text(item.get("type")),
-                }
-                for item in related
-            ]
-            name = to_text(subject.get("name_cn") or subject.get("name"))
-            async for result in self._send_list_card(
-                event,
-                kind="关联作品",
-                title=f"《{name}》" if name else "关联作品",
-                subtitle=f"共 {len(related)} 个关联条目",
-                rows=rows,
-                url=f"https://bgm.tv/subject/{subject_id}",
-                note=hint,
-                fallback=fallback,
-            ):
+            card = card_data.related_card(subject, related, note=hint)
+            await self._fill_card_image(card["subject"])
+            for group in card["groups"]:
+                await self._fill_card_covers(group["items"])
+            async for result in self._send_card(event, "related", card, fallback):
                 yield result
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 查询", exc)
@@ -1538,30 +1460,14 @@ class CommandsMixin:
             days = await self.bangumi.get_calendar()
             fallback = bgm_fmt.format_calendar(days, weekday or None, max_items=18)
             target = bgm_fmt.resolve_weekday(weekday)
-            rows: list[dict] = []
-            total = 0
-            for day in days:
-                if target is not None and day.get("weekday_id") != target:
-                    continue
-                for item in day.get("items") or []:
-                    total += 1
-                    rows.append(
-                        {
-                            "left": to_text(day.get("weekday")),
-                            "main": to_text(item.get("name")) or "（未知）",
-                            "right": to_text(item.get("air_date") or item.get("rating")),
-                        }
-                    )
-            title = "每日放送" if target is None else f"每日放送 · {to_text(weekday)}"
-            async for result in self._send_list_card(
-                event,
-                kind="当季放送",
-                title=title,
-                subtitle=f"本季共 {total} 部动画在播（仅含当季）",
-                rows=rows,
-                url="https://bgm.tv/calendar",
-                fallback=fallback,
-            ):
+            card = card_data.schedule_card(days, weekday_id=target, max_per_day=4)
+            if card.get("empty"):
+                async for result in self._send(event, fallback):
+                    yield result
+                return
+            for day in card["days"]:
+                await self._fill_card_covers(day["items"])
+            async for result in self._send_card(event, "schedule", card, fallback):
                 yield result
         except Exception as exc:  # noqa: BLE001
             _log_failure("Bangumi 查询", exc)

@@ -127,25 +127,12 @@ async def collect(proxy: str) -> dict[str, dict]:
             )
             print(f"    {cards['options']['count']} options, {len(covers)} thumbs")
 
-        print("[4] List card (episodes)")
+        print("[4] Episodes card")
         if results:
             subject = await bgm_client.get_subject(int(results[0]["id"]))
             episodes = await bgm_client.get_episodes(int(results[0]["id"]), limit=10)
-            rows = []
-            for ep in episodes:
-                no = ep.get("sort")
-                left = f"第{int(no)}话" if isinstance(no, (int, float)) else "特别篇"
-                rows.append(
-                    {"left": left, "main": ep.get("name") or "", "right": ep.get("airdate") or ""}
-                )
-            cards["list"] = card_data.list_card(
-                kind="剧集表",
-                title=f"《{subject.get('name_cn') or subject.get('name')}》",
-                subtitle=f"共 {len(episodes)} 集",
-                rows=rows,
-                url=subject.get("url") or "",
-            )
-            print(f"    {len(rows)} rows")
+            cards["episodes"] = card_data.episodes_card(subject, episodes)
+            print(f"    {len(episodes)} episodes")
     finally:
         await http.close()
     return cards

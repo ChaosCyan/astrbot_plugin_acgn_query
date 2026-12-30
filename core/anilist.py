@@ -89,7 +89,8 @@ query ($id: Int) {
 """
 )
 
-_RECOMMENDATIONS_QUERY = """
+_RECOMMENDATIONS_QUERY = (
+    """
 query ($id: Int, $perPage: Int) {
   Media(id: $id) {
     id
@@ -98,22 +99,16 @@ query ($id: Int, $perPage: Int) {
       nodes {
         rating
         mediaRecommendation {
-          id
-          type
-          title { romaji english native }
-          averageScore
-          episodes
-          format
-          seasonYear
-          isAdult
-          siteUrl
-          coverImage { medium }
+"""
+    + _MEDIA_FIELDS
+    + """
         }
       }
     }
   }
 }
 """
+)
 
 SEASON_NAMES = ("WINTER", "SPRING", "SUMMER", "FALL")
 

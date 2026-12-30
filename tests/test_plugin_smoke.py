@@ -546,7 +546,7 @@ def main() -> int:
 
     async def drive(card, fallback):
         ev = FakeEvent()
-        async for _ in plugin._send_card(ev, "list", card, fallback):
+        async for _ in plugin._send_card(ev, "episodes", card, fallback):
             pass
         return ev.outputs
 

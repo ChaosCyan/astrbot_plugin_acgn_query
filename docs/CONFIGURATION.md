@@ -1,6 +1,6 @@
 # 配置参考
 
-> 适用于 **v1.4.21**。配置文件：[config.schema.json](../config.schema.json)；AstrBot 4.30.5 读取的 [_conf_schema.json](../_conf_schema.json) 与其保持逐字节一致。
+> 适用于 **v1.5.0**。配置文件：[config.schema.json](../config.schema.json)；AstrBot 读取的 [_conf_schema.json](../_conf_schema.json) 与其内容一致。
 > 共 **29 项**（含总开关）：在 AstrBot 面板 → 插件 → 我是冻鳗糕手 → 配置，或 WebUI 控制台「配置」页编辑；**保存后热生效**（重建客户端/工具/摘要）。
 
 ## 说明与约定
@@ -10,7 +10,7 @@
 - 总开关 `enable=false`：停用全部数据源、Bangumi 收藏/订阅推送、LLM 工具注册；`/冻鳗 指南`、`状态`、`偏好`、`重载` 等本地管理指令仍可用。
 - 修改 `network.proxy` / `timeout` / `user_agent` 后，已创建的 aiohttp 会话也会立即按新值请求（请求级 timeout / User-Agent），无需重载。
 - 订阅推送时间使用**服务器本地时间**（不是 AstrBot 全局 timezone），请按宿主机时区设置。
-- 主地址 5xx 时自动重试并切换 `*_fallback_api_base`；**429 只由 HTTP 层按 `Retry-After` 重试一次链路（最多 2 次重试），不再与 Bangumi 层叠加放大**。
+- 主地址 5xx 时自动重试并切换 `*_fallback_api_base`；**429 只由 HTTP 层按 `Retry-After` 重试（最多 2 次），不与 Bangumi 层叠加**。
 
 ## 总开关
 
@@ -37,10 +37,10 @@ Bangumi 在部分网络环境下需要代理；萌娘百科一般可直连。
 | 配置项 | 类型 / 范围 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `bangumi.enable` | bool | true | 启用 Bangumi 查询 |
-| `bangumi.access_token` | string | 空 | Bangumi Access Token（可选） **secret，只写不回显**：留空即可：搜索与公开条目接口无需鉴权。填写后可用于需要登录的接口，并提高限流阈值。 |
+| `bangumi.access_token` | string | 空 | Bangumi Access Token（可选） **secret，只写不回显**：搜索与公开条目接口无需鉴权；填写后可用于需要登录的接口，并提高限流阈值。 |
 | `bangumi.search_limit` | int（1–20（步长 1）） | `5` | 搜索结果条数：单次搜索返回给 LLM/用户的条目数量。 |
 | `bangumi.summary_max_chars` | int（80–2000（步长 20）） | `300` | 简介截断长度（字符）：Bangumi 简介可能非常长，超过该长度会被截断并标注。 |
-| `bangumi.retry_times` | int（0–5（步长 1）） | `2` | 网关错误重试次数：网关错误重试次数：Bangumi 返回 500/502/503/504 时的重试次数（指数退避，最多还会切换备用 API 地址）。429 由 HTTP 层按 Retry-After 单独重试，不在此层叠加。 |
+| `bangumi.retry_times` | int（0–5（步长 1）） | `2` | 网关错误重试次数：Bangumi 返回 500/502/503/504 时的重试次数（指数退避，最多还会切换备用 API 地址）。429 由 HTTP 层按 Retry-After 单独重试，不在此层叠加。 |
 
 ## 萌娘百科 Moegirlpedia（`moegirl`，3 项）
 
@@ -70,7 +70,7 @@ AniList 公开 GraphQL 无需密钥；用于多站评分对比、本季新番与
 
 ## 订阅与每日简报 Subscriptions（`subscriptions`，2 项）
 
-通过 /冻鳗 订阅 HH:MM 开启；后台会定时用 AstrBot 主动消息推送今日放送与个人追番。
+通过 `/冻鳗 订阅 HH:MM` 开启；后台会定时用 AstrBot 主动消息推送当日日漫新番（不混入个人追番）。
 
 | 配置项 | 类型 / 范围 | 默认 | 说明 |
 | --- | --- | --- | --- |
@@ -85,7 +85,7 @@ AniList 公开 GraphQL 无需密钥；用于多站评分对比、本季新番与
 | `reply.card_quality` | int（40–100（步长 2）） | `92` | 卡片画质：JPEG 质量，越高越清晰、体积越大。默认 92。 |
 | `reply.card_show_cover` | bool | true | 卡片显示配图：在卡片中显示作品封面 / 条目配图（由插件经代理下载后内嵌，不依赖渲染服务的网络）。关闭可显著减小体积。 |
 | `reply.search_option_limit` | int（1–20（步长 1）） | `10` | 候选清单最多显示条数：搜索命中多个条目时，列出的编号清单最多显示多少条；用户用 /冻鳗 选择 <序号> 选择。 |
-| `reply.search_cover_limit` | int（0–20（步长 1）） | `10` | 候选封面图张数：候选卡片中附带缩略图的数量，默认 10（与默认候选清单条数一致）；设为 0 关闭（省流量）。建议不小于「候选清单最多显示条数」，否则后面的候选会显示空白占位。旧版默认 4 的配置升级时会自动迁移为 10（仅一次，之后可手动调小）。缩略图同样走插件代理下载。 |
+| `reply.search_cover_limit` | int（0–20（步长 1）） | `10` | 候选封面图张数：候选卡片中附带缩略图的数量，默认 10（与默认候选清单条数一致）；设为 0 关闭（省流量）。建议不小于「候选清单最多显示条数」，否则后面的候选会显示空白占位。缩略图同样走插件代理下载。 |
 | `reply.session_ttl` | int（60–7200（步长 60）） | `900` | 候选/选择状态保留时间（秒）：用户搜索并选择条目后，这段时间内可以直接用 /冻鳗 剧集 等指令复用该条目；过期后需要重新搜索。 |
 | `reply.show_source_link` | bool | true | 附带来源链接：在文本结果末尾、以及卡片底部显示萌娘百科/Bangumi 页面链接。 |
 | `reply.cache_ttl` | int（0–3600（步长 60）） | `600` | 缓存时间（秒）：相同查询在该时间内直接返回缓存，设为 0 关闭缓存。 |
