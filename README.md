@@ -7,7 +7,7 @@
 **AstrBot 的 ACGN 追番助手：萌娘百科 × Bangumi × AniList × trace.moe，支持自然语言与 `/冻鳗` 指令。**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.5.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.5.1-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -142,6 +142,8 @@ AstrBot 插件页 →「我是冻鳗糕手」进入四页签控制台：
 - **配置**：全部 29 项在线编辑，保存热生效；secret 字段只显示「已配置 / 未设置」。
 - **订阅**：逐会话开关/时间/新增/移除；移除与敏感操作使用页面内确认弹窗。
 - **用户账号**：绑定/更新 Bangumi 登录、刷新收藏、退出登录、清除缓存；每账号仅 1 次轻量请求展示远端总数，全量拉取留给「刷新收藏」/书架/我的；令牌永不显示。
+
+配置页支持按名称、路径或说明搜索配置项（按 `/` 聚焦，`Esc` 清空），并可用分组按钮快速跳转；桌面端搜索栏吸顶。页面滚动后右下角提供回到顶部按钮。控制台使用插件 Logo、本地压缩装饰插画，并随 AstrBot 的明暗主题切换外观。
 
 需要 AstrBot **4.30+** 的插件 Web API/View；旧版可用聊天指令 + AstrBot 原生插件配置页。页签细节与 7 条 API 路由 → **[docs/WEBUI.md](docs/WEBUI.md)**。
 

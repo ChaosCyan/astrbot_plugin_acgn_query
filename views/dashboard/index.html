@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>我是冻鳗糕手 · 控制台</title>
     <link rel="stylesheet" href="./style.css" />
+    <link rel="preload" as="image" href="./assets/console-hero.jpg" />
   </head>
   <body>
     <div class="ambient ambient-one" aria-hidden="true"></div>
@@ -13,7 +14,15 @@
     <div class="shell">
       <aside class="sidebar">
         <div class="brand">
-          <div class="brand-mark" aria-hidden="true"><span>冻</span></div>
+          <div class="brand-mark">
+            <img
+              src="./assets/brand-logo.png"
+              alt="我是冻鳗糕手 Logo"
+              width="160"
+              height="160"
+              decoding="async"
+            />
+          </div>
           <div class="brand-text">
             <h1 id="plugin-name">我是冻鳗糕手</h1>
             <p>ACGN 综合助手 · 控制台</p>
@@ -46,8 +55,18 @@
 
         <div class="sidebar-foot">
           <div class="side-note">
-            <span class="side-note-icon" aria-hidden="true">✦</span>
-            <p>所有配置均可在此面板修改并立即热生效；用户令牌只保存在插件存储中，不显示、不导出。</p>
+            <img
+              class="side-note-art"
+              src="./assets/mascot-overview.png"
+              alt=""
+              width="256"
+              height="256"
+              decoding="async"
+            />
+            <div class="side-note-copy">
+              <strong>小贴士</strong>
+              <p>配置保存即生效；令牌只存插件存储，不显示、不导出。</p>
+            </div>
           </div>
           <div class="side-links">
             <span class="side-links-label">数据来源（点击复制地址）</span>
@@ -73,10 +92,25 @@
 
       <main class="main">
         <header class="topbar">
+          <div class="topbar-art" aria-hidden="true">
+            <img
+              class="topbar-bg"
+              src="./assets/console-hero.jpg"
+              alt=""
+              width="1300"
+              height="470"
+              decoding="async"
+              fetchpriority="high"
+            />
+          </div>
           <div class="topbar-title">
             <div class="eyebrow">ACGN MASTER CONSOLE</div>
             <h2 id="page-title">总览</h2>
             <p id="page-sub">数据源、扩展功能与运行状态一目了然。</p>
+            <div class="hero-status">
+              <span class="hero-status-dot" aria-hidden="true"></span>
+              <span id="hero-status">正在读取运行状态…</span>
+            </div>
           </div>
           <div class="topbar-actions">
             <button type="button" id="refresh" class="btn ghost" title="重新读取状态、配置与用户信息">
@@ -214,8 +248,58 @@
             </div>
           </div>
 
+          <div class="config-toolbar" role="search">
+            <img
+              class="toolbar-mascot"
+              src="./assets/mascot-tip.png"
+              alt=""
+              width="256"
+              height="256"
+              decoding="async"
+            />
+            <label class="search-box" for="config-filter">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input
+                id="config-filter"
+                type="search"
+                placeholder="搜索配置项：名称、路径或说明"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="搜索配置项"
+              />
+              <button
+                type="button"
+                id="config-filter-clear"
+                class="search-clear hidden"
+                aria-label="清空配置搜索"
+                title="清空搜索"
+              >
+                ✕
+              </button>
+            </label>
+            <span id="config-filter-count" class="filter-count" role="status" aria-live="polite"
+              >全部 — 项</span
+            >
+            <span class="search-shortcut" aria-hidden="true">按 <kbd>/</kbd> 快速搜索</span>
+          </div>
+          <nav id="config-group-nav" class="group-nav" aria-label="配置分组快捷导航"></nav>
+
           <div id="config-loading" class="loading">正在读取配置…</div>
           <form id="config-form" class="config-form" autocomplete="off" novalidate></form>
+          <div id="config-filter-empty" class="empty filter-empty hidden">
+            <img
+              class="empty-art"
+              src="./assets/mascot-config.png"
+              alt=""
+              width="256"
+              height="256"
+              loading="lazy"
+              decoding="async"
+            />
+            <h4>没有匹配的配置项</h4>
+            <p>试试更短的关键词，或按路径搜索（如 <code>network.proxy</code>）。</p>
+            <button type="button" id="config-filter-reset" class="btn ghost">清空搜索</button>
+          </div>
 
           <div class="config-foot-note">
             <span aria-hidden="true">ⓘ</span>
@@ -294,7 +378,15 @@
           <div id="subscriptions-loading" class="loading">正在读取订阅配置…</div>
           <div id="subscriptions-list" class="subscriptions-list"></div>
           <div id="subscriptions-empty" class="empty hidden">
-            <div class="empty-icon" aria-hidden="true">📭</div>
+            <img
+              class="empty-art"
+              src="./assets/mascot-subscriptions.png"
+              alt=""
+              width="256"
+              height="256"
+              loading="lazy"
+              decoding="async"
+            />
             <h4>还没有会话订阅</h4>
             <p>
               点击右上角「添加会话订阅」，或让用户在聊天中发送 <code>/冻鳗 订阅 开启 08:30</code> 创建；
@@ -311,7 +403,7 @@
               <h3>Bangumi 用户登录信息</h3>
               <p>
                 按「平台 + 发送者 ID」分别保存账号；这里只展示昵称、UID、登录时间与书架统计，
-                <strong>绝不显示个人令牌</strong>。已取消双向同步：每次加载本页都会先自动从 Bangumi
+                <strong>绝不显示个人令牌</strong>。每次加载本页都会先从 Bangumi
                 拉取最新收藏；可代为绑定 / 更新、刷新收藏、退出登录或清除本地缓存。
               </p>
             </div>
@@ -367,7 +459,15 @@
           <div id="accounts-loading" class="loading">正在读取用户登录信息…</div>
           <div id="accounts-list" class="accounts-list"></div>
           <div id="accounts-empty" class="empty hidden">
-            <div class="empty-icon" aria-hidden="true">🌱</div>
+            <img
+              class="empty-art"
+              src="./assets/mascot-accounts.png"
+              alt=""
+              width="256"
+              height="256"
+              loading="lazy"
+              decoding="async"
+            />
             <h4>还没有用户登录 Bangumi</h4>
             <p>让用户私聊机器人发送 <code>/冻鳗 登录 &lt;个人令牌&gt;</code>，或点击右上角「添加 / 更新登录」由管理员代为绑定。</p>
             <button type="button" class="btn primary" data-open-bind>＋ 添加第一个登录</button>
@@ -415,6 +515,9 @@
       </div>
 
       <div id="toast-root" aria-live="polite"></div>
+      <button type="button" id="back-to-top" class="back-to-top hidden" aria-label="回到顶部" title="回到顶部">
+        <span aria-hidden="true">↑</span>
+      </button>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

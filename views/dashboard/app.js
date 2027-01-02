@@ -264,6 +264,23 @@ function switchTab(tab) {
   }
 }
 
+function updateBackToTop() {
+  const button = $("back-to-top");
+  if (!button) return;
+  button.classList.toggle("hidden", window.scrollY < 520);
+}
+
+function scrollToTop() {
+  const reduceMotion =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  try {
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+  } catch (err) {
+    window.scrollTo(0, 0);
+  }
+}
+
 function bindNavigation() {
   document.querySelectorAll(".nav-item").forEach((button) => {
     button.addEventListener("click", () => switchTab(button.dataset.tab));
@@ -351,6 +368,15 @@ function renderStatus(data) {
   const tools = data.tools || [];
   $("stat-tools").textContent = String(tools.length);
   $("stat-tools-sub").textContent = "已注册工具";
+  const heroStatus = $("hero-status");
+  if (heroStatus) {
+    heroStatus.textContent =
+      sourcesOn === sources.length
+        ? sources.length + " 个数据源已启用"
+        : sourcesOn + " / " + sources.length + " 个数据源已启用";
+    const pill = heroStatus.closest(".hero-status");
+    if (pill) pill.classList.toggle("is-warn", sourcesOn === 0);
+  }
 
   renderSources();
 
@@ -610,12 +636,67 @@ function buildField(field) {
   return wrap;
 }
 
+function applyConfigFilter() {
+  const form = $("config-form");
+  const input = $("config-filter");
+  if (!form || !input) return;
+  const query = input.value.trim().toLowerCase();
+  let shown = 0;
+  let total = 0;
+  const hiddenGroups = new Set();
+  form.querySelectorAll(".group-card").forEach((group) => {
+    let groupShown = 0;
+    group.querySelectorAll(".field").forEach((field) => {
+      total += 1;
+      const haystack = (field.dataset.path + " " + field.textContent).toLowerCase();
+      const match = !query || haystack.includes(query);
+      field.classList.toggle("hidden", !match);
+      if (match) groupShown += 1;
+    });
+    group.classList.toggle("hidden", groupShown === 0);
+    if (groupShown === 0) hiddenGroups.add(group.dataset.group);
+    shown += groupShown;
+  });
+  document.querySelectorAll("#config-group-nav [data-group-jump]").forEach((chip) => {
+    const searchHidden = hiddenGroups.has(chip.dataset.groupJump);
+    chip.classList.toggle("hidden", searchHidden);
+    if (searchHidden) chip.classList.remove("is-active");
+  });
+  const count = $("config-filter-count");
+  if (count) {
+    count.textContent = query ? "匹配 " + shown + " / " + total + " 项" : "全部 " + total + " 项";
+  }
+  const clear = $("config-filter-clear");
+  if (clear) clear.classList.toggle("hidden", input.value.length === 0);
+  const empty = $("config-filter-empty");
+  if (empty) empty.classList.toggle("hidden", !(query && shown === 0));
+}
+
+function clearConfigFilter(focus = false) {
+  const input = $("config-filter");
+  if (!input) return;
+  input.value = "";
+  applyConfigFilter();
+  if (focus) input.focus();
+}
+
 function renderConfig(data) {
   state.config = data;
   const form = $("config-form");
   form.replaceChildren();
   const groups = data.groups || [];
   let count = 0;
+  const groupNav = $("config-group-nav");
+  if (groupNav) {
+    groupNav.replaceChildren();
+    for (const group of groups) {
+      const chip = el("button", "group-chip", group.title || group.key);
+      chip.type = "button";
+      chip.dataset.groupJump = group.key;
+      chip.title = "跳到「" + (group.title || group.key) + "」";
+      groupNav.append(chip);
+    }
+  }
 
   for (const group of groups) {
     const card = el("section", "group-card");
@@ -649,6 +730,7 @@ function renderConfig(data) {
   $("config-reset").disabled = Boolean(state.configSaving);
   $("config-save").disabled = Boolean(state.configSaving);
   setConfigInputsDisabled(Boolean(state.configSaving));
+  applyConfigFilter();
 }
 
 async function loadConfig(quiet = false) {
@@ -1565,6 +1647,70 @@ function bindGlobalEvents() {
   $("config-reset").addEventListener("click", resetConfig);
   $("config-sticky-save").addEventListener("click", saveConfig);
   $("config-sticky-reset").addEventListener("click", resetConfig);
+
+  const filter = $("config-filter");
+  if (filter) {
+    filter.addEventListener("input", applyConfigFilter);
+    filter.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        clearConfigFilter(true);
+      }
+    });
+  }
+  const filterClear = $("config-filter-clear");
+  if (filterClear) filterClear.addEventListener("click", () => clearConfigFilter(true));
+  const filterReset = $("config-filter-reset");
+  if (filterReset) {
+    filterReset.addEventListener("click", () => clearConfigFilter(true));
+  }
+  const groupNav = $("config-group-nav");
+  if (groupNav) {
+    groupNav.addEventListener("click", (event) => {
+      const chip = event.target.closest("button[data-group-jump]");
+      if (!chip) return;
+      const filterInput = $("config-filter");
+      if (filterInput && filterInput.value) {
+        filterInput.value = "";
+        applyConfigFilter();
+      }
+      const card = Array.from(document.querySelectorAll("#config-form .group-card")).find(
+        (item) => item.dataset.group === chip.dataset.groupJump
+      );
+      if (!card) return;
+      groupNav.querySelectorAll(".group-chip").forEach((button) => {
+        button.classList.toggle("is-active", button === chip);
+      });
+      card.classList.remove("is-target");
+      void card.offsetWidth;
+      card.classList.add("is-target");
+      window.setTimeout(() => card.classList.remove("is-target"), 1700);
+      const reduceMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      card.scrollIntoView({ block: "start", behavior: reduceMotion ? "auto" : "smooth" });
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (state.activeTab !== "config" || document.body.classList.contains("modal-open")) return;
+    const target = event.target;
+    if (
+      target &&
+      typeof target.closest === "function" &&
+      target.closest("input, textarea, select, [contenteditable='true']")
+    ) {
+      return;
+    }
+    if (!filter) return;
+    event.preventDefault();
+    filter.focus();
+  });
+
+  const backToTop = $("back-to-top");
+  if (backToTop) backToTop.addEventListener("click", scrollToTop);
+  window.addEventListener("scroll", updateBackToTop, { passive: true });
+  updateBackToTop();
 
   const form = $("config-form");
   form.addEventListener("input", markConfigDirty);

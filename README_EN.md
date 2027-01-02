@@ -7,7 +7,7 @@
 **An ACGN & anime companion for AstrBot: Moegirlpedia, Bangumi, AniList and trace.moe, via natural language or `/冻鳗` commands.**
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-00A4FF)](https://astrbot.app)
-[![Version](https://img.shields.io/badge/version-1.5.0-FF6FB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.5.1-FF6FB5)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-4%20guides-6C5CE7)](docs/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
@@ -141,6 +141,8 @@ AstrBot plugin page → **我是冻鳗糕手** opens a four-tab console:
 - **Config** — edit all 29 settings; secrets show only configured/not set; save applies immediately.
 - **Subscriptions** — per-session switch/time/add/remove, with an in-page confirmation dialog for removals.
 - **User accounts** — bind/update Bangumi logins, refresh collections, log out, clear cache; each account uses one lightweight request for its remote total, while full pulls happen on Refresh / Shelf / Profile; tokens are never displayed.
+
+The Config page can search settings by name, path or description (press `/` to focus, `Esc` to clear), jump between setting groups, and keeps the search bar sticky on desktop. A back-to-top button appears once you scroll. The console uses the plugin logo, compressed local illustrations, and follows AstrBot's light or dark theme.
 
 Requires AstrBot **4.30+** plugin Web API/View; older hosts fall back to chat commands and the native config page. Tab details and the 7 API routes: **[docs/WEBUI.md](docs/WEBUI.md) (Chinese)**.
 

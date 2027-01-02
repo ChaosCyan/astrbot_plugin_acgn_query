@@ -753,8 +753,11 @@ def test_anilist_unit() -> None:
         and fh.calls[0][0] == "POST"
         and fh.calls[0][1].startswith("https://graphql.anilist.co"),
     )
-    season, year, items = run(client.seasonal(limit=1))
-    check("AniList 本季解析", season == "FALL" and items and items[0]["title"] == "S2")
+    season, year, items = run(client.seasonal(season="FALL", year=2026, limit=1))
+    check(
+        "AniList 本季解析",
+        season == "FALL" and year == 2026 and items and items[0]["title"] == "S2",
+    )
     recs = run(client.recommendations(1, limit=5))
     check("AniList 推荐过滤成人", len(recs) == 1 and recs[0]["id"] == 3, str(recs))
     check("AniList 推荐 rating 保留", recs[0].get("recommend_rating") == 100)

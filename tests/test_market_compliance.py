@@ -446,6 +446,59 @@ def test_changelog_style() -> None:
     )
 
 
+def test_dashboard_assets() -> None:
+    print("\n[4d] 控制台装饰素材与体积")
+    dashboard = PLUGIN_ROOT / "views" / "dashboard"
+    assets = dashboard / "assets"
+    check("控制台素材目录存在", assets.is_dir())
+    if not assets.is_dir():
+        return
+    files = sorted(path for path in assets.iterdir() if path.is_file())
+    names = [path.name for path in files]
+    expected = [
+        "brand-logo.png",
+        "console-hero.jpg",
+        "mascot-accounts.png",
+        "mascot-config.png",
+        "mascot-overview.png",
+        "mascot-subscriptions.png",
+        "mascot-tip.png",
+    ]
+    check("素材仅含品牌 Logo、主视觉与 5 张 Q 版", names == expected, str(names))
+    total = sum(path.stat().st_size for path in files)
+    check("素材总量 <= 200 KiB", total <= 200 * 1024, f"{total} bytes")
+    check(
+        "主视觉 JPEG <= 120 KiB",
+        (assets / "console-hero.jpg").is_file()
+        and (assets / "console-hero.jpg").stat().st_size <= 120 * 1024,
+    )
+    check(
+        "Q 版 PNG 单张 <= 32 KiB",
+        all(
+            (assets / name).is_file() and (assets / name).stat().st_size <= 32 * 1024
+            for name in expected
+            if name.startswith("mascot-")
+        ),
+    )
+    check(
+        "品牌 Logo 缩略图 <= 32 KiB",
+        (assets / "brand-logo.png").is_file()
+        and (assets / "brand-logo.png").stat().st_size <= 32 * 1024,
+    )
+    referenced = set(
+        re.findall(
+            r"assets/([\w.-]+)",
+            (dashboard / "index.html").read_text(encoding="utf-8")
+            + (dashboard / "style.css").read_text(encoding="utf-8"),
+        )
+    )
+    check(
+        "页面引用的装饰素材均存在",
+        referenced and referenced <= set(names),
+        str(sorted(referenced)),
+    )
+
+
 def test_zip() -> None:
     print("\n[5] 发布压缩包")
     zips = sorted(PLUGIN_ROOT.parent.glob(f"{PLUGIN_NAME}*.zip"))
@@ -470,6 +523,10 @@ def test_zip() -> None:
         or n.endswith(".DS_Store")
     ]
     check("不含缓存/开发产物", not bad, str(bad[:5]))
+    check(
+        "发布包不携带预览截图（截图仅保留在仓库）",
+        not any("/docs/screenshots/" in name for name in names),
+    )
     check("包含 metadata.yaml", any(n.endswith("/metadata.yaml") for n in names))
     check(
         "包含 4 套模板",
@@ -503,6 +560,7 @@ def main() -> int:
     test_i18n()
     test_changelog_style()
     test_dev_principles()
+    test_dashboard_assets()
     test_zip()
 
     print("\n" + "=" * 60)

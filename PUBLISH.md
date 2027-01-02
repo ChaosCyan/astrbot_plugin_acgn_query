@@ -8,7 +8,7 @@
 | --- | --- |
 | `plugin_id`（`author/name`） | `ChaosCyan/astrbot_plugin_acgn_query`（发布后保持稳定） |
 | `author` / `repo` | `ChaosCyan` / <https://github.com/ChaosCyan/astrbot_plugin_acgn_query> |
-| 元数据版本 | `1.5.0`（`metadata.yaml` 为准；`constants.py`、README / README_EN 徽标与 `CHANGELOG.md` 保持一致） |
+| 元数据版本 | `1.5.1`（`metadata.yaml` 为准；`constants.py`、README / README_EN 徽标与 `CHANGELOG.md` 保持一致） |
 | 分类 / 平台 / AstrBot | `utility`、11 个官方 `support_platforms` key、`astrbot_version: ">=4.16,<5"` |
 | 简介 | `short_desc` 50 字、`desc` 112 字；版本历史只放 `CHANGELOG.md` |
 | 标签 | `二次元`、`番剧`、`追番`、`动漫`、`动画`、`QQ机器人`、`Bangumi`、`以图搜番`（≤ 8） |
@@ -31,7 +31,7 @@ git push origin main
 git push origin vX.Y.Z
 ```
 
-创建 GitHub Release 并上传 `astrbot_plugin_acgn_query.zip`。压缩包由插件根目录打包，排除 `.git`、`__pycache__`、`.ruff_cache`、`.venv`、`tests/_preview`、`*.pyc` 与 `*.zip`；包内顶层目录名必须为 `astrbot_plugin_acgn_query`。
+创建 GitHub Release 并上传 `astrbot_plugin_acgn_query.zip`。压缩包由插件根目录打包，排除 `.git`、`__pycache__`、`.ruff_cache`、`.venv`、`tests/_preview`、`docs/screenshots`、`*.pyc` 与 `*.zip`；包内顶层目录名必须为 `astrbot_plugin_acgn_query`。README 预览截图与 GIF 只保留在仓库，不进入安装包，包内 README 的图片链接指向仓库资源。
 
 ## 2. 提交 / 更新 AstrBot Cloud
 
@@ -51,7 +51,7 @@ git push origin vX.Y.Z
 - [ ] **简介保持精简**：`short_desc` ≤ 50 字、`desc` 30–120 字、纯文本单段、不含版本历史 / 更新日志 / 反引号；`i18n.en-US` 同步简洁版本；
 - [ ] `tags` ≤ 8 个、无重复；`category: utility`；`support_platforms` 均为官方 key；
 - [ ] `logo.png` 存在（256×256）；`views` 指向存在的视图文件；
-- [ ] 压缩包 **< 16MB**，含 README 首屏卡片轮播与截图；包内无 `__pycache__`、`.git`、`.venv`、`tests/_preview`；
+- [ ] 压缩包 **< 16MB**，含 README、CHANGELOG、metadata、核心视图与 tests；不携带 `docs/screenshots`（截图仅保留在仓库）；包内无 `__pycache__`、`.git`、`.venv`、`tests/_preview`；
 - [ ] `README.md` 含功能介绍、安装（插件市场 / 压缩包 / Git 克隆）、配置、指令、常见问题与许可证；
 - [ ] `CHANGELOG.md` 只记录功能更新、优化与修复（无需求复述、调研/对比过程、验证计数），整体精简；由合规测试检查；
 - [ ] `LICENSE` 存在（MIT）；`requirements.txt` 仅列必要依赖（`aiohttp`；AstrBot 本体已含 `aiohttp` 与 Pillow）；

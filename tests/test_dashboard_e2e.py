@@ -467,9 +467,16 @@ def main() -> int:
                 page.is_visible("#astrbot-version")
                 and "4.30.5" in (page.text_content("#astrbot-version") or ""),
             )
+            page.wait_for_function(
+                "document.querySelector('.brand-mark img') && "
+                "document.querySelector('.brand-mark img').complete && "
+                "document.querySelector('.brand-mark img').naturalWidth > 0"
+            )
             check(
-                "新品牌标识存在",
-                page.is_visible(".brand-mark") and "冻" in page.text_content(".brand-mark"),
+                "品牌 Logo 使用插件图标",
+                page.is_visible(".brand-mark")
+                and page.get_attribute(".brand-mark img", "src") == "./assets/brand-logo.png"
+                and page.evaluate("document.querySelector('.brand-mark img').naturalWidth === 160"),
             )
             check("四标签导航", page.locator(".nav-item").count() == 4)
             check(
@@ -1799,6 +1806,95 @@ def main() -> int:
                 check("空版本徽标流程无页面错误", not err12, str(err12))
             finally:
                 ctx12.close()
+
+            # 11) 视觉刷新：主视觉加载、配置搜索、空状态与回到顶部
+            ctx13, p13, err13 = open_isolated_page(browser, base_url)
+            try:
+                p13.wait_for_function(
+                    "document.querySelector('.topbar-bg') && "
+                    "document.querySelector('.topbar-bg').complete && "
+                    "document.querySelector('.topbar-bg').naturalWidth === 1300"
+                )
+                check(
+                    "主视觉插画成功加载",
+                    p13.is_visible(".topbar-art")
+                    and p13.evaluate(
+                        "document.querySelector('.side-note-art').complete && "
+                        "document.querySelector('.side-note-art').naturalWidth === 256"
+                    ),
+                )
+                p13.click('.nav-item[data-tab="config"]')
+                p13.wait_for_function(
+                    "document.querySelectorAll('#config-form .field').length === 29"
+                )
+                check("配置默认显示全部", p13.text_content("#config-filter-count") == "全部 29 项")
+                check(
+                    "配置分组导航 8 项",
+                    p13.locator("#config-group-nav .group-chip").count() == 8,
+                    str(p13.locator("#config-group-nav .group-chip").count()),
+                )
+                p13.fill("#config-filter", "token")
+                p13.wait_for_function(
+                    "document.getElementById('config-filter-count').textContent.includes('1 / 29')"
+                )
+                check(
+                    "配置搜索按关键词过滤",
+                    p13.locator("#config-form .field:not(.hidden)").count() == 1
+                    and p13.locator("#config-form .group-card:not(.hidden)").count() == 1
+                    and p13.locator("#config-group-nav .group-chip:not(.hidden)").count() == 1
+                    and p13.is_visible("#config-filter-clear"),
+                    p13.text_content("#config-filter-count") or "",
+                )
+                p13.locator("#config-filter").press("Escape")
+                check(
+                    "Esc 清空配置搜索",
+                    p13.input_value("#config-filter") == ""
+                    and p13.locator("#config-form .field:not(.hidden)").count() == 29
+                    and p13.text_content("#config-filter-count") == "全部 29 项",
+                )
+                p13.click('#config-group-nav [data-group-jump="network"]')
+                p13.wait_for_function(
+                    "document.querySelector('#config-form .group-card[data-group=\"network\"]')"
+                    ".classList.contains('is-target')"
+                )
+                p13.wait_for_timeout(650)
+                check(
+                    "分组导航跳转并高亮目标分组",
+                    p13.locator("#config-group-nav .group-chip.is-active").count() == 1
+                    and p13.evaluate("window.scrollY") > 100
+                    and p13.evaluate(
+                        "document.querySelector('#config-form .group-card[data-group=\"network\"]')"
+                        ".getBoundingClientRect().top"
+                    )
+                    < 230,
+                )
+                p13.locator("#page-title").click()
+                p13.keyboard.press("/")
+                check(
+                    "按 / 聚焦配置搜索",
+                    p13.evaluate("document.activeElement && document.activeElement.id")
+                    == "config-filter",
+                )
+                p13.fill("#config-filter", "zzzz-no-match")
+                check("配置无匹配时显示空状态", p13.is_visible("#config-filter-empty"))
+                p13.click("#config-filter-reset")
+                check(
+                    "空状态可一键清空搜索",
+                    p13.input_value("#config-filter") == ""
+                    and not p13.is_visible("#config-filter-empty")
+                    and p13.locator("#config-form .field:not(.hidden)").count() == 29,
+                )
+                p13.evaluate("window.scrollTo(0, 900)")
+                p13.wait_for_function(
+                    "!document.getElementById('back-to-top').classList.contains('hidden')"
+                )
+                check("滚动后出现回到顶部", p13.is_visible("#back-to-top"))
+                p13.click("#back-to-top")
+                p13.wait_for_function("window.scrollY < 5")
+                check("回到顶部按钮可用", p13.evaluate("window.scrollY") < 5)
+                check("视觉刷新流程无页面错误", not err13, str(err13))
+            finally:
+                ctx13.close()
 
             browser.close()
     finally:
