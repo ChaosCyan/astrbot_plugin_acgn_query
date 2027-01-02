@@ -2226,7 +2226,7 @@ body::before {
   mask-image: linear-gradient(to bottom, #000 0%, transparent 78%);
 }
 
-/* 顶部主视觉：深紫渐变 + 右侧樱花插画，左侧保持高对比文字 */
+/* 顶部主视觉：深紫渐变 + 右侧插画，左侧保持高对比文字 */
 .topbar {
   position: relative;
   isolation: isolate;
